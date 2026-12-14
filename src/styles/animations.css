@@ -207,3 +207,82 @@
 .spin {
   animation: spin-360 0.9s linear infinite;
 }
+
+@keyframes caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.typewriter-caret {
+  display: inline-block;
+  width: 2.5px;
+  height: 0.88em;
+  margin-left: 3px;
+  vertical-align: -0.06em;
+  border-radius: 2px;
+  background: #00b05f;
+  animation: caret-blink 0.9s step-end infinite;
+}
+
+@keyframes sheen-sweep {
+  0%, 72% {
+    transform: translate3d(-130%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.45;
+  }
+  94%, 100% {
+    transform: translate3d(230%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.anim-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.anim-sheen::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  animation: sheen-sweep 5.5s ease-in-out infinite;
+}
+
+@keyframes float-cue {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, 4px, 0); }
+}
+
+.anim-float-cue {
+  animation: float-cue 2.1s ease-in-out infinite;
+}
+
+@keyframes step-panel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.anim-step-panel {
+  animation: step-panel-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typewriter-caret,
+  .anim-sheen::after,
+  .anim-float-cue {
+    animation: none !important;
+  }
+}

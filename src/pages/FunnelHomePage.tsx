@@ -385,7 +385,7 @@ export function FunnelHomePage() {
   }, []);
 
   return (
-    <div className="funnel-viewport">
+    <div className={`funnel-viewport ${stage === 'entry' ? 'funnel-viewport-entry' : ''}`}>
       {errorBanner && (
         <div role="alert" className="funnel-error-toast">
           {errorBanner}
