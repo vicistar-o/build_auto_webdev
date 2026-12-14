@@ -289,7 +289,7 @@ export function PresetEntryStage({
             <div className="entry-cert-card-emblem">
               <ShieldCheck size={20} strokeWidth={2.3} />
             </div>
-            <div className="entry-cert-card-kicker">CAC REGISTERED BUSINESS</div>
+            <div className="entry-cert-card-kicker">CAC REGISTERED</div>
             <span className="entry-cert-card-badge">VERIFIED</span>
             <div className="entry-cert-card-title">
               {config.companyName} · {config.cacNumber}
