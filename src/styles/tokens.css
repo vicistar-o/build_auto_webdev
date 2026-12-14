@@ -1,0 +1,92 @@
+:root {
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light admin / kickoff surfaces */
+  --bg-page: hsl(212, 26%, 97%);
+  --bg-surface: hsl(0, 0%, 100%);
+  --bg-subtle: hsl(213, 24%, 94%);
+  --bg-ink-panel: hsl(220, 44%, 13%);
+
+  --text-primary: hsl(220, 42%, 12%);
+  --text-secondary: hsl(218, 17%, 40%);
+  --text-muted: hsl(218, 13%, 52%);
+  --text-on-dark: hsl(210, 40%, 98%);
+
+  --border-subtle: hsl(214, 22%, 88%);
+  --border-strong: hsl(215, 22%, 78%);
+
+  /* Customer mobile-first obsidian surface system */
+  --funnel-bg: #07090d;
+  --funnel-elevated: #0d1118;
+  --funnel-card: #121722;
+  --funnel-card-hover: #171e2c;
+  --funnel-border: rgba(255, 255, 255, 0.09);
+  --funnel-border-strong: rgba(255, 255, 255, 0.16);
+  --funnel-text: #f8fafc;
+  --funnel-sub: #94a3b8;
+  --funnel-muted: #64748b;
+
+  --navy-primary: hsl(219, 64%, 18%);
+  --navy-hover: hsl(219, 64%, 24%);
+  --emerald-main: hsl(156, 74%, 37%);
+  --emerald-bright: hsl(156, 78%, 43%);
+  --emerald-soft: hsla(156, 74%, 37%, 0.11);
+  --emerald-border: hsla(156, 74%, 37%, 0.36);
+
+  --amber-main: hsl(35, 92%, 44%);
+  --amber-soft: hsla(35, 92%, 44%, 0.11);
+  --amber-border: hsla(35, 92%, 44%, 0.34);
+
+  --orange-alert: hsl(24, 92%, 48%);
+  --red-danger: hsl(0, 74%, 50%);
+  --red-soft: hsla(0, 74%, 50%, 0.09);
+
+  /* Modal dark surface palette calibrated to match obsidian funnel */
+  --modal-bg: #07090d;
+  --modal-card: #121722;
+  --modal-muted: #182030;
+  --modal-border: rgba(255, 255, 255, 0.11);
+  --modal-fg: #f8fafc;
+  --modal-sub: #94a3b8;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 2px 6px rgba(15, 27, 46, 0.04);
+  --shadow-md: 0 10px 28px rgba(15, 27, 46, 0.07);
+  --shadow-lg: 0 20px 44px rgba(15, 27, 46, 0.12);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--funnel-bg);
+  color: var(--funnel-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+button {
+  cursor: pointer;
+}

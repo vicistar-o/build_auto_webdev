@@ -1,0 +1,197 @@
+import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
+
+export interface WorkerAssetFetcher {
+  fetch(input: Request | string | URL): Promise<Response>;
+}
+
+export interface WorkerExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?(): void;
+}
+
+export interface WorkerHandler<TEnv> {
+  fetch(request: Request, env: TEnv, ctx: WorkerExecutionContext): Promise<Response>;
+}
+
+export interface AppEnv {
+  ASSETS: WorkerAssetFetcher;
+  DB: D1Database;
+  MEDIA_BUCKET: R2Bucket;
+  OPENROUTER_API_KEY?: string;
+  KORAPAY_PUBLIC_KEY?: string;
+  KORAPAY_SECRET_KEY?: string;
+  ADMIN_PASSCODE?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+}
+
+export type ProjectType = 'mobile_app' | 'website' | 'both';
+export type OwnershipMode = 'managed_business_ownership' | 'direct_code_handover';
+export type NotifMethod = 'whatsapp' | 'sms' | 'email';
+export type PaymentStatus = 'unpaid' | 'pending_transfer' | 'proof_uploaded' | 'paid';
+
+export interface ExtractedSpec {
+  businessName: string;
+  projectTitle: string;
+  industry: string;
+  coreSummary: string;
+  targetUsers: string;
+  platforms: string;
+  keyModules: string[];
+  scopeAssuranceBadge: string;
+  nigerianOperationalNotes: string[];
+}
+
+export interface PreviewBlueprintItem {
+  title: string;
+  subtitle: string;
+  badge: string;
+  actionLabel: string;
+}
+
+export interface PreviewBlueprintView {
+  id: string;
+  label: string;
+  headline: string;
+  description: string;
+  items: PreviewBlueprintItem[];
+}
+
+export interface PreviewBlueprint {
+  __type: 'aliax_preview_blueprint_v1';
+  brandName: string;
+  tagline: string;
+  accentColor: 'emerald' | 'blue' | 'amber' | 'teal' | 'rose';
+  surfaceTheme: 'dark' | 'light';
+  statusBadge: string;
+  scopeGuarantee: string;
+  heroMetric: { label: string; value: string; delta: string };
+  quickStats: Array<{ label: string; value: string }>;
+  views: PreviewBlueprintView[];
+  primaryActionLabel: string;
+}
+
+export interface PlatformConfigRow {
+  id: number;
+  commitment_fee: number;
+  standard_anchor_fee: number;
+  text_gate_enabled: number;
+  audio_enabled: number;
+  simulated_failure_enabled: number;
+  audio_url: string;
+  admin_whatsapp: string;
+  lead_engineer_name: string;
+  company_name: string;
+  cac_number: string;
+  scoping_model: string;
+  preview_model: string;
+  reasoning_effort: string;
+  korapay_public_key: string;
+  fallback_bank_name: string;
+  fallback_account_number: string;
+  fallback_account_name: string;
+  telegram_bot_token: string;
+  telegram_chat_id: string;
+  updated_at: string;
+}
+
+export interface PublicPlatformConfig {
+  commitmentFee: number;
+  standardAnchorFee: number;
+  textGateEnabled: boolean;
+  audioEnabled: boolean;
+  simulatedFailureEnabled: boolean;
+  audioUrl: string;
+  adminWhatsapp: string;
+  leadEngineerName: string;
+  companyName: string;
+  cacNumber: string;
+  korapayPublicKey: string;
+  hasLiveKorapayKey: boolean;
+  fallbackBankName: string;
+  fallbackAccountNumber: string;
+  fallbackAccountName: string;
+}
+
+export interface ProjectSessionRow {
+  id: string;
+  reference_code: string;
+  slug: string;
+  project_type: ProjectType;
+  sector_hint: string;
+  turn_count: number;
+  readiness_percent: number;
+  is_ready_for_preview: number;
+  extracted_spec_json: string;
+  preview_html: string;
+  preview_generation_count: number;
+  triggered_feature: string;
+  ownership_mode: OwnershipMode | null;
+  project_title: string;
+  owner_name: string;
+  notif_method: NotifMethod;
+  notif_contact: string;
+  notif_display: string;
+  derived_email: string;
+  contact_captured: number;
+  funnel_step: string;
+  max_visited_step: string;
+  audio_qualified: number;
+  payment_status: PaymentStatus;
+  payment_channel: string;
+  amount_ngn: number;
+  anchor_amount_ngn: number;
+  korapay_reference: string;
+  proof_r2_key: string;
+  proof_mime_type: string;
+  stage1_prototype_html: string;
+  stage1_engineer_notes: string;
+  stage1_published: number;
+  paid_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScopingMessageRow {
+  id: number;
+  session_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  suggested_replies_json: string;
+  created_at: string;
+}
+
+export interface PaymentTransactionRow {
+  id: number;
+  session_id: string;
+  reference: string;
+  amount_ngn: number;
+  currency: string;
+  status: string;
+  channel: string;
+  raw_payload_json: string;
+  verified_at: string | null;
+  created_at: string;
+}
+
+export interface ExitInquiryRow {
+  id: string;
+  session_id: string | null;
+  from_step: string;
+  whatsapp_contact: string;
+  question: string;
+  price_seen: number;
+  anchor_price_seen: number;
+  status: string;
+  created_at: string;
+}
+
+export interface TelemetryEventRow {
+  id: number;
+  session_id: string | null;
+  action_name: string;
+  category: string;
+  step: string;
+  meta_json: string;
+  created_at: string;
+}

@@ -1,0 +1,444 @@
+import type {
+  CommitmentStep,
+  ExitView,
+  NotifMethod,
+  OwnershipMode,
+  ProjectSessionDTO,
+  ProjectType,
+  PublicPlatformConfig,
+  SavedStep4Progress,
+  ScopingMessageDTO,
+} from '../types';
+
+const STORAGE_CURRENT_SESSION_KEY = 'aliax_funnel_current_session_id';
+const STORAGE_STEP4_PROGRESS_KEY = 'aliax_funnel_step4_progress';
+const STORAGE_ACTIVE_MODAL_KEY = 'aliax_funnel_active_modal';
+
+export interface ActiveModalSessionSnapshot {
+  sessionId: string;
+  modalOpen: boolean;
+  currentStep: CommitmentStep;
+  exitView: ExitView;
+  triggeredFeature: string;
+  ownershipMode: OwnershipMode | null;
+  projectTitle: string;
+  ownerName: string;
+  notifMethod: NotifMethod;
+  notifContact: string;
+  maxVisitedStep: CommitmentStep;
+}
+
+export function saveCurrentSessionId(sessionId: string | null): void {
+  try {
+    if (!sessionId) {
+      window.localStorage.removeItem(STORAGE_CURRENT_SESSION_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_CURRENT_SESSION_KEY, sessionId);
+    }
+  } catch {
+    // Ignore storage quota / privacy blocks
+  }
+}
+
+export function readCurrentSessionId(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_CURRENT_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveStep4Progress(progress: SavedStep4Progress): void {
+  try {
+    window.localStorage.setItem(STORAGE_STEP4_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore
+  }
+}
+
+export function readStep4Progress(): SavedStep4Progress | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STEP4_PROGRESS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedStep4Progress;
+    if (parsed && parsed.sessionId && parsed.step === 'final_commitment') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearStep4Progress(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_STEP4_PROGRESS_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function writeActiveModalSnapshot(snapshot: ActiveModalSessionSnapshot | null): void {
+  try {
+    if (!snapshot || !snapshot.modalOpen) {
+      window.sessionStorage.removeItem(STORAGE_ACTIVE_MODAL_KEY);
+    } else {
+      window.sessionStorage.setItem(STORAGE_ACTIVE_MODAL_KEY, JSON.stringify(snapshot));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function readActiveModalSnapshot(): ActiveModalSessionSnapshot | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_ACTIVE_MODAL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveModalSessionSnapshot;
+    if (!parsed || typeof parsed !== 'object' || !parsed.sessionId) return null;
+    if (parsed.currentStep === 'workspace_verifying') {
+      parsed.currentStep = parsed.ownerName ? 'workspace_confirm' : 'workspace_entry';
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function apiFetch<T>(url: string, init?: Parameters<typeof fetch>[1]): Promise<T> {
+  const res = await fetch(url, init);
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data?.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function fetchPublicConfig(): Promise<{ config: PublicPlatformConfig }> {
+  return apiFetch('/api/config');
+}
+
+export async function createScopingSession(
+  projectType: ProjectType,
+  sectorHint?: string
+): Promise<{
+  session: ProjectSessionDTO;
+  messages: ScopingMessageDTO[];
+  config: PublicPlatformConfig;
+}> {
+  return apiFetch('/api/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectType, sectorHint }),
+  });
+}
+
+export async function fetchSession(idOrSlug: string): Promise<{
+  session: ProjectSessionDTO;
+  messages: ScopingMessageDTO[];
+  config: PublicPlatformConfig;
+}> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(idOrSlug)}`);
+}
+
+export async function sendScopingMessage(
+  sessionId: string,
+  content: string
+): Promise<{
+  session: ProjectSessionDTO;
+  messages: ScopingMessageDTO[];
+  usedFallback?: boolean;
+}> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function generateFrontPreviewRequest(
+  sessionId: string,
+  forceRegenerate = false
+): Promise<{
+  session: ProjectSessionDTO;
+  reusedExisting?: boolean;
+  rateLimited?: boolean;
+  usedFallback?: boolean;
+}> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/generate-preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ forceRegenerate }),
+  });
+}
+
+export async function patchFunnelState(
+  sessionId: string,
+  payload: Partial<{
+    triggeredFeature: string;
+    ownershipMode: OwnershipMode | null;
+    projectTitle: string;
+    ownerName: string;
+    notifMethod: NotifMethod;
+    notifContact: string;
+    notifDisplay: string;
+    contactCaptured: boolean;
+    funnelStep: string;
+    maxVisitedStep: string;
+    audioQualified: boolean;
+  }>
+): Promise<{ session: ProjectSessionDTO }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/funnel`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitExitInquiry(payload: {
+  sessionId?: string | null;
+  fromStep: string;
+  whatsappContact: string;
+  question: string;
+}): Promise<{ inquiryId: string; priceSeen: number; status: string }> {
+  return apiFetch('/api/inquiries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+const telemetryBuffer: Array<{
+  actionName: string;
+  category?: string;
+  step?: string;
+  meta?: Record<string, unknown>;
+}> = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastTelemetrySessionId: string | null = null;
+
+export function logFunnelTelemetry(
+  sessionId: string | null,
+  actionName: string,
+  category = 'funnel',
+  step = '',
+  meta: Record<string, unknown> = {}
+): void {
+  lastTelemetrySessionId = sessionId;
+  telemetryBuffer.push({ actionName, category, step, meta });
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    void flushTelemetry(lastTelemetrySessionId);
+  }, 500);
+}
+
+export async function flushTelemetry(sessionId: string | null): Promise<void> {
+  if (telemetryBuffer.length === 0) return;
+  const batch = telemetryBuffer.splice(0, telemetryBuffer.length);
+  try {
+    await fetch('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: sessionId || lastTelemetrySessionId,
+        events: batch,
+      }),
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
+}
+
+export async function initPaymentTransaction(
+  sessionId: string,
+  channel = 'bank_transfer'
+): Promise<{
+  reference: string;
+  amountNgn: number;
+  currency: string;
+  customerName: string;
+  customerEmail: string;
+  korapayPublicKey: string;
+  hasLiveKorapayKey: boolean;
+  narration: string;
+  notificationUrl?: string;
+  metadata?: Record<string, string>;
+}> {
+  return apiFetch('/api/payments/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId, channel }),
+  });
+}
+
+export async function verifyPaymentTransaction(payload: {
+  sessionId: string;
+  reference: string;
+  sandboxDemo?: boolean;
+}): Promise<{
+  verified: boolean;
+  status?: string;
+  message?: string;
+  session?: ProjectSessionDTO;
+}> {
+  return apiFetch('/api/payments/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadPaymentProofFile(
+  sessionId: string,
+  file: File
+): Promise<{ uploaded: boolean; session: ProjectSessionDTO }> {
+  const form = new FormData();
+  form.append('sessionId', sessionId);
+  form.append('proof', file);
+  return apiFetch('/api/payments/upload-proof', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function fetchStage1Prototype(
+  slug: string,
+  passcode?: string
+): Promise<{
+  session: {
+    id: string;
+    referenceCode: string;
+    slug: string;
+    projectTitle: string;
+    ownerName: string;
+    stage1Html: string;
+    stage1Published: boolean;
+  };
+  config: PublicPlatformConfig;
+}> {
+  return apiFetch(`/api/stage1/${encodeURIComponent(slug)}`, {
+    headers: passcode ? { 'x-admin-passcode': passcode } : undefined,
+  });
+}
+
+export async function fetchAdminOverview(passcode: string) {
+  return apiFetch<{
+    metrics: {
+      totalSessions: number;
+      previewsGenerated: number;
+      contactsCaptured: number;
+      proofsUploaded: number;
+      paidCount: number;
+      exitInquiriesCount: number;
+      revenueNgn: number;
+    };
+    sessions: ProjectSessionDTO[];
+    inquiries: Array<{
+      id: string;
+      session_id: string | null;
+      from_step: string;
+      whatsapp_contact: string;
+      question: string;
+      price_seen: number;
+      anchor_price_seen: number;
+      status: string;
+      created_at: string;
+    }>;
+    telemetryCounts: Array<{ action_name: string; total: number }>;
+    config: Record<string, string | number>;
+    hasOpenRouterKey: boolean;
+    hasKorapaySecretKey: boolean;
+  }>('/api/admin/overview', {
+    headers: { 'x-admin-passcode': passcode },
+  });
+}
+
+export async function fetchAdminSessionDetail(passcode: string, sessionId: string) {
+  return apiFetch<{
+    session: ProjectSessionDTO & { stage1PrototypeHtml?: string };
+    messages: ScopingMessageDTO[];
+    transactions: Array<{
+      id: number;
+      reference: string;
+      amount_ngn: number;
+      status: string;
+      channel: string;
+      created_at: string;
+      verified_at: string | null;
+    }>;
+    events: Array<{
+      id: number;
+      action_name: string;
+      category: string;
+      step: string;
+      created_at: string;
+    }>;
+  }>(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
+    headers: { 'x-admin-passcode': passcode },
+  });
+}
+
+export async function updateAdminConfig(
+  passcode: string,
+  payload: Record<string, string | number | boolean>
+) {
+  return apiFetch('/api/admin/config', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadAdminAudio(passcode: string, file: File): Promise<{ audioUrl: string }> {
+  const form = new FormData();
+  form.append('audio', file);
+  return apiFetch('/api/admin/upload-audio', {
+    method: 'POST',
+    headers: { 'x-admin-passcode': passcode },
+    body: form,
+  });
+}
+
+export async function approveAdminPayment(passcode: string, sessionId: string) {
+  return apiFetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}/approve-payment`, {
+    method: 'PATCH',
+    headers: { 'x-admin-passcode': passcode },
+  });
+}
+
+export async function generateAdminStage1(
+  passcode: string,
+  sessionId: string,
+  engineerNotes: string
+): Promise<{
+  session: ProjectSessionDTO;
+  stage1PrototypeHtml: string;
+  usedFallback: boolean;
+}> {
+  return apiFetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}/generate-stage1`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify({ engineerNotes }),
+  });
+}
+
+export async function updateAdminStage1Publish(
+  passcode: string,
+  sessionId: string,
+  stage1Published: boolean
+): Promise<{ session: ProjectSessionDTO }> {
+  return apiFetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}/stage1`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify({ stage1Published }),
+  });
+}

@@ -1,0 +1,628 @@
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import worker from '../worker/index';
+import type { AppEnv } from '../worker/types';
+
+function makeTestEnv(overrides: Partial<AppEnv> = {}): AppEnv {
+  return {
+    ...(env as unknown as AppEnv),
+    ADMIN_PASSCODE: 'aliax-admin-2026',
+    KORAPAY_SECRET_KEY: 'sk_test_korapay_secret',
+    KORAPAY_PUBLIC_KEY: 'pk_test_korapay_pub',
+    OPENROUTER_API_KEY: 'sk-test-openrouter-mock',
+    ...overrides,
+  };
+}
+
+async function callWorker(
+  path: string,
+  init: ConstructorParameters<typeof Request>[1] = {},
+  envOverrides: Partial<AppEnv> = {}
+): Promise<Response> {
+  const req = new Request(`https://aliax.test${path}`, init);
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(req, makeTestEnv(envOverrides), ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+async function signKorapayDataHex(data: Record<string, unknown>, secretKey: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secretKey),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(JSON.stringify(data)));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function mockOpenRouterScopingJson(payload: Record<string, unknown>): Response {
+  return new Response(
+    JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify(payload),
+          },
+        },
+      ],
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+function mockOpenRouterHtml(html: string): Response {
+  return new Response(
+    JSON.stringify({
+      choices: [
+        {
+          message: {
+            content: html,
+          },
+        },
+      ],
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('responds healthy via SELF.fetch on /api/health', async () => {
+    const res = await SELF.fetch('https://aliax.test/api/health');
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { ok: boolean; company: string; cac: string };
+    expect(data.ok).toBe(true);
+    expect(data.company).toBe('Aliax Services');
+    expect(data.cac).toBe('BN 9763151');
+  });
+
+  it('creates and retrieves a scoping session, persists multi-turn messages, and enforces 2-preview cap', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'School CBT System' }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      session: { id: string; slug: string; projectType: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(created.session.id).toBeTruthy();
+    expect(created.session.projectType).toBe('mobile_app');
+    expect(created.messages).toHaveLength(3);
+    expect(created.messages[0].role).toBe('user');
+    expect(created.messages[0].content).toBe('I want to build a Mobile App');
+    expect(created.messages[1].role).toBe('assistant');
+    expect(created.messages[1].content).toBe('Okay');
+    expect(created.messages[2].role).toBe('assistant');
+
+    const sessionId = created.session.id;
+
+    // Mock OpenRouter for scoping message + 2 front-preview generations
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith('https://openrouter.ai/')) {
+        return mockOpenRouterScopingJson({
+          replies: [
+            'To confirm, you want an offline CBT app for Wrightsville Schools with score sync to Admin PC, correct?',
+            'Will students test on school laptops, Android tablets, or both?',
+          ],
+          suggestedReplies: [],
+          readinessPercent: 100,
+          isReadyForPreview: true,
+          extractedSpec: {
+            businessName: 'Wrightsville Schools',
+            projectTitle: 'Wrightsville Schools CBT',
+            industry: 'Education & Offline CBT',
+            coreSummary: 'Offline school CBT system with LAN sync and PIN activation.',
+            targetUsers: '400 secondary students and subject teachers',
+            platforms: 'Android & Windows Lab Desktop',
+            keyModules: ['Offline CBT Runner', 'Teacher Excel Uploader', 'LAN Score Sync'],
+            scopeAssuranceBadge: '15+ Core Subjects & Unlimited Bulk Upload Included',
+            nigerianOperationalNotes: ['Runs cleanly during zero-internet exams'],
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch URL in scoping test: ${url}`);
+    });
+
+    const msgRes = await callWorker(`/api/sessions/${sessionId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'We run Wrightsville Schools and need an offline CBT app for 400 students.',
+      }),
+    });
+    expect(msgRes.status).toBe(200);
+    const msgData = (await msgRes.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; projectTitle: string };
+      messages: Array<{ role: string; content: string }>;
+      usedFallback: boolean;
+    };
+    expect(msgData.usedFallback).toBe(false);
+    expect(msgData.session.readinessPercent).toBe(100);
+    expect(msgData.session.isReadyForPreview).toBe(true);
+    expect(msgData.session.projectTitle).toBe('Wrightsville Schools CBT');
+    expect(msgData.messages).toHaveLength(6);
+
+    // Reload persisted session via GET
+    const reloadRes = await callWorker(`/api/sessions/${sessionId}`);
+    expect(reloadRes.status).toBe(200);
+    const reloaded = (await reloadRes.json()) as { messages: Array<{ role: string }> };
+    expect(reloaded.messages).toHaveLength(6);
+
+    // Switch fetch mock to return a compact structured PreviewBlueprint JSON object
+    fetchSpy.mockImplementation(async () =>
+      mockOpenRouterScopingJson({
+        brandName: 'Wrightsville Schools CBT',
+        tagline: 'Offline Lab & Past Questions Suite',
+        accentColor: 'emerald',
+        surfaceTheme: 'dark',
+        statusBadge: 'Offline Ready',
+        scopeGuarantee: '15+ Core Subjects & Unlimited Bulk Upload Included',
+        heroMetric: { label: 'Question Bank', value: '12,400+', delta: 'WAEC · NECO · UTME' },
+        quickStats: [
+          { label: 'Mode', value: '100% Offline' },
+          { label: 'Sync', value: 'Admin PC' },
+        ],
+        views: [
+          {
+            id: 'student',
+            label: 'Student CBT',
+            headline: 'Exam Halls',
+            description: 'Timed offline exams on school laptops and tablets.',
+            items: [
+              { title: 'Start Offline CBT Test', subtitle: 'WAEC & NECO timed mode', badge: '15 Subjects', actionLabel: 'Start' },
+            ],
+          },
+          {
+            id: 'teacher',
+            label: 'Teacher Desk',
+            headline: 'Exam Uploader',
+            description: 'Import term tests and gather lab scores locally.',
+            items: [
+              { title: 'Bulk Exam Uploader', subtitle: 'Import Word or Excel paper', badge: 'Excel', actionLabel: 'Upload' },
+            ],
+          },
+          {
+            id: 'pins',
+            label: 'PIN & Sync',
+            headline: 'Student Access',
+            description: 'Generate scratch cards and verify activations.',
+            items: [
+              { title: 'Generate Scratch PINs', subtitle: 'Batch print hall access codes', badge: 'Offline', actionLabel: 'Issue' },
+            ],
+          },
+        ],
+        primaryActionLabel: 'Unlock Full Wrightsville Schools CBT System',
+      })
+    );
+
+    // 1st preview generation
+    const prev1 = await callWorker(`/api/sessions/${sessionId}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prev1.status).toBe(200);
+    const prev1Json = (await prev1.json()) as {
+      session: {
+        previewGenerationCount: number;
+        previewHtml: string;
+        previewBlueprint: { __type: string; brandName: string; views: unknown[] } | null;
+      };
+      usedFallback: boolean;
+    };
+    expect(prev1Json.usedFallback).toBe(false);
+    expect(prev1Json.session.previewGenerationCount).toBe(1);
+    expect(prev1Json.session.previewHtml).toBe('');
+    expect(prev1Json.session.previewBlueprint?.__type).toBe('aliax_preview_blueprint_v1');
+    expect(prev1Json.session.previewBlueprint?.brandName).toBe('Wrightsville Schools CBT');
+    expect(prev1Json.session.previewBlueprint?.views).toHaveLength(3);
+
+    // 2nd preview generation (forceRegenerate)
+    const prev2 = await callWorker(`/api/sessions/${sessionId}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: true }),
+    });
+    expect(prev2.status).toBe(200);
+    const prev2Json = (await prev2.json()) as {
+      session: { previewGenerationCount: number };
+    };
+    expect(prev2Json.session.previewGenerationCount).toBe(2);
+
+    // 3rd attempt must hit the 2-preview cap
+    const prev3 = await callWorker(`/api/sessions/${sessionId}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: true }),
+    });
+    expect(prev3.status).toBe(200);
+    const prev3Json = (await prev3.json()) as { rateLimited?: boolean };
+    expect(prev3Json.rateLimited).toBe(true);
+  });
+
+  it('captures Step 3 contact lead immediately, logs exit inquiries, and handles Korapay webhook + tamper rejection', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Clinic Portal' }),
+    });
+    const created = (await createRes.json()) as { session: { id: string; referenceCode: string } };
+    const sessionId = created.session.id;
+
+    // Step 1-3B funnel patch
+    const patchRes = await callWorker(`/api/sessions/${sessionId}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownershipMode: 'full_ownership',
+        projectTitle: 'Wrightsville Schools CBT',
+        ownerName: 'Oladoja Abiola Raphael',
+        notifMethod: 'whatsapp',
+        notifContact: '07019437040',
+        notifDisplay: '+234 701 943 7040',
+        contactCaptured: true,
+        funnelStep: '3C',
+        maxVisitedStep: '3C',
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as {
+      session: {
+        contactCaptured: boolean;
+        notifContact: string;
+        ownerName: string;
+      };
+    };
+    expect(patched.session.contactCaptured).toBe(true);
+    expect(patched.session.notifContact).toBe('07019437040');
+    expect(patched.session.ownerName).toBe('Oladoja Abiola Raphael');
+
+    // Unauthenticated exit-intent "Having issues?" inquiry
+    const inquiryRes = await callWorker('/api/inquiries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        fromStep: '4B',
+        whatsappContact: '08038601217',
+        question: 'Can we start with bank transfer and upload the school teller?',
+      }),
+    });
+    expect(inquiryRes.status).toBe(201);
+    const inquiryData = (await inquiryRes.json()) as { priceSeen: number; status: string };
+    expect(inquiryData.priceSeen).toBe(5000);
+    expect(inquiryData.status).toBe('open');
+
+    // Initialize payment
+    const initRes = await callWorker('/api/payments/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, channel: 'bank_transfer' }),
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as { reference: string; amountNgn: number };
+    expect(initJson.amountNgn).toBe(5000);
+
+    const webhookData = {
+      payment_reference: initJson.reference,
+      amount: 5000,
+      currency: 'NGN',
+      payment_method: 'bank_transfer',
+    };
+    const webhookBody = { event: 'charge.success', data: webhookData };
+
+    // Tampered signature must fail with 401
+    const badSigRes = await callWorker('/api/webhooks/korapay', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-korapay-signature': '0000deadbeef',
+      },
+      body: JSON.stringify(webhookBody),
+    });
+    expect(badSigRes.status).toBe(401);
+
+    // Valid HMAC signature marks paid idempotently
+    const validSig = await signKorapayDataHex(webhookData, 'sk_test_korapay_secret');
+    const goodSigRes = await callWorker('/api/webhooks/korapay', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-korapay-signature': validSig,
+      },
+      body: JSON.stringify(webhookBody),
+    });
+    expect(goodSigRes.status).toBe(200);
+
+    // Replay same valid webhook to verify idempotency
+    const replayRes = await callWorker('/api/webhooks/korapay', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-korapay-signature': validSig,
+      },
+      body: JSON.stringify(webhookBody),
+    });
+    expect(replayRes.status).toBe(200);
+
+    // Check admin overview sees captured lead, inquiry, and paid session
+    const overviewRes = await callWorker('/api/admin/overview', {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(overviewRes.status).toBe(200);
+    const overview = (await overviewRes.json()) as {
+      metrics: { contactsCaptured: number; paidCount: number; revenueNgn: number; exitInquiriesCount: number };
+      sessions: Array<{ id: string; paymentStatus: string }>;
+      inquiries: Array<{ question: string }>;
+    };
+    expect(overview.metrics.contactsCaptured).toBeGreaterThanOrEqual(1);
+    expect(overview.metrics.paidCount).toBeGreaterThanOrEqual(1);
+    expect(overview.metrics.revenueNgn).toBeGreaterThanOrEqual(5000);
+    expect(overview.inquiries.some((i) => i.question.includes('school teller'))).toBe(true);
+    const paidRow = overview.sessions.find((s) => s.id === sessionId);
+    expect(paidRow?.paymentStatus).toBe('paid');
+  });
+
+  it('sanitizes Korapay init metadata, rejects underpaid webhooks, logs charge.failed, and verifies live charges server-side', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Hardware Retail' }),
+    });
+    const created = (await createRes.json()) as { session: { id: string } };
+    const sessionId = created.session.id;
+
+    await callWorker(`/api/sessions/${sessionId}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerName: 'Chidi & Sons (Ltd)!',
+        projectTitle: 'Chidi Inventory App',
+        notifMethod: 'whatsapp',
+        notifContact: '08038601217',
+        contactCaptured: true,
+        funnelStep: 'final_commitment',
+      }),
+    });
+
+    const initRes = await callWorker('/api/payments/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, channel: 'bank_transfer' }),
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as {
+      reference: string;
+      customerName: string;
+      narration: string;
+      notificationUrl?: string;
+    };
+    expect(initJson.customerName).toBe('Chidi Sons Ltd');
+    expect(initJson.narration).not.toMatch(/[!#$%&()*:;<=>?\]^[{|}~]/);
+    expect(initJson.notificationUrl).toBe('https://aliax.test/api/webhooks/korapay');
+
+    // Underpaid charge.success webhook must not mark session paid
+    const underpaidData = {
+      payment_reference: initJson.reference,
+      amount: 5000,
+      currency: 'NGN',
+      status: 'success',
+      transaction_status: 'underpaid',
+      payment_method: 'bank_transfer',
+    };
+    const underpaidSig = await signKorapayDataHex(underpaidData, 'sk_test_korapay_secret');
+    const underpaidRes = await callWorker('/api/webhooks/korapay', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-korapay-signature': underpaidSig,
+      },
+      body: JSON.stringify({ event: 'charge.success', data: underpaidData }),
+    });
+    expect(underpaidRes.status).toBe(200);
+
+    // charge.failed updates transaction cleanly without marking session paid
+    const failedData = {
+      payment_reference: initJson.reference,
+      amount: 5000,
+      currency: 'NGN',
+      status: 'failed',
+    };
+    const failedSig = await signKorapayDataHex(failedData, 'sk_test_korapay_secret');
+    const failedRes = await callWorker('/api/webhooks/korapay', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-korapay-signature': failedSig,
+      },
+      body: JSON.stringify({ event: 'charge.failed', data: failedData }),
+    });
+    expect(failedRes.status).toBe(200);
+
+    const checkUnpaid = (await (await callWorker(`/api/sessions/${sessionId}`)).json()) as {
+      session: { paymentStatus: string };
+    };
+    expect(checkUnpaid.session.paymentStatus).toBe('unpaid');
+
+    // Server verification against Korapay charge query endpoint marks paid
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input) => {
+      const targetUrl = typeof input === 'string' ? input : input.url;
+      expect(targetUrl).toBe(
+        `https://api.korapay.com/merchant/api/v1/charges/${encodeURIComponent(initJson.reference)}`
+      );
+      return new Response(
+        JSON.stringify({
+          status: true,
+          message: 'Charge retrieved successfully',
+          data: {
+            reference: initJson.reference,
+            status: 'success',
+            transaction_status: 'success',
+            currency: 'NGN',
+            amount: 5000,
+            payment_method: 'bank_transfer',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const verifyRes = await callWorker('/api/payments/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, reference: initJson.reference }),
+    });
+    expect(verifyRes.status).toBe(200);
+    const verifyJson = (await verifyRes.json()) as {
+      verified: boolean;
+      session: { paymentStatus: string; paymentChannel: string };
+    };
+    expect(verifyJson.verified).toBe(true);
+    expect(verifyJson.session.paymentStatus).toBe('paid');
+    expect(verifyJson.session.paymentChannel).toBe('bank_transfer');
+  });
+
+  it('stores receipt proof in R2 with ownership protection and powers admin config, custom audio, and Stage-1 prototype publishing', async () => {
+    // Reject wrong admin passcode
+    const unauthAdmin = await callWorker('/api/admin/overview', {
+      headers: { 'x-admin-passcode': 'wrong-passcode' },
+    });
+    expect(unauthAdmin.status).toBe(401);
+
+    // Create a session for proof upload + stage1 generation
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'both', sectorHint: 'Logistics Fleet App' }),
+    });
+    const created = (await createRes.json()) as { session: { id: string; slug: string } };
+    const sessionId = created.session.id;
+
+    // Upload proof PNG to R2
+    const form = new FormData();
+    form.set('sessionId', sessionId);
+    form.set('proof', new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'teller.png', { type: 'image/png' }));
+
+    const uploadRes = await callWorker('/api/payments/upload-proof', {
+      method: 'POST',
+      body: form,
+    });
+    expect(uploadRes.status).toBe(200);
+    const uploadJson = (await uploadRes.json()) as {
+      uploaded: boolean;
+      session: { paymentStatus: string; proofUrl: string };
+    };
+    expect(uploadJson.uploaded).toBe(true);
+    expect(uploadJson.session.paymentStatus).toBe('proof_uploaded');
+    expect(uploadJson.session.proofUrl).toMatch(/^\/api\/media\/proofs\//);
+
+    // Proof endpoint blocks unauthenticated fetch, permits session_id & admin passcode
+    const mediaPath = uploadJson.session.proofUrl;
+    const unauthProof = await callWorker(mediaPath);
+    expect(unauthProof.status).toBe(401);
+
+    const ownerProof = await callWorker(`${mediaPath}?session_id=${encodeURIComponent(sessionId)}`);
+    expect(ownerProof.status).toBe(200);
+
+    const adminProof = await callWorker(mediaPath, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(adminProof.status).toBe(200);
+
+    // Admin updates config
+    const cfgRes = await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({
+        commitment_fee: 5000,
+        admin_whatsapp: '2349037430356',
+      }),
+    });
+    expect(cfgRes.status).toBe(200);
+
+    // Admin uploads custom CTA audio to R2
+    const audioForm = new FormData();
+    audioForm.set('audio', new File([new Uint8Array([73, 68, 51, 3, 0])], 'briefing.mp3', { type: 'audio/mpeg' }));
+    const audioUploadRes = await callWorker('/api/admin/upload-audio', {
+      method: 'POST',
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+      body: audioForm,
+    });
+    expect(audioUploadRes.status).toBe(200);
+    const audioJson = (await audioUploadRes.json()) as { audioUrl: string };
+    expect(audioJson.audioUrl).toMatch(/^\/api\/media\/audio\/custom-cta-.*\.mp3$/);
+
+    const streamedAudio = await callWorker(audioJson.audioUrl);
+    expect(streamedAudio.status).toBe(200);
+
+    // Admin generates & publishes Stage-1 working prototype (mocked OpenRouter HTML > 800 bytes)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      mockOpenRouterHtml(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Stage 1 Working System</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
+    .tab { padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Prepared for Valued Client — Stage-1 Interactive Build</h1>
+    <nav>
+      <button class="tab" type="button">Overview</button>
+      <button class="tab" type="button">Workflow</button>
+      <button class="tab" type="button">Ledger</button>
+    </nav>
+  </header>
+  <main data-screen="dashboard">
+    <p>Interactive Working Stage-1 App ready for live stakeholder testing in browser.</p>
+  </main>
+</body>
+</html>`)
+    );
+
+    const stage1GenRes = await callWorker(`/api/admin/sessions/${sessionId}/generate-stage1`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({ engineerNotes: 'Include offline dispatch ledger and driver check-in.' }),
+    });
+    expect(stage1GenRes.status).toBe(200);
+    const stage1Gen = (await stage1GenRes.json()) as {
+      session: { slug: string; stage1Published: boolean };
+      stage1PrototypeHtml: string;
+      usedFallback: boolean;
+    };
+    expect(stage1Gen.usedFallback).toBe(false);
+    expect(stage1Gen.session.stage1Published).toBe(true);
+    expect(stage1Gen.stage1PrototypeHtml).toContain('Interactive Working Stage-1 App');
+
+    // Client-facing GET /api/stage1/:slug returns the published prototype
+    const publicStage1 = await callWorker(`/api/stage1/${encodeURIComponent(stage1Gen.session.slug)}`);
+    expect(publicStage1.status).toBe(200);
+    const stage1Json = (await publicStage1.json()) as {
+      session: { stage1Html: string; stage1Published: boolean };
+    };
+    expect(stage1Json.session.stage1Published).toBe(true);
+    expect(stage1Json.session.stage1Html).toContain('Interactive Working Stage-1 App');
+  });
+});

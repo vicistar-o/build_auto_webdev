@@ -1,0 +1,1280 @@
+import {
+  ensureDbInitialized,
+  findSessionByIdOrSlug,
+  getPlatformConfig,
+  getSessionMessages,
+  parseExtractedSpec,
+  serializeSessionForClient,
+  toPublicConfig,
+} from './db';
+import {
+  buildCustomerEmail,
+  buildKorapayReference,
+  sanitizeKorapayText,
+  verifyKorapayChargeServerSide,
+  verifyKorapayWebhookSignature,
+} from './services/korapay';
+import { sendTelegramAlert } from './services/notifications';
+import {
+  generateFrontPreview,
+  generateStage1WorkingPrototype,
+  runScopingTurn,
+} from './services/openrouter';
+import {
+  generateSecureRefCode,
+  generateUniqueId,
+  slugifyProject,
+  timingSafeEqualStrings,
+} from './services/security';
+import type {
+  AppEnv,
+  ExitInquiryRow,
+  NotifMethod,
+  OwnershipMode,
+  PaymentTransactionRow,
+  ProjectSessionRow,
+  ProjectType,
+  TelemetryEventRow,
+  WorkerExecutionContext,
+  WorkerHandler,
+} from './types';
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return Response.json(data, { status });
+}
+
+function errorResponse(message: string, status = 400): Response {
+  return Response.json({ error: message }, { status });
+}
+
+async function readJsonBody<T>(request: Request): Promise<T> {
+  try {
+    return (await request.json()) as T;
+  } catch {
+    throw new Error('Invalid JSON payload');
+  }
+}
+
+async function isAdminAuthorized(request: Request, env: AppEnv): Promise<boolean> {
+  const url = new URL(request.url);
+  const provided =
+    request.headers.get('x-admin-passcode') || url.searchParams.get('passcode') || '';
+  const expected = (env.ADMIN_PASSCODE || 'aliax-admin-2026').trim();
+  if (!provided || !expected) return false;
+  return timingSafeEqualStrings(provided.trim(), expected);
+}
+
+function normalizeWaPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('234') && digits.length >= 12) return digits;
+  if (digits.startsWith('0') && digits.length === 11) return `234${digits.slice(1)}`;
+  if (digits.length === 10) return `234${digits}`;
+  return digits;
+}
+
+export default {
+  async fetch(request: Request, env: AppEnv, ctx: WorkerExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method.toUpperCase();
+
+    if (!path.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    try {
+      // 1. Health check
+      if (path === '/api/health' && method === 'GET') {
+        const config = await getPlatformConfig(env.DB);
+        return jsonResponse({
+          ok: true,
+          company: config.company_name,
+          cac: config.cac_number,
+          hasOpenRouterKey: Boolean((env.OPENROUTER_API_KEY || '').trim()),
+          hasKorapayKeys: Boolean(
+            (env.KORAPAY_SECRET_KEY || '').trim() &&
+              (config.korapay_public_key || env.KORAPAY_PUBLIC_KEY || '').trim()
+          ),
+        });
+      }
+
+      // 2. Public config
+      if (path === '/api/config' && method === 'GET') {
+        const config = await getPlatformConfig(env.DB);
+        return jsonResponse({ config: toPublicConfig(config, env) });
+      }
+
+      // 3. Create new project scoping session
+      if (path === '/api/sessions' && method === 'POST') {
+        const body = await readJsonBody<{ projectType?: ProjectType; sectorHint?: string }>(request);
+        const projectType: ProjectType =
+          body.projectType === 'mobile_app' ||
+          body.projectType === 'website' ||
+          body.projectType === 'both'
+            ? body.projectType
+            : 'mobile_app';
+
+        const config = await getPlatformConfig(env.DB);
+        const id = generateUniqueId();
+        const refCode = generateSecureRefCode();
+        const slug = slugifyProject(body.sectorHint || projectType, refCode);
+        const sectorHint = (body.sectorHint || '').trim().slice(0, 120);
+
+        const defaultTitle =
+          projectType === 'mobile_app'
+            ? 'Custom Mobile App'
+            : projectType === 'website'
+            ? 'Custom Business Website'
+            : 'Website & Mobile App Platform';
+
+        const selectionUserBubble =
+          projectType === 'mobile_app'
+            ? 'I want to build a Mobile App'
+            : projectType === 'website'
+            ? 'I want to build a Website'
+            : 'I want Both (Website + Mobile App)';
+
+        const promptGreeting =
+          projectType === 'mobile_app'
+            ? "Tell me briefly what this mobile app does and who it's for."
+            : projectType === 'website'
+            ? "Tell me briefly what this website does and who it's for."
+            : "Tell me briefly what this website and mobile app do and who they're for.";
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO project_sessions (
+              id, reference_code, slug, project_type, sector_hint, project_title,
+              amount_ngn, anchor_amount_ngn, funnel_step
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
+          ).bind(
+            id,
+            refCode,
+            slug,
+            projectType,
+            sectorHint,
+            defaultTitle,
+            config.commitment_fee,
+            config.standard_anchor_fee
+          ),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'user', ?, '[]')`
+          ).bind(id, selectionUserBubble),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'assistant', 'Okay', '[]')`
+          ).bind(id),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'assistant', ?, '[]')`
+          ).bind(id, promptGreeting),
+        ]);
+
+        const session = await findSessionByIdOrSlug(env.DB, id);
+        const messages = await getSessionMessages(env.DB, id);
+
+        console.log(
+          JSON.stringify({
+            message: 'created scoping session',
+            sessionId: id,
+            refCode,
+            projectType,
+          })
+        );
+
+        return jsonResponse(
+          {
+            session: session ? serializeSessionForClient(session) : null,
+            messages: messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              suggestedReplies: safeJsonArray(m.suggested_replies_json),
+              createdAt: m.created_at,
+            })),
+            config: toPublicConfig(config, env),
+          },
+          201
+        );
+      }
+
+      // 4. Get session by ID, slug, or refCode
+      const sessionGetMatch = path.match(/^\/api\/sessions\/([^/]+)$/);
+      if (sessionGetMatch && method === 'GET') {
+        const idOrSlug = decodeURIComponent(sessionGetMatch[1]);
+        const session = await findSessionByIdOrSlug(env.DB, idOrSlug);
+        if (!session) return errorResponse('Project session not found', 404);
+        const config = await getPlatformConfig(env.DB);
+        const messages = await getSessionMessages(env.DB, session.id);
+
+        return jsonResponse({
+          session: serializeSessionForClient(session),
+          messages: messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            suggestedReplies: safeJsonArray(m.suggested_replies_json),
+            createdAt: m.created_at,
+          })),
+          config: toPublicConfig(config, env),
+        });
+      }
+
+      // 5. Submit scoping message -> OpenRouter Gemini 3.8 Flash medium thinking
+      const messageMatch = path.match(/^\/api\/sessions\/([^/]+)\/messages$/);
+      if (messageMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(messageMatch[1]);
+        const session = await findSessionByIdOrSlug(env.DB, sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const body = await readJsonBody<{ content?: string }>(request);
+        const userMessage = (body.content || '').trim();
+        if (!userMessage) return errorResponse('Message content is required');
+        if (userMessage.length > 2000) return errorResponse('Message too long (max 2000 characters)');
+
+        const config = await getPlatformConfig(env.DB);
+        const history = await getSessionMessages(env.DB, session.id);
+        const prevSpec = parseExtractedSpec(session.extracted_spec_json);
+
+        const aiResult = await runScopingTurn({
+          apiKey: env.OPENROUTER_API_KEY,
+          config,
+          projectType: session.project_type,
+          history,
+          userMessage,
+          prevSpec,
+        });
+
+        const OPENING_PRESETS = new Set([
+          'I want to build a Mobile App',
+          'I want to build a Website',
+          'I want Both (Website + Mobile App)',
+        ]);
+        const nextTurnCount =
+          history.filter((m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim())).length + 1;
+        const resolvedTitle =
+          aiResult.extractedSpec.projectTitle ||
+          aiResult.extractedSpec.businessName ||
+          session.project_title;
+        const nextSlug = aiResult.extractedSpec.businessName
+          ? slugifyProject(aiResult.extractedSpec.businessName, session.reference_code)
+          : session.slug;
+
+        const bubbles =
+          aiResult.replies && aiResult.replies.length > 0 ? aiResult.replies : [aiResult.reply];
+        const batchStatements = [
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'user', ?, '[]')`
+          ).bind(session.id, userMessage),
+          ...bubbles.map((bubbleText, idx) =>
+            env.DB.prepare(
+              `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+               VALUES (?, 'assistant', ?, ?)`
+            ).bind(
+              session.id,
+              bubbleText,
+              idx === bubbles.length - 1 ? JSON.stringify(aiResult.suggestedReplies) : '[]'
+            )
+          ),
+          env.DB.prepare(
+            `UPDATE project_sessions
+             SET turn_count = ?,
+                 readiness_percent = ?,
+                 is_ready_for_preview = ?,
+                 extracted_spec_json = ?,
+                 project_title = ?,
+                 slug = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).bind(
+            nextTurnCount,
+            aiResult.readinessPercent,
+            aiResult.isReadyForPreview ? 1 : 0,
+            JSON.stringify(aiResult.extractedSpec),
+            resolvedTitle,
+            nextSlug,
+            session.id
+          ),
+        ];
+
+        await env.DB.batch(batchStatements);
+
+        const updatedSession = await findSessionByIdOrSlug(env.DB, session.id);
+        const updatedMessages = await getSessionMessages(env.DB, session.id);
+
+        return jsonResponse({
+          session: updatedSession ? serializeSessionForClient(updatedSession) : null,
+          messages: updatedMessages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            suggestedReplies: safeJsonArray(m.suggested_replies_json),
+            createdAt: m.created_at,
+          })),
+          usedFallback: aiResult.usedFallback,
+        });
+      }
+
+      // 6. Generate custom Front Product Hub Preview (max 2 generations per session)
+      const previewMatch = path.match(/^\/api\/sessions\/([^/]+)\/generate-preview$/);
+      if (previewMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(previewMatch[1]);
+        const session = await findSessionByIdOrSlug(env.DB, sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const body = await readJsonBody<{ forceRegenerate?: boolean }>(request).catch(() => ({
+          forceRegenerate: false,
+        }));
+
+        if (session.preview_html && !body.forceRegenerate) {
+          return jsonResponse({
+            session: serializeSessionForClient(session),
+            reusedExisting: true,
+          });
+        }
+
+        if (session.preview_generation_count >= 2) {
+          if (session.preview_html) {
+            return jsonResponse({
+              session: serializeSessionForClient(session),
+              rateLimited: true,
+            });
+          }
+          return errorResponse('Preview generation limit reached for this session', 429);
+        }
+
+        const config = await getPlatformConfig(env.DB);
+        const history = await getSessionMessages(env.DB, session.id);
+        const spec = parseExtractedSpec(session.extracted_spec_json);
+
+        const generated = await generateFrontPreview({
+          apiKey: env.OPENROUTER_API_KEY,
+          config,
+          projectType: session.project_type,
+          history,
+          spec,
+        });
+
+        await env.DB.prepare(
+          `UPDATE project_sessions
+           SET preview_html = ?,
+               preview_generation_count = preview_generation_count + 1,
+               funnel_step = 'preview_ready',
+               updated_at = datetime('now')
+           WHERE id = ?`
+        )
+          .bind(generated.html, session.id)
+          .run();
+
+        const updated = await findSessionByIdOrSlug(env.DB, session.id);
+        return jsonResponse({
+          session: updated ? serializeSessionForClient(updated) : null,
+          usedFallback: generated.usedFallback,
+        });
+      }
+
+      // 7. Sync progressive funnel state + capture Step 3 WhatsApp lead immediately
+      const funnelMatch = path.match(/^\/api\/sessions\/([^/]+)\/funnel$/);
+      if (funnelMatch && method === 'PATCH') {
+        const sessionId = decodeURIComponent(funnelMatch[1]);
+        const session = await findSessionByIdOrSlug(env.DB, sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const body = await readJsonBody<{
+          triggeredFeature?: string;
+          ownershipMode?: OwnershipMode | null;
+          projectTitle?: string;
+          ownerName?: string;
+          notifMethod?: NotifMethod;
+          notifContact?: string;
+          notifDisplay?: string;
+          contactCaptured?: boolean;
+          funnelStep?: string;
+          maxVisitedStep?: string;
+          audioQualified?: boolean;
+        }>(request);
+
+        const nextTitle = (body.projectTitle ?? session.project_title).trim();
+        const nextSlug =
+          nextTitle && nextTitle !== session.project_title
+            ? slugifyProject(nextTitle, session.reference_code)
+            : session.slug;
+        const nextNotifMethod = body.notifMethod ?? session.notif_method;
+        const nextNotifContact = (body.notifContact ?? session.notif_contact).trim();
+        const nextDerivedEmail =
+          nextNotifMethod === 'email' && nextNotifContact.includes('@')
+            ? nextNotifContact
+            : buildCustomerEmail({
+                ...session,
+                notif_method: nextNotifMethod,
+                notif_contact: nextNotifContact,
+              });
+
+        const becomingCaptured =
+          Boolean(body.contactCaptured) && session.contact_captured === 0 && Boolean(nextNotifContact);
+
+        await env.DB.prepare(
+          `UPDATE project_sessions
+           SET triggered_feature = ?,
+               ownership_mode = ?,
+               project_title = ?,
+               slug = ?,
+               owner_name = ?,
+               notif_method = ?,
+               notif_contact = ?,
+               notif_display = ?,
+               derived_email = ?,
+               contact_captured = ?,
+               funnel_step = ?,
+               max_visited_step = ?,
+               audio_qualified = ?,
+               updated_at = datetime('now')
+           WHERE id = ?`
+        )
+          .bind(
+            body.triggeredFeature ?? session.triggered_feature,
+            body.ownershipMode !== undefined ? body.ownershipMode : session.ownership_mode,
+            nextTitle || session.project_title,
+            nextSlug,
+            (body.ownerName ?? session.owner_name).trim(),
+            nextNotifMethod,
+            nextNotifContact,
+            (body.notifDisplay ?? session.notif_display).trim(),
+            nextDerivedEmail,
+            body.contactCaptured || session.contact_captured ? 1 : 0,
+            body.funnelStep ?? session.funnel_step,
+            body.maxVisitedStep ?? session.max_visited_step,
+            body.audioQualified || session.audio_qualified ? 1 : 0,
+            session.id
+          )
+          .run();
+
+        const updated = await findSessionByIdOrSlug(env.DB, session.id);
+
+        if (becomingCaptured && updated) {
+          const config = await getPlatformConfig(env.DB);
+          ctx.waitUntil(
+            sendTelegramAlert(config, env, 'New Lead Contact Captured (Step 3)', [
+              `Ref: #${updated.reference_code}`,
+              `Owner: ${updated.owner_name || 'Pending'}`,
+              `Project: ${updated.project_title}`,
+              `Channel: ${updated.notif_method.toUpperCase()} (${updated.notif_display || updated.notif_contact})`,
+              `Type: ${updated.project_type}`,
+            ])
+          );
+        }
+
+        return jsonResponse({
+          session: updated ? serializeSessionForClient(updated, false) : null,
+        });
+      }
+
+      // 8. Exit-intent "Having issues? Need help?" inquiry desk (zero login required)
+      if (path === '/api/inquiries' && method === 'POST') {
+        const body = await readJsonBody<{
+          sessionId?: string | null;
+          fromStep?: string;
+          whatsappContact?: string;
+          question?: string;
+        }>(request);
+
+        const question = (body.question || '').trim();
+        const whatsappContact = (body.whatsappContact || '').trim();
+        if (!question) return errorResponse('Please describe your question first');
+        if (!whatsappContact || whatsappContact.replace(/\D/g, '').length < 10) {
+          return errorResponse('Please include a valid WhatsApp or phone number so we can reply');
+        }
+
+        const config = await getPlatformConfig(env.DB);
+        const inquiryId = generateUniqueId();
+
+        await env.DB.prepare(
+          `INSERT INTO exit_inquiries (
+            id, session_id, from_step, whatsapp_contact, question, price_seen, anchor_price_seen
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            inquiryId,
+            body.sessionId || null,
+            body.fromStep || 'ownership_setup',
+            whatsappContact,
+            question,
+            config.commitment_fee,
+            config.standard_anchor_fee
+          )
+          .run();
+
+        ctx.waitUntil(
+          sendTelegramAlert(config, env, 'Pre-Payment Exit Inquiry ("Having issues?")', [
+            `Contact: ${whatsappContact}`,
+            `Step: ${body.fromStep || 'unknown'}`,
+            `Price Seen: ₦${config.commitment_fee.toLocaleString()} (Anchor ₦${config.standard_anchor_fee.toLocaleString()})`,
+            `Question: ${question}`,
+          ])
+        );
+
+        return jsonResponse(
+          {
+            inquiryId,
+            priceSeen: config.commitment_fee,
+            status: 'open',
+          },
+          201
+        );
+      }
+
+      // 9. Funnel telemetry endpoint
+      if (path === '/api/telemetry' && method === 'POST') {
+        await ensureDbInitialized(env.DB);
+        const body = await readJsonBody<{
+          sessionId?: string | null;
+          events?: Array<{
+            actionName: string;
+            category?: string;
+            step?: string;
+            meta?: Record<string, unknown>;
+          }>;
+        }>(request);
+
+        const events = Array.isArray(body.events) ? body.events.slice(0, 20) : [];
+        if (events.length > 0) {
+          await env.DB.batch(
+            events.map((ev) =>
+              env.DB.prepare(
+                `INSERT INTO telemetry_events (session_id, action_name, category, step, meta_json)
+                 VALUES (?, ?, ?, ?, ?)`
+              ).bind(
+                body.sessionId || null,
+                String(ev.actionName || 'event').slice(0, 120),
+                String(ev.category || 'funnel').slice(0, 60),
+                String(ev.step || '').slice(0, 60),
+                JSON.stringify(ev.meta || {})
+              )
+            )
+          );
+        }
+        return jsonResponse({ ok: true, count: events.length });
+      }
+
+      // 10. Initialize Korapay / Checkout transaction
+      if (path === '/api/payments/init' && method === 'POST') {
+        const body = await readJsonBody<{ sessionId?: string; channel?: string }>(request);
+        if (!body.sessionId) return errorResponse('sessionId is required');
+        const session = await findSessionByIdOrSlug(env.DB, body.sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const config = await getPlatformConfig(env.DB);
+        const amountNgn = config.commitment_fee;
+        const reference = buildKorapayReference(session.reference_code);
+        const customerEmail = session.derived_email || buildCustomerEmail(session);
+        const customerName = sanitizeKorapayText(
+          session.owner_name || session.project_title || 'Aliax Client',
+          'Aliax Client',
+          60
+        );
+        const narration = sanitizeKorapayText(
+          `Aliax Services Stage-1 Setup ${session.reference_code}`,
+          'Aliax Services Stage-1 Setup',
+          80
+        );
+        const notificationUrl =
+          url.protocol === 'https:' ? `${url.origin}/api/webhooks/korapay` : '';
+        const publicConfig = toPublicConfig(config, env);
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO payment_transactions (session_id, reference, amount_ngn, currency, status, channel)
+             VALUES (?, ?, ?, 'NGN', 'initialized', ?)`
+          ).bind(session.id, reference, amountNgn, body.channel || 'bank_transfer'),
+          env.DB.prepare(
+            `UPDATE project_sessions
+             SET korapay_reference = ?,
+                 amount_ngn = ?,
+                 anchor_amount_ngn = ?,
+                 derived_email = ?,
+                 funnel_step = 'final_commitment',
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).bind(reference, amountNgn, config.standard_anchor_fee, customerEmail, session.id),
+        ]);
+
+        return jsonResponse({
+          reference,
+          amountNgn,
+          currency: 'NGN',
+          customerName,
+          customerEmail,
+          korapayPublicKey: publicConfig.korapayPublicKey,
+          hasLiveKorapayKey: publicConfig.hasLiveKorapayKey,
+          narration,
+          notificationUrl,
+          metadata: {
+            sessionId: session.id,
+            refCode: session.reference_code,
+          },
+        });
+      }
+
+      // 11. Verify Korapay payment (live server-to-server OR explicit unconfigured local demo confirmation)
+      if (path === '/api/payments/verify' && method === 'POST') {
+        const body = await readJsonBody<{
+          sessionId?: string;
+          reference?: string;
+          sandboxDemo?: boolean;
+        }>(request);
+
+        if (!body.sessionId || !body.reference) {
+          return errorResponse('sessionId and reference are required');
+        }
+
+        const session = await findSessionByIdOrSlug(env.DB, body.sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const config = await getPlatformConfig(env.DB);
+        const secretKey = (env.KORAPAY_SECRET_KEY || '').trim();
+
+        if (!secretKey) {
+          if (!body.sandboxDemo) {
+            return errorResponse(
+              'Korapay secret key is not configured on the server yet. Please upload your transfer receipt instead.',
+              400
+            );
+          }
+
+          const host = url.hostname;
+          const isLocalTest = host === 'localhost' || host === '127.0.0.1' || host === 'example.com';
+          if (!isLocalTest) {
+            return errorResponse('Demo verification is disabled on production hosts without Korapay keys', 403);
+          }
+
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE payment_transactions
+               SET status = 'success', channel = 'sandbox_demo', verified_at = datetime('now'), raw_payload_json = ?
+               WHERE reference = ?`
+            ).bind(JSON.stringify({ mode: 'sandbox_demo', host }), body.reference),
+            env.DB.prepare(
+              `UPDATE project_sessions
+               SET payment_status = 'paid',
+                   payment_channel = 'sandbox_demo',
+                   korapay_reference = ?,
+                   funnel_step = 'paid_kickoff',
+                   paid_at = datetime('now'),
+                   updated_at = datetime('now')
+               WHERE id = ?`
+            ).bind(body.reference, session.id),
+          ]);
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({
+            verified: true,
+            session: updated ? serializeSessionForClient(updated) : null,
+          });
+        }
+
+        const check = await verifyKorapayChargeServerSide(
+          body.reference,
+          secretKey,
+          config.commitment_fee
+        );
+
+        if (!check.verified) {
+          await env.DB.prepare(
+            `UPDATE payment_transactions
+             SET status = ?, raw_payload_json = ?
+             WHERE reference = ?`
+          )
+            .bind(check.status, JSON.stringify(check.rawPayload), body.reference)
+            .run();
+
+          return jsonResponse({
+            verified: false,
+            status: check.status,
+            message: check.error || 'Payment still pending bank confirmation',
+          });
+        }
+
+        const wasAlreadyPaid = session.payment_status === 'paid';
+        await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE payment_transactions
+             SET status = 'success', channel = ?, verified_at = datetime('now'), raw_payload_json = ?
+             WHERE reference = ?`
+          ).bind(check.channel, JSON.stringify(check.rawPayload), body.reference),
+          env.DB.prepare(
+            `UPDATE project_sessions
+             SET payment_status = 'paid',
+                 payment_channel = ?,
+                 korapay_reference = ?,
+                 funnel_step = 'paid_kickoff',
+                 paid_at = COALESCE(paid_at, datetime('now')),
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).bind(check.channel, body.reference, session.id),
+        ]);
+
+        const updated = await findSessionByIdOrSlug(env.DB, session.id);
+        if (updated && !wasAlreadyPaid) {
+          ctx.waitUntil(
+            sendTelegramAlert(config, env, `₦${config.commitment_fee.toLocaleString()} Korapay Payment Confirmed!`, [
+              `Ref: #${updated.reference_code}`,
+              `Owner: ${updated.owner_name}`,
+              `Project: ${updated.project_title}`,
+              `Contact: ${updated.notif_display || updated.notif_contact}`,
+              `Channel: ${check.channel}`,
+            ])
+          );
+        }
+
+        return jsonResponse({
+          verified: true,
+          session: updated ? serializeSessionForClient(updated) : null,
+        });
+      }
+
+      // 12. Backup receipt proof upload to Cloudflare R2 (for NIP bank transfer delays or direct transfers)
+      if (path === '/api/payments/upload-proof' && method === 'POST') {
+        await ensureDbInitialized(env.DB);
+        const formData = await request.formData();
+        const sessionId = String(formData.get('sessionId') || '').trim();
+        const file = formData.get('proof');
+
+        if (!sessionId) return errorResponse('sessionId is required');
+        if (!(file instanceof File)) return errorResponse('Receipt file is required');
+        if (file.size === 0 || file.size > 8 * 1024 * 1024) {
+          return errorResponse('Receipt file must be between 1 byte and 8 MB');
+        }
+
+        const allowedTypes = [
+          'image/png',
+          'image/jpeg',
+          'image/jpg',
+          'image/webp',
+          'application/pdf',
+        ];
+        const mimeType = file.type || 'application/octet-stream';
+        if (!allowedTypes.includes(mimeType)) {
+          return errorResponse('Only PNG, JPG, WEBP, or PDF receipts are accepted');
+        }
+
+        const session = await findSessionByIdOrSlug(env.DB, sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const ext = mimeType === 'application/pdf' ? 'pdf' : mimeType.split('/')[1] || 'png';
+        const r2Key = `proofs/${session.id}-${generateUniqueId()}.${ext}`;
+        const buf = await file.arrayBuffer();
+
+        await env.MEDIA_BUCKET.put(r2Key, buf, {
+          httpMetadata: { contentType: mimeType },
+          customMetadata: {
+            sessionId: session.id,
+            refCode: session.reference_code,
+          },
+        });
+
+        await env.DB.prepare(
+          `UPDATE project_sessions
+           SET payment_status = CASE WHEN payment_status = 'paid' THEN 'paid' ELSE 'proof_uploaded' END,
+               payment_channel = CASE WHEN payment_channel = '' THEN 'bank_transfer_receipt' ELSE payment_channel END,
+               proof_r2_key = ?,
+               proof_mime_type = ?,
+               funnel_step = 'paid_kickoff',
+               updated_at = datetime('now')
+           WHERE id = ?`
+        )
+          .bind(r2Key, mimeType, session.id)
+          .run();
+
+        const config = await getPlatformConfig(env.DB);
+        const updated = await findSessionByIdOrSlug(env.DB, session.id);
+
+        if (updated) {
+          ctx.waitUntil(
+            sendTelegramAlert(config, env, 'Bank Transfer Receipt Uploaded!', [
+              `Ref: #${updated.reference_code}`,
+              `Owner: ${updated.owner_name}`,
+              `Project: ${updated.project_title}`,
+              `Contact: ${updated.notif_display || updated.notif_contact}`,
+              `Amount: ₦${config.commitment_fee.toLocaleString()}`,
+            ])
+          );
+        }
+
+        return jsonResponse({
+          uploaded: true,
+          session: updated ? serializeSessionForClient(updated) : null,
+        });
+      }
+
+      // 13. Korapay Webhook endpoint (HMAC-SHA256 verified against x-korapay-signature)
+      if (path === '/api/webhooks/korapay' && method === 'POST') {
+        await ensureDbInitialized(env.DB);
+        const signature = request.headers.get('x-korapay-signature') || '';
+        const payload = await readJsonBody<{
+          event?: string;
+          data?: Record<string, unknown>;
+        }>(request);
+
+        const secretKey = (env.KORAPAY_SECRET_KEY || '').trim();
+        if (!secretKey) {
+          return errorResponse('Webhook secret key not configured', 503);
+        }
+
+        if (!payload.data || typeof payload.data !== 'object') {
+          return errorResponse('Missing webhook data object', 400);
+        }
+
+        const validSig = await verifyKorapayWebhookSignature(payload.data, signature, secretKey);
+        if (!validSig) {
+          console.error(JSON.stringify({ message: 'invalid korapay webhook signature' }));
+          return errorResponse('Invalid webhook signature', 401);
+        }
+
+        if (payload.event === 'charge.success') {
+          const paymentRef = String(
+            payload.data.payment_reference || payload.data.reference || ''
+          ).trim();
+          const amountPaid = Number(payload.data.amount || 0);
+          const currency = String(payload.data.currency || 'NGN').toUpperCase();
+          const txStatus = String(payload.data.transaction_status || payload.data.status || 'success').toLowerCase();
+          const channel = String(payload.data.payment_method || 'bank_transfer');
+
+          const tx = await env.DB.prepare(
+            'SELECT * FROM payment_transactions WHERE reference = ? LIMIT 1'
+          )
+            .bind(paymentRef)
+            .first<PaymentTransactionRow>();
+
+          if (tx && txStatus !== 'underpaid' && currency === 'NGN' && amountPaid >= tx.amount_ngn) {
+            const wasAlreadyPaid = tx.status === 'success';
+            await env.DB.batch([
+              env.DB.prepare(
+                `UPDATE payment_transactions
+                 SET status = 'success', channel = ?, verified_at = datetime('now'), raw_payload_json = ?
+                 WHERE reference = ?`
+              ).bind(channel, JSON.stringify(payload), paymentRef),
+              env.DB.prepare(
+                `UPDATE project_sessions
+                 SET payment_status = 'paid',
+                     payment_channel = ?,
+                     korapay_reference = ?,
+                     funnel_step = 'paid_kickoff',
+                     paid_at = COALESCE(paid_at, datetime('now')),
+                     updated_at = datetime('now')
+                 WHERE id = ?`
+              ).bind(channel, paymentRef, tx.session_id),
+            ]);
+
+            const config = await getPlatformConfig(env.DB);
+            const session = await findSessionByIdOrSlug(env.DB, tx.session_id);
+            if (session && !wasAlreadyPaid) {
+              ctx.waitUntil(
+                sendTelegramAlert(config, env, `Korapay Webhook Confirmed (₦${amountPaid.toLocaleString()})`, [
+                  `Ref: #${session.reference_code}`,
+                  `Owner: ${session.owner_name}`,
+                  `Project: ${session.project_title}`,
+                  `Contact: ${session.notif_display || session.notif_contact}`,
+                ])
+              );
+            }
+          }
+        } else if (payload.event === 'charge.failed') {
+          const paymentRef = String(
+            payload.data.payment_reference || payload.data.reference || ''
+          ).trim();
+          if (paymentRef) {
+            await env.DB.prepare(
+              `UPDATE payment_transactions
+               SET status = 'failed', raw_payload_json = ?
+               WHERE reference = ? AND status = 'initialized'`
+            )
+              .bind(JSON.stringify(payload), paymentRef)
+              .run();
+          }
+        }
+
+        return jsonResponse({ received: true });
+      }
+
+      // 14. Public Stage-1 Interactive Prototype endpoint (/api/stage1/:slug)
+      const stage1Match = path.match(/^\/api\/stage1\/([^/]+)$/);
+      if (stage1Match && method === 'GET') {
+        const slug = decodeURIComponent(stage1Match[1]);
+        const session = await findSessionByIdOrSlug(env.DB, slug);
+        if (!session) return errorResponse('Stage-1 prototype not found', 404);
+
+        const adminBypass = await isAdminAuthorized(request, env);
+        if (!session.stage1_published && !adminBypass) {
+          return errorResponse('Stage-1 working prototype is still being prepared by your engineer', 403);
+        }
+
+        const config = await getPlatformConfig(env.DB);
+        return jsonResponse({
+          session: {
+            id: session.id,
+            referenceCode: session.reference_code,
+            slug: session.slug,
+            projectTitle: session.project_title,
+            ownerName: session.owner_name,
+            stage1Html: session.stage1_prototype_html,
+            stage1Published: Boolean(session.stage1_published),
+          },
+          config: toPublicConfig(config, env),
+        });
+      }
+
+      // 15. R2 Media streaming endpoint (/api/media/:folder/:filename)
+      const mediaMatch = path.match(/^\/api\/media\/(audio|proofs)\/([^/]+)$/);
+      if (mediaMatch && method === 'GET') {
+        const folder = mediaMatch[1];
+        const filename = decodeURIComponent(mediaMatch[2]);
+        const r2Key = `${folder}/${filename}`;
+
+        if (folder === 'proofs') {
+          const adminOk = await isAdminAuthorized(request, env);
+          const sessionIdQuery = url.searchParams.get('session_id') || '';
+          if (!adminOk) {
+            if (!sessionIdQuery) return errorResponse('Unauthorized receipt access', 401);
+            const owningSession = await env.DB.prepare(
+              'SELECT id FROM project_sessions WHERE id = ? AND proof_r2_key = ? LIMIT 1'
+            )
+              .bind(sessionIdQuery, r2Key)
+              .first();
+            if (!owningSession) return errorResponse('Unauthorized receipt access', 401);
+          }
+        }
+
+        const rangeHeader = request.headers.get('range');
+        const obj = await env.MEDIA_BUCKET.get(
+          r2Key,
+          rangeHeader ? { range: request.headers } : undefined
+        );
+        if (!obj) return errorResponse('Media file not found', 404);
+
+        const headers = new Headers();
+        obj.writeHttpMetadata(headers);
+        headers.set('etag', obj.httpEtag);
+        headers.set('accept-ranges', 'bytes');
+        headers.set(
+          'cache-control',
+          folder === 'audio' ? 'public, max-age=3600' : 'private, max-age=300'
+        );
+
+        return new Response(obj.body, {
+          status: rangeHeader && obj.range ? 206 : 200,
+          headers,
+        });
+      }
+
+      // =========================================================================
+      // ADMIN ENDPOINTS (Constant-Time Protected by ADMIN_PASSCODE)
+      // =========================================================================
+      if (path.startsWith('/api/admin/')) {
+        const ok = await isAdminAuthorized(request, env);
+        if (!ok) {
+          return errorResponse('Invalid admin passcode', 401);
+        }
+
+        if (path === '/api/admin/overview' && method === 'GET') {
+          const config = await getPlatformConfig(env.DB);
+          const sessionsRes = await env.DB.prepare(
+            `SELECT * FROM project_sessions ORDER BY created_at DESC LIMIT 200`
+          ).all<ProjectSessionRow>();
+          const inquiriesRes = await env.DB.prepare(
+            `SELECT * FROM exit_inquiries ORDER BY created_at DESC LIMIT 100`
+          ).all<ExitInquiryRow>();
+          const telemetryRes = await env.DB.prepare(
+            `SELECT action_name, COUNT(*) as total FROM telemetry_events GROUP BY action_name`
+          ).all<{ action_name: string; total: number }>();
+
+          const sessions = (sessionsRes.results || []).map((s) =>
+            serializeSessionForClient(s, false)
+          );
+          const metrics = {
+            totalSessions: sessions.length,
+            previewsGenerated: sessions.filter((s) => s.hasPreview).length,
+            contactsCaptured: sessions.filter((s) => s.contactCaptured).length,
+            proofsUploaded: sessions.filter((s) => s.paymentStatus === 'proof_uploaded').length,
+            paidCount: sessions.filter((s) => s.paymentStatus === 'paid').length,
+            exitInquiriesCount: (inquiriesRes.results || []).length,
+            revenueNgn: sessions
+              .filter((s) => s.paymentStatus === 'paid')
+              .reduce((sum, s) => sum + s.amountNgn, 0),
+          };
+
+          return jsonResponse({
+            metrics,
+            sessions,
+            inquiries: inquiriesRes.results || [],
+            telemetryCounts: telemetryRes.results || [],
+            config,
+            hasOpenRouterKey: Boolean((env.OPENROUTER_API_KEY || '').trim()),
+            hasKorapaySecretKey: Boolean((env.KORAPAY_SECRET_KEY || '').trim()),
+          });
+        }
+
+        const adminSessionMatch = path.match(/^\/api\/admin\/sessions\/([^/]+)$/);
+        if (adminSessionMatch && method === 'GET') {
+          const id = decodeURIComponent(adminSessionMatch[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          const messages = await getSessionMessages(env.DB, session.id);
+          const txRes = await env.DB.prepare(
+            'SELECT * FROM payment_transactions WHERE session_id = ? ORDER BY id DESC'
+          )
+            .bind(session.id)
+            .all<PaymentTransactionRow>();
+          const eventsRes = await env.DB.prepare(
+            'SELECT * FROM telemetry_events WHERE session_id = ? ORDER BY id DESC LIMIT 100'
+          )
+            .bind(session.id)
+            .all<TelemetryEventRow>();
+
+          return jsonResponse({
+            session: {
+              ...serializeSessionForClient(session, true),
+              stage1PrototypeHtml: session.stage1_prototype_html,
+            },
+            messages: messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              suggestedReplies: safeJsonArray(m.suggested_replies_json),
+              createdAt: m.created_at,
+            })),
+            transactions: txRes.results || [],
+            events: eventsRes.results || [],
+          });
+        }
+
+        if (path === '/api/admin/config' && method === 'PATCH') {
+          const current = await getPlatformConfig(env.DB);
+          const body = await readJsonBody<Partial<{
+            commitment_fee: number;
+            standard_anchor_fee: number;
+            text_gate_enabled: boolean;
+            audio_enabled: boolean;
+            simulated_failure_enabled: boolean;
+            audio_url: string;
+            admin_whatsapp: string;
+            lead_engineer_name: string;
+            company_name: string;
+            cac_number: string;
+            scoping_model: string;
+            preview_model: string;
+            reasoning_effort: string;
+            korapay_public_key: string;
+            fallback_bank_name: string;
+            fallback_account_number: string;
+            fallback_account_name: string;
+            telegram_bot_token: string;
+            telegram_chat_id: string;
+          }>>(request);
+
+          await env.DB.prepare(
+            `UPDATE platform_config
+             SET commitment_fee = ?,
+                 standard_anchor_fee = ?,
+                 text_gate_enabled = ?,
+                 audio_enabled = ?,
+                 simulated_failure_enabled = ?,
+                 audio_url = ?,
+                 admin_whatsapp = ?,
+                 lead_engineer_name = ?,
+                 company_name = ?,
+                 cac_number = ?,
+                 scoping_model = ?,
+                 preview_model = ?,
+                 reasoning_effort = ?,
+                 korapay_public_key = ?,
+                 fallback_bank_name = ?,
+                 fallback_account_number = ?,
+                 fallback_account_name = ?,
+                 telegram_bot_token = ?,
+                 telegram_chat_id = ?,
+                 updated_at = datetime('now')
+             WHERE id = 1`
+          )
+            .bind(
+              Number(body.commitment_fee ?? current.commitment_fee) || 5000,
+              Number(body.standard_anchor_fee ?? current.standard_anchor_fee) || 25000,
+              body.text_gate_enabled !== undefined
+                ? body.text_gate_enabled
+                  ? 1
+                  : 0
+                : current.text_gate_enabled,
+              body.audio_enabled !== undefined ? (body.audio_enabled ? 1 : 0) : current.audio_enabled,
+              body.simulated_failure_enabled !== undefined
+                ? body.simulated_failure_enabled
+                  ? 1
+                  : 0
+                : current.simulated_failure_enabled,
+              (body.audio_url ?? current.audio_url).trim() || '/audio/final-cta.mp3',
+              normalizeWaPhone(body.admin_whatsapp ?? current.admin_whatsapp) || '2349037430356',
+              (body.lead_engineer_name ?? current.lead_engineer_name).trim(),
+              (body.company_name ?? current.company_name).trim(),
+              (body.cac_number ?? current.cac_number).trim(),
+              (body.scoping_model ?? current.scoping_model).trim(),
+              (body.preview_model ?? current.preview_model).trim(),
+              (body.reasoning_effort ?? current.reasoning_effort).trim() || 'medium',
+              (body.korapay_public_key ?? current.korapay_public_key).trim(),
+              (body.fallback_bank_name ?? current.fallback_bank_name).trim(),
+              (body.fallback_account_number ?? current.fallback_account_number).trim(),
+              (body.fallback_account_name ?? current.fallback_account_name).trim(),
+              (body.telegram_bot_token ?? current.telegram_bot_token).trim(),
+              (body.telegram_chat_id ?? current.telegram_chat_id).trim()
+            )
+            .run();
+
+          const updated = await getPlatformConfig(env.DB);
+          return jsonResponse({ config: updated, publicConfig: toPublicConfig(updated, env) });
+        }
+
+        if (path === '/api/admin/upload-audio' && method === 'POST') {
+          await ensureDbInitialized(env.DB);
+          const formData = await request.formData();
+          const file = formData.get('audio');
+          if (!(file instanceof File)) return errorResponse('Audio file is required');
+          if (file.size === 0 || file.size > 15 * 1024 * 1024) {
+            return errorResponse('Audio file must be between 1 byte and 15 MB');
+          }
+
+          const mime = file.type || 'audio/mpeg';
+          const ext = mime.includes('wav') ? 'wav' : mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : 'mp3';
+          const filename = `custom-cta-${Date.now()}.${ext}`;
+          const r2Key = `audio/${filename}`;
+
+          await env.MEDIA_BUCKET.put(r2Key, await file.arrayBuffer(), {
+            httpMetadata: { contentType: mime },
+          });
+
+          const audioUrl = `/api/media/${r2Key}`;
+          await env.DB.prepare(
+            `UPDATE platform_config SET audio_url = ?, updated_at = datetime('now') WHERE id = 1`
+          )
+            .bind(audioUrl)
+            .run();
+
+          return jsonResponse({ audioUrl });
+        }
+
+        const approveMatch = path.match(/^\/api\/admin\/sessions\/([^/]+)\/approve-payment$/);
+        if (approveMatch && method === 'PATCH') {
+          const id = decodeURIComponent(approveMatch[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          await env.DB.prepare(
+            `UPDATE project_sessions
+             SET payment_status = 'paid',
+                 paid_at = COALESCE(paid_at, datetime('now')),
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          )
+            .bind(session.id)
+            .run();
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({ session: updated ? serializeSessionForClient(updated, false) : null });
+        }
+
+        const genStage1Match = path.match(/^\/api\/admin\/sessions\/([^/]+)\/generate-stage1$/);
+        if (genStage1Match && method === 'POST') {
+          const id = decodeURIComponent(genStage1Match[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          const body = await readJsonBody<{ engineerNotes?: string }>(request).catch(() => ({
+            engineerNotes: '',
+          }));
+          const config = await getPlatformConfig(env.DB);
+          const history = await getSessionMessages(env.DB, session.id);
+          const spec = parseExtractedSpec(session.extracted_spec_json);
+
+          const result = await generateStage1WorkingPrototype({
+            apiKey: env.OPENROUTER_API_KEY,
+            config,
+            projectType: session.project_type,
+            projectTitle: session.project_title || spec.businessName || 'Client Project',
+            ownerName: session.owner_name || 'Client',
+            history,
+            spec,
+            engineerNotes: body.engineerNotes || session.stage1_engineer_notes,
+          });
+
+          await env.DB.prepare(
+            `UPDATE project_sessions
+             SET stage1_prototype_html = ?,
+                 stage1_engineer_notes = ?,
+                 stage1_published = 1,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          )
+            .bind(result.html, body.engineerNotes || session.stage1_engineer_notes, session.id)
+            .run();
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({
+            session: updated ? serializeSessionForClient(updated, false) : null,
+            stage1PrototypeHtml: result.html,
+            usedFallback: result.usedFallback,
+          });
+        }
+
+        const patchStage1Match = path.match(/^\/api\/admin\/sessions\/([^/]+)\/stage1$/);
+        if (patchStage1Match && method === 'PATCH') {
+          const id = decodeURIComponent(patchStage1Match[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          const body = await readJsonBody<{
+            stage1Published?: boolean;
+            engineerNotes?: string;
+            stage1Html?: string;
+          }>(request);
+
+          await env.DB.prepare(
+            `UPDATE project_sessions
+             SET stage1_published = ?,
+                 stage1_engineer_notes = ?,
+                 stage1_prototype_html = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          )
+            .bind(
+              body.stage1Published !== undefined
+                ? body.stage1Published
+                  ? 1
+                  : 0
+                : session.stage1_published,
+              body.engineerNotes ?? session.stage1_engineer_notes,
+              body.stage1Html ?? session.stage1_prototype_html,
+              session.id
+            )
+            .run();
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({ session: updated ? serializeSessionForClient(updated, false) : null });
+        }
+      }
+
+      return errorResponse('API endpoint not found', 404);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Internal server error';
+      console.error(JSON.stringify({ message: 'worker api error', path, error: msg }));
+      return errorResponse(msg, msg === 'Invalid JSON payload' ? 400 : 500);
+    }
+  },
+} satisfies WorkerHandler<AppEnv>;
+
+function safeJsonArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
