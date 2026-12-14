@@ -75,12 +75,8 @@ export function PresetEntryStage({
   onResumeSavedStep4,
   onDismissSavedStep4,
 }: PresetEntryStageProps) {
-  const optionsRef = useRef<HTMLDivElement>(null);
   const certSectionRef = useRef<HTMLElement>(null);
 
-  const [pulseOptions, setPulseOptions] = useState(false);
-
-  // Typewriter headline state
   const [phraseIndex, setPhraseIndex] = useState(0);
   const [typedText, setTypedText] = useState(TYPEWRITER_PHRASES[0]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -148,10 +144,9 @@ export function PresetEntryStage({
     return () => observer.disconnect();
   }, []);
 
-  const handleHeaderStartClick = () => {
-    optionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    setPulseOptions(true);
-    window.setTimeout(() => setPulseOptions(false), 900);
+  const handleHeaderTermsClick = () => {
+    setAgreementOpen(true);
+    certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -171,11 +166,11 @@ export function PresetEntryStage({
 
         <button
           type="button"
-          className="entry-header-cta"
-          onClick={handleHeaderStartClick}
+          className="entry-header-terms-pill"
+          onClick={handleHeaderTermsClick}
         >
-          <span>get started</span>
-          <ArrowRight size={13} strokeWidth={2.5} />
+          <FileCheck2 size={13} strokeWidth={2.3} />
+          <span>written terms</span>
         </button>
       </header>
 
@@ -243,14 +238,7 @@ export function PresetEntryStage({
         </div>
 
         {/* Interactive Build Selection Stack */}
-        <div
-          ref={optionsRef}
-          className={`entry-options-stack ${pulseOptions ? 'is-pulsing' : ''}`}
-        >
-          <div className="entry-options-caption">
-            TAP ONE TO START
-          </div>
-
+        <div className="entry-options-stack">
           <button
             id="preset-mobile-app"
             type="button"
