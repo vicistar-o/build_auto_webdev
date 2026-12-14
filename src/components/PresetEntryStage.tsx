@@ -29,44 +29,6 @@ const TYPEWRITER_PHRASES = [
   'Android & iOS app',
 ];
 
-/**
- * Temporary geometric AX monogram placeholder until the user supplies
- * the final logo asset.
- */
-function AliaxLogoMark() {
-  return (
-    <svg
-      width="26"
-      height="26"
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-      className="entry-logo-svg"
-    >
-      <path
-        d="M5.5 25L13.5 7L17.5 16M8.5 19.5H16"
-        stroke="#0f172a"
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M15.5 7L26.5 25M26.5 7L15.5 25"
-        stroke="#0f172a"
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M18.5 12.2L22.2 18.2"
-        stroke="#00c46a"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 export function PresetEntryStage({
   config,
   loading = false,
@@ -154,8 +116,14 @@ export function PresetEntryStage({
       {/* Floating Pill Header */}
       <header className="entry-topbar-pill">
         <div className="entry-brand-lockup">
-          <div className="entry-logo-slot" title="Aliax Logo">
-            <AliaxLogoMark />
+          <div className="entry-logo-slot">
+            <img
+              src="/aliax-logo.svg"
+              alt="Aliax logo"
+              width={30}
+              height={30}
+              className="entry-logo-img"
+            />
           </div>
           <span className="entry-wordmark">aliax</span>
           <span className="entry-webdev-badge">
@@ -169,8 +137,8 @@ export function PresetEntryStage({
           className="entry-header-terms-pill"
           onClick={handleHeaderTermsClick}
         >
-          <FileCheck2 size={13} strokeWidth={2.3} />
-          <span>written terms</span>
+          <FileCheck2 size={12.5} strokeWidth={2.3} />
+          <span>our terms</span>
         </button>
       </header>
 
@@ -218,7 +186,7 @@ export function PresetEntryStage({
             <FileCheck2 size={15} strokeWidth={2.2} className="entry-cert-contract-icon" />
             <div className="entry-cert-contract-text">
               <span className="entry-cert-contract-title">Signed Agreement</span>
-              <span className="entry-cert-contract-sub">1-Page Written Contract</span>
+              <span className="entry-cert-contract-sub">1-Page Contract</span>
             </div>
           </div>
         </div>
