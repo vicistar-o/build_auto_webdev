@@ -213,6 +213,112 @@
   animation: skeleton-shimmer 1.4s infinite ease-in-out;
 }
 
+@keyframes brief-orbit-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes brief-orbit-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes brief-core-breathe {
+  0%, 100% { transform: scale(0.9); opacity: 0.92; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+
+.brief-orbit-outer {
+  transform-origin: 22px 22px;
+  animation: brief-orbit-ccw 7s linear infinite;
+}
+
+.brief-orbit-inner {
+  transform-origin: 22px 22px;
+  animation: brief-orbit-cw 1.9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.brief-orbit-core {
+  transform-origin: 22px 22px;
+  animation: brief-core-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes brief-spec-sweep {
+  0% { transform: translate3d(-110%, 0, 0); }
+  100% { transform: translate3d(120%, 0, 0); }
+}
+
+.brief-spec-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.brief-spec-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-110%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 196, 106, 0.22) 45%,
+    rgba(255, 255, 255, 0.85) 55%,
+    transparent 100%
+  );
+  animation: brief-spec-sweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes brief-card-spring {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.brief-card-enter {
+  animation: brief-card-spring 0.44s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes brief-stagger-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.brief-stagger-1 {
+  animation: brief-stagger-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.brief-stagger-2 {
+  animation: brief-stagger-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
+}
+
+.brief-stagger-3 {
+  animation: brief-stagger-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}
+
+@keyframes spec-dot-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+.brief-spec-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #00c46a;
+  animation: spec-dot-blink 1.2s ease-in-out infinite;
+}
+
 @keyframes spin-360 {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }

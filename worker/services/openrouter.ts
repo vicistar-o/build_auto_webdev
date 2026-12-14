@@ -223,6 +223,9 @@ function buildDeterministicScopingFallback(
     !prevSpec.businessName &&
     userTurnNumber >= 2 &&
     !lower.includes('sample name') &&
+    !lower.includes("don't have a name") &&
+    !lower.includes('dont have a name') &&
+    !lower.includes('no name') &&
     userMessage.trim().length >= 2 &&
     userMessage.trim().length <= 55 &&
     !lower.startsWith('both') &&
@@ -304,7 +307,7 @@ function buildDeterministicScopingFallback(
     return {
       reply: replies[0],
       replies,
-      suggestedReplies: ['Use a sample name for now'],
+      suggestedReplies: ["I don't have a name yet"],
       readinessPercent: 88,
       isReadyForPreview: false,
       extractedSpec: merged,
@@ -374,12 +377,12 @@ LANGUAGE & TONE RULES (STRICT):
    - Payments/marketplaces: users can connect their own Paystack/bank account or confirm transfers manually.
 7. QUICK OPTIONS ("suggestedReplies"):
    - Return [] when you want them to type their own details.
-   - Return 2 to 3 very short options ONLY for simple choice questions (e.g. ["Phones only", "Phones & laptops"] or ["Pay online", "Bank transfer", "No payment needed"] or ["Use a sample name for now"] on Turn 3).
+   - Return 2 to 3 very short options ONLY for simple choice questions (e.g. ["Phones only", "Phones & laptops"] or ["Pay online", "Bank transfer", "No payment needed"] or ["I don't have a name yet"] on Turn 3).
 8. TURN PLAN (Current substantive turn = ${userTurnNumber}, Type = ${typeLabel}):
    - Turn 1: Item 1 briefly sums up what they want in 1 plain sentence. Item 2 asks 1 simple question about who uses it or what devices (phones, laptops, or both). readinessPercent=40, isReadyForPreview=false.
    - Turn 2: Give at most 1 short practical tip in Item 1 if relevant, then ask 1 simple question about payments or the main action users take (include "No payment needed" if relevant). readinessPercent=72, isReadyForPreview=false.
-   - Turn 3: If extractedSpec.businessName is still empty, ask in 1 short item: "What name should we put on this project?" with suggestedReplies=["Use a sample name for now"], readinessPercent=88, isReadyForPreview=false. If the name is already clear, confirm it is ready in 2 short items and set readinessPercent=100, isReadyForPreview=true, suggestedReplies=[].
-   - Turn 4+: Force isReadyForPreview=true, readinessPercent=100, suggestedReplies=[]. If businessName is blank or sample requested, pick a clean realistic name that fits their idea. Tell them plainly to tap View Live Preview below.
+   - Turn 3: If extractedSpec.businessName is still empty, ask in 1 short item: "What name should we put on this project?" with suggestedReplies=["I don't have a name yet"], readinessPercent=88, isReadyForPreview=false. If the name is already clear, confirm it is ready in 2 short items and set readinessPercent=100, isReadyForPreview=true, suggestedReplies=[].
+   - Turn 4+: Force isReadyForPreview=true, readinessPercent=100, suggestedReplies=[]. If businessName is blank or the user said they don't have a name yet, invent a clean, realistic, memorable name that fits their exact idea. Tell them plainly to tap View Live Preview below.
 
 Previously extracted spec: ${JSON.stringify(prevSpec)}
 

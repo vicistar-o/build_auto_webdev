@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Lock,
-  Sparkles,
 } from 'lucide-react';
 import type {
   ProjectSessionDTO,
@@ -53,14 +52,134 @@ function getUniversalOpeningQuestion(projectType: ProjectType): string {
   return 'What should this website and mobile app do, and who are they for?';
 }
 
-function getTurnZeroPlaceholder(projectType: ProjectType): string {
-  if (projectType === 'mobile_app') {
-    return 'e.g. People can sign up on their phone, browse services or items, place orders, and get updates...';
+function getContextualPlaceholder(
+  projectType: ProjectType,
+  question: string,
+  isTurnZero: boolean,
+  isNameQuestion: boolean
+): string {
+  if (isTurnZero) {
+    if (projectType === 'mobile_app') {
+      return 'e.g. People can sign up on their phone, browse what is offered, place orders, and get updates...';
+    }
+    if (projectType === 'website') {
+      return 'e.g. People can visit to see what is offered, send requests, book, or pay online...';
+    }
+    return 'e.g. Users open the mobile app on their phone while everything is tracked on the website...';
   }
-  if (projectType === 'website') {
-    return 'e.g. People can visit to see what is offered, send requests, book, or pay online...';
+  if (isNameQuestion) {
+    return 'Enter your project or brand name...';
   }
-  return 'e.g. Users can access it on a mobile app while everything is tracked and managed on the website...';
+  const lower = question.toLowerCase();
+  if (lower.includes('phone') || lower.includes('laptop') || lower.includes('device')) {
+    return 'e.g. Mostly phones, plus a laptop for admin...';
+  }
+  if (lower.includes('pay') || lower.includes('transfer') || lower.includes('bank') || lower.includes('pin')) {
+    return 'e.g. People can pay online or send a bank transfer...';
+  }
+  return 'Write it in your own plain words...';
+}
+
+/**
+ * Custom geometric precision-drafting motion emblem (zero AI sparkle clichés).
+ */
+function EngineeringMotionMark() {
+  return (
+    <div className="brief-motion-emblem" aria-hidden="true">
+      <svg width="44" height="44" viewBox="0 0 44 44" fill="none">
+        <circle
+          cx="22"
+          cy="22"
+          r="18"
+          stroke="#d1e7dd"
+          strokeWidth="1.5"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r="18"
+          stroke="#052617"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeDasharray="16 14 6 14"
+          className="brief-orbit-outer"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r="11.5"
+          stroke="#00c46a"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeDasharray="24 48"
+          className="brief-orbit-inner"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r="4"
+          fill="#052617"
+          className="brief-orbit-core"
+        />
+        <circle cx="22" cy="22" r="1.6" fill="#00e07a" />
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Smooth letter-by-letter typewriter reveal for each incoming question.
+ */
+function useTypewriterReveal(text: string, enabled: boolean): {
+  displayed: string;
+  isTyping: boolean;
+} {
+  const [charCount, setCharCount] = useState<number>(() => {
+    if (!enabled) return text.length;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return text.length;
+    }
+    return 0;
+  });
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      const doneTimer = window.setTimeout(() => setCharCount(text.length), 0);
+      return () => window.clearTimeout(doneTimer);
+    }
+
+    let count = 0;
+    const resetTimer = window.setTimeout(() => setCharCount(0), 0);
+    const interval = window.setInterval(() => {
+      count += 1;
+      setCharCount(count);
+      if (count >= text.length) {
+        window.clearInterval(interval);
+      }
+    }, 18);
+
+    return () => {
+      window.clearTimeout(resetTimer);
+      window.clearInterval(interval);
+    };
+  }, [text, enabled]);
+
+  if (!enabled) {
+    return { displayed: text, isTyping: false };
+  }
+
+  const clamped = Math.min(charCount, text.length);
+  return {
+    displayed: text.slice(0, clamped),
+    isTyping: clamped < text.length,
+  };
 }
 
 export function ScopingArchitectChat({
@@ -78,24 +197,22 @@ export function ScopingArchitectChat({
   const [reviewPhase, setReviewPhase] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
-  // Cycle reviewing copy smoothly while waiting for the desk response
+  // Cycle reviewing copy smoothly while desk processes the answer
   useEffect(() => {
     if (!sending) return;
     const t0 = window.setTimeout(() => setReviewPhase(0), 0);
-    const t1 = window.setTimeout(() => setReviewPhase(1), 950);
+    const t1 = window.setTimeout(() => setReviewPhase(1), 900);
     return () => {
       window.clearTimeout(t0);
       window.clearTimeout(t1);
     };
   }, [sending]);
 
-  // Parse messages into:
-  // 1) Past substantive Q&A pairs (for the compact "Saved so far" tray)
-  // 2) Current active assistant turn (optional "Noted" callout + main Question + suggested chips)
+  // Parse messages into past Q&A pairs and the current active prompt
   const { qaPairs, notedText, activeQuestion, quickChips, latestUserAnswer } = useMemo(() => {
     const filtered = messages.filter((m, idx) => {
-      // Skip initial auto-seeded preset bubble + legacy "Okay" seed row
       if (idx === 0 && m.role === 'user' && OPENING_PRESETS.has(m.content.trim())) {
         return false;
       }
@@ -105,7 +222,6 @@ export function ScopingArchitectChat({
       return true;
     });
 
-    // Collect trailing assistant messages as the current active prompt
     let trailingStart = filtered.length;
     while (trailingStart > 0 && filtered[trailingStart - 1]?.role === 'assistant') {
       trailingStart -= 1;
@@ -113,7 +229,6 @@ export function ScopingArchitectChat({
     const activeAssistants = filtered.slice(trailingStart);
     const earlierMessages = filtered.slice(0, trailingStart);
 
-    // Pair earlier user answers with the question that preceded them
     const pairs: Array<{ question: string; answer: string }> = [];
     let lastAssistantQuestion = getUniversalOpeningQuestion(session.projectType);
     for (const msg of earlierMessages) {
@@ -127,7 +242,6 @@ export function ScopingArchitectChat({
       }
     }
 
-    // Also capture the most recent user message (useful while `sending === true`)
     const lastUser = [...filtered].reverse().find((m) => m.role === 'user')?.content.trim() || '';
 
     const isTurnZero = session.turnCount === 0 && pairs.length === 0;
@@ -159,8 +273,16 @@ export function ScopingArchitectChat({
     };
   }, [messages, session.projectType, session.turnCount]);
 
-  // Endowed progress: starts at 25% because they already selected project type,
-  // smoothly advances to 100% and never drops backwards.
+  // Auto-grow textarea smoothly with zero ugly resize handle
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const minH = session.turnCount === 0 && qaPairs.length === 0 ? 96 : 74;
+    el.style.height = `${Math.max(minH, Math.min(el.scrollHeight, 200))}px`;
+  }, [inputText, session.turnCount, qaPairs.length]);
+
+  // Endowed progress: starts at 25% and glides smoothly to 100%
   const progressPercent = useMemo(() => {
     if (session.isReadyForPreview) return 100;
     const mapped = Math.round(25 + (session.readinessPercent || 0) * 0.72);
@@ -174,6 +296,23 @@ export function ScopingArchitectChat({
         : 90;
     return Math.min(96, Math.max(25, mapped, floorByTurn));
   }, [session.isReadyForPreview, session.readinessPercent, session.turnCount]);
+
+  const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
+  const displayedHeadingSource = showAddDetail
+    ? 'What extra detail would you like us to include?'
+    : session.isReadyForPreview
+    ? notedText || activeQuestion || 'Your project brief is ready.'
+    : activeQuestion;
+
+  const { displayed: typedHeading, isTyping: isHeadingTyping } = useTypewriterReveal(
+    displayedHeadingSource,
+    !sending
+  );
+
+  const isNameQuestion =
+    !isTurnZero &&
+    !showAddDetail &&
+    /\bname\b/i.test(activeQuestion);
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -191,10 +330,19 @@ export function ScopingArchitectChat({
     void onSendMessage(chip);
   };
 
-  const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
   const projectDisplayName =
     session.extractedSpec.businessName?.trim() || getTypeDisplayLabel(session.projectType);
   const keyModules = session.extractedSpec.keyModules || [];
+  const hasInput = inputText.trim().length > 0;
+
+  const reviewingTitle =
+    progressPercent >= 85
+      ? reviewPhase === 0
+        ? 'Noting your details...'
+        : 'Finalizing your project brief...'
+      : reviewPhase === 0
+      ? 'Noting your details...'
+      : 'Updating your project plan...';
 
   return (
     <main className="brief-screen anim-stage-enter">
@@ -228,7 +376,7 @@ export function ScopingArchitectChat({
 
       {/* Main Centered Executive Brief Stage */}
       <section className="brief-stage-wrap">
-        {/* Compact Saved-So-Far Tray (Endowment Momentum, Turn 1+) */}
+        {/* Compact Saved-So-Far Tray */}
         {qaPairs.length > 0 && (
           <div className="brief-history-shell anim-step-panel">
             <button
@@ -277,7 +425,7 @@ export function ScopingArchitectChat({
                 {session.isReadyForPreview
                   ? 'BRIEF COMPLETE'
                   : sending
-                  ? 'REVIEWING BRIEF'
+                  ? 'UPDATING BRIEF'
                   : `PROJECT BRIEF · STEP ${Math.min(qaPairs.length + 1, 4)}`}
               </span>
               <div className="brief-banner-title">{projectDisplayName}</div>
@@ -300,53 +448,67 @@ export function ScopingArchitectChat({
             />
           </div>
 
-          {/* Card Body: Reviewing | Ready for Preview | Active Question */}
+          {/* Card Body: Updating | Ready for Preview | Active Question */}
           <div className="brief-card-body">
             {sending ? (
-              <div className="brief-reviewing-panel anim-step-panel" role="status" aria-live="polite">
+              <div
+                key="reviewing-state"
+                className="brief-reviewing-panel brief-card-enter"
+                role="status"
+                aria-live="polite"
+              >
                 <div className="brief-reviewing-head">
-                  <div className="brief-reviewing-orb pulse-verify">
-                    <Sparkles size={18} strokeWidth={2.2} />
-                  </div>
-                  <div>
+                  <EngineeringMotionMark />
+                  <div className="brief-reviewing-copy">
                     <div className="brief-reviewing-kicker">ALIAX ENGINEERING DESK</div>
-                    <div className="brief-reviewing-title">
-                      {reviewPhase === 0
-                        ? 'Reading what you wrote...'
-                        : 'Preparing your next question...'}
+                    <div key={reviewingTitle} className="brief-reviewing-title anim-step-panel">
+                      {reviewingTitle}
                     </div>
                   </div>
                 </div>
 
                 {latestUserAnswer && (
                   <div className="brief-echo-box">
-                    <span className="brief-echo-label">YOUR NOTE</span>
+                    <span className="brief-echo-label">CAPTURED NOTE</span>
                     <p className="brief-echo-text">&ldquo;{latestUserAnswer}&rdquo;</p>
                   </div>
                 )}
 
-                <div className="brief-shimmer-lines" aria-hidden="true">
-                  <div className="brief-shimmer-bar brief-light-shimmer" style={{ width: '82%' }} />
-                  <div className="brief-shimmer-bar brief-light-shimmer" style={{ width: '58%' }} />
+                {/* Upgraded Live Spec Drafting Visualizer */}
+                <div className="brief-spec-draft" aria-hidden="true">
+                  <div className="brief-spec-draft-head">
+                    <span className="brief-spec-pulse-dot" />
+                    <span className="brief-spec-draft-label">PROJECT SPEC · STRUCTURING</span>
+                  </div>
+                  <div className="brief-shimmer-lines">
+                    <div className="brief-shimmer-bar brief-spec-shimmer" style={{ width: '92%' }} />
+                    <div className="brief-shimmer-bar brief-spec-shimmer" style={{ width: '74%', animationDelay: '0.18s' }} />
+                    <div className="brief-shimmer-bar brief-spec-shimmer" style={{ width: '56%', animationDelay: '0.36s' }} />
+                  </div>
+                  <div className="brief-spec-draft-pills">
+                    <span className="brief-draft-pill brief-spec-shimmer" style={{ width: '96px' }} />
+                    <span className="brief-draft-pill brief-spec-shimmer" style={{ width: '122px', animationDelay: '0.24s' }} />
+                  </div>
                 </div>
               </div>
             ) : session.isReadyForPreview && !showAddDetail ? (
-              <div className="brief-ready-panel anim-step-panel">
+              <div key="ready-state" className="brief-ready-panel brief-card-enter">
                 <div className="brief-ready-badge">
-                  <CheckCircle2 size={16} strokeWidth={2.4} />
+                  <CheckCircle2 size={15} strokeWidth={2.4} />
                   <span>Ready to preview</span>
                 </div>
 
-                <h1 className="brief-question-title">
-                  {notedText || activeQuestion || 'Your project brief is ready.'}
+                <h1 className="brief-question-title" aria-label={displayedHeadingSource}>
+                  {typedHeading}
+                  {isHeadingTyping && <span className="typewriter-caret" aria-hidden="true" />}
                 </h1>
 
                 {notedText && activeQuestion && (
-                  <p className="brief-ready-sub">{activeQuestion}</p>
+                  <p className="brief-ready-sub brief-stagger-1">{activeQuestion}</p>
                 )}
 
                 {keyModules.length > 0 && (
-                  <div className="brief-modules-box">
+                  <div className="brief-modules-box brief-stagger-2">
                     <div className="brief-modules-label">INCLUDED IN YOUR PREVIEW</div>
                     <div className="brief-modules-grid">
                       {keyModules.slice(0, 4).map((mod) => (
@@ -362,7 +524,7 @@ export function ScopingArchitectChat({
                 <button
                   id="generate-preview-btn"
                   type="button"
-                  className="brief-submit-btn anim-sheen"
+                  className="brief-submit-btn is-ready anim-sheen brief-stagger-3"
                   onClick={onGeneratePreview}
                 >
                   <span>View Live Preview</span>
@@ -371,7 +533,7 @@ export function ScopingArchitectChat({
 
                 <button
                   type="button"
-                  className="brief-secondary-link"
+                  className="brief-secondary-link brief-stagger-3"
                   onClick={() => {
                     setShowAddDetail(true);
                     window.setTimeout(() => textareaRef.current?.focus(), 60);
@@ -381,7 +543,11 @@ export function ScopingArchitectChat({
                 </button>
               </div>
             ) : (
-              <form className="brief-form anim-step-panel" onSubmit={handleSubmit}>
+              <form
+                key={`question-${session.turnCount}-${showAddDetail ? 'add' : 'main'}`}
+                className="brief-form brief-card-enter"
+                onSubmit={handleSubmit}
+              >
                 {notedText && !showAddDetail && (
                   <div className="brief-noted-box">
                     <CheckCircle2 size={16} strokeWidth={2.4} className="brief-noted-icon" />
@@ -390,22 +556,84 @@ export function ScopingArchitectChat({
                 )}
 
                 <div className="brief-question-block">
-                  <h1 className="brief-question-title">
-                    {showAddDetail
-                      ? 'What extra detail would you like us to include?'
-                      : activeQuestion}
+                  <h1 className="brief-question-title" aria-label={displayedHeadingSource}>
+                    {typedHeading}
+                    {isHeadingTyping && <span className="typewriter-caret" aria-hidden="true" />}
                   </h1>
 
                   {isTurnZero && (
-                    <p className="brief-question-helper">
+                    <p className="brief-question-helper brief-stagger-1">
                       Explain it in simple words — 1 or 2 sentences is enough.
                     </p>
                   )}
                 </div>
 
+                {/* Bespoke Context-Smart Studio Composer */}
+                <div className={`brief-composer-frame brief-stagger-2 ${hasInput ? 'has-value' : ''}`}>
+                  <div className="brief-composer-header">
+                    <span className="brief-composer-label">
+                      {isNameQuestion
+                        ? 'PROJECT OR BRAND NAME'
+                        : isTurnZero
+                        ? 'YOUR IDEA'
+                        : 'YOUR ANSWER'}
+                    </span>
+                    <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
+                      <span className="brief-composer-dot" />
+                      <span>{hasInput ? 'Ready' : 'Plain English'}</span>
+                    </span>
+                  </div>
+
+                  <label htmlFor="chat-message-input" className="sr-only">
+                    Your answer
+                  </label>
+
+                  {isNameQuestion ? (
+                    <input
+                      ref={nameInputRef}
+                      id="chat-message-input"
+                      type="text"
+                      className="brief-single-input"
+                      placeholder={getContextualPlaceholder(
+                        session.projectType,
+                        activeQuestion,
+                        isTurnZero,
+                        true
+                      )}
+                      value={inputText}
+                      disabled={sending}
+                      autoComplete="organization"
+                      onChange={(e) => setInputText(e.target.value)}
+                    />
+                  ) : (
+                    <textarea
+                      ref={textareaRef}
+                      id="chat-message-input"
+                      className="brief-textarea"
+                      rows={isTurnZero ? 3 : 2}
+                      placeholder={getContextualPlaceholder(
+                        session.projectType,
+                        activeQuestion,
+                        isTurnZero,
+                        false
+                      )}
+                      value={inputText}
+                      disabled={sending}
+                      onChange={(e) => setInputText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault();
+                          handleSubmit();
+                        }
+                      }}
+                    />
+                  )}
+                </div>
+
+                {/* Optional Quick-Select Pills (positioned cleanly right between input & CTA) */}
                 {!showAddDetail && quickChips.length > 0 && (
-                  <div className="brief-chips-section">
-                    <div className="brief-chips-caption">QUICK OPTIONS (OR TYPE BELOW)</div>
+                  <div className="brief-chips-section brief-stagger-2">
+                    <div className="brief-chips-caption">OR PICK AN OPTION</div>
                     <div className="brief-chips-row">
                       {quickChips.map((chip) => (
                         <button
@@ -415,45 +643,20 @@ export function ScopingArchitectChat({
                           disabled={sending}
                           onClick={() => handleQuickChip(chip)}
                         >
-                          {chip}
+                          <span>{chip}</span>
+                          <ArrowRight size={13} strokeWidth={2.4} className="brief-chip-arrow" />
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div className="brief-input-wrap">
-                  <label htmlFor="chat-message-input" className="sr-only">
-                    Your answer
-                  </label>
-                  <textarea
-                    ref={textareaRef}
-                    id="chat-message-input"
-                    className={`brief-textarea ${isTurnZero ? 'is-tall' : ''}`}
-                    rows={isTurnZero ? 4 : 3}
-                    placeholder={
-                      isTurnZero
-                        ? getTurnZeroPlaceholder(session.projectType)
-                        : 'Type your answer here...'
-                    }
-                    value={inputText}
-                    disabled={sending}
-                    onChange={(e) => setInputText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                        e.preventDefault();
-                        handleSubmit();
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="brief-actions-col">
+                <div className="brief-actions-col brief-stagger-3">
                   <button
                     id="chat-send-btn"
                     type="submit"
-                    className={`brief-submit-btn ${inputText.trim() ? 'anim-sheen' : ''}`}
-                    disabled={sending || !inputText.trim()}
+                    className={`brief-submit-btn ${hasInput ? 'is-ready anim-sheen' : ''}`}
+                    disabled={sending || !hasInput}
                   >
                     <span>Continue</span>
                     <ArrowRight size={18} strokeWidth={2.4} />

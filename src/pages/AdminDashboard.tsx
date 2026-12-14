@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
   ExternalLink,
+  Layers,
   Loader2,
   Lock,
   MessageSquare,
   RefreshCw,
   Settings,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import type { ProjectSessionDTO, ScopingMessageDTO } from '../types';
@@ -484,7 +484,7 @@ export function AdminDashboard() {
                 {/* 1-Click Stage-1 Working Prototype Builder */}
                 <div style={{ padding: 14, borderRadius: 14, background: 'var(--bg-subtle)', marginBottom: 14 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                    <Sparkles size={16} color="#059669" />
+                    <Layers size={16} color="#059669" />
                     <strong style={{ fontSize: 14 }}>1-Click Stage-1 Working Prototype Builder</strong>
                   </div>
                   <textarea
@@ -512,7 +512,7 @@ export function AdminDashboard() {
                         </>
                       ) : (
                         <>
-                          <Sparkles size={15} />
+                          <Layers size={15} />
                           <span>Generate &amp; Publish Stage-1 Working Prototype</span>
                         </>
                       )}
