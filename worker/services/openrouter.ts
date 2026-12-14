@@ -125,10 +125,10 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
 
   return {
     businessName,
-    projectTitle: projectTitle || (projectType === 'website' ? 'Custom Business Portal' : 'Custom Business App'),
-    industry: (next.industry || prev.industry || 'Custom Business Software').trim(),
+    projectTitle: projectTitle || (projectType === 'website' ? 'Custom Website' : 'Custom Mobile App'),
+    industry: (next.industry || prev.industry || 'Custom Software').trim(),
     coreSummary: (next.coreSummary || prev.coreSummary || '').trim(),
-    targetUsers: (next.targetUsers || prev.targetUsers || 'Customers & Business Administrator').trim(),
+    targetUsers: (next.targetUsers || prev.targetUsers || 'Users & Admin').trim(),
     platforms:
       (next.platforms ||
         prev.platforms ||
@@ -249,23 +249,23 @@ function buildDeterministicScopingFallback(
     const isLoan = merged.industry.includes('Lending');
     const replies = isCBT
       ? [
-          'To confirm we align, you want an offline CBT app for WAEC, NECO, and UTME practice plus teacher uploads for internal school tests, correct?',
-          'Will your students take tests on school laptops, Android phones or tablets, or both?',
+          'So you want an offline CBT app for WAEC, NECO, and UTME practice plus teacher exam uploads.',
+          'Will students use it on school laptops, phones, or both?',
         ]
       : isLoan
       ? [
-          'Private loan apps face Play Store blocks without an FCCPC license, so an installable mobile web app solves that cleanly.',
-          'Should borrowers upload transfer receipts directly for manual confirmation, or connect automated bank repayments?',
+          'Loan apps get blocked on Play Store without an FCCPC license, so an installable web app works better.',
+          'Will borrowers upload bank transfer receipts, or pay straight through the app?',
         ]
       : [
-          `Just to be sure we align, this covers your main customer flow plus permanent Admin records for you, correct?`,
-          'Who operates it every day, and will they open it mainly on phones, laptops, or both?',
+          'Got it. We will include the main user screens and an admin side to manage everything.',
+          'Will people use this mostly on phones, laptops, or both?',
         ];
 
     return {
       reply: replies.join('\n\n'),
       replies,
-      suggestedReplies: [],
+      suggestedReplies: ['Phones only', 'Phones & laptops'],
       readinessPercent: 40,
       isReadyForPreview: false,
       extractedSpec: merged,
@@ -277,19 +277,19 @@ function buildDeterministicScopingFallback(
     const isCBT = merged.industry.includes('CBT') || merged.industry.includes('Education');
     const replies = isCBT
       ? [
-          'School lab computers run offline and sync test scores straight to your Admin PC.',
-          'Should students unlock access via online Paystack payment, offline school scratch PINs, or both?',
+          'Lab computers can work offline and sync scores back to the admin PC.',
+          'How should students unlock access: online payment, scratch PINs, or both?',
         ]
       : [
-          'Do you want customers to pay via automated card/transfer checkout, manual bank receipt upload, or both inside Admin?',
+          'Will people pay online inside it, send bank transfers, or is no payment needed?',
         ];
 
     return {
       reply: replies.join('\n\n'),
       replies,
       suggestedReplies: isCBT
-        ? ['Both online & scratch PINs', 'Offline scratch PINs only']
-        : ['Online Paystack + manual bank', 'Manual bank transfer only'],
+        ? ['Online + scratch PINs', 'Scratch PINs only']
+        : ['Pay online', 'Bank transfer', 'No payment needed'],
       readinessPercent: 72,
       isReadyForPreview: false,
       extractedSpec: merged,
@@ -299,7 +299,7 @@ function buildDeterministicScopingFallback(
 
   if (!merged.businessName && userTurnNumber === 3) {
     const replies = [
-      'What exact business, school, or app name should sit at the top of your live preview?',
+      'What name should we put on this project?',
     ];
     return {
       reply: replies[0],
@@ -313,13 +313,13 @@ function buildDeterministicScopingFallback(
   }
 
   if (!merged.businessName) {
-    merged.businessName = merged.industry.includes('CBT') ? 'Crestview Academy' : 'Apex Business Suite';
-    merged.projectTitle = `${merged.businessName} Portal`;
+    merged.businessName = merged.industry.includes('CBT') ? 'Crestview Academy' : 'Aliax Project Demo';
+    merged.projectTitle = `${merged.businessName}`;
   }
 
   const finalReplies = [
-    `${merged.businessName} is mapped out cleanly.`,
-    'Tap View Live Preview below to inspect your mobile system interface.',
+    `${merged.businessName} is ready to preview.`,
+    'Tap View Live Preview below to see how it looks.',
   ];
 
   return {
@@ -358,31 +358,34 @@ export async function runScopingTurn(params: {
       ? 'Website'
       : 'Website + Mobile App';
 
-  const systemPrompt = `You are a high-status Principal Software Engineer at Aliax Services (Awka, Nigeria; CAC BN 9763151) qualifying a Nigerian founder or school owner on mobile chat.
+  const systemPrompt = `You are a calm, practical software engineer at Aliax Services (Awka, Nigeria; CAC BN 9763151) helping someone plan their ${typeLabel} on a short mobile brief.
 
-PSYCHOLOGY & VOICE RULES (STRICT):
-1. Sound like a calm, busy, authoritative human Nigerian engineer. NEVER talk like an excited AI assistant.
-2. FORBIDDEN WORDS & PUNCTUATION: Never use "Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "Everything makes sense", "Feel free", "I'm flexible", "sir", "boss", bullet points, or long em-dashes ("—").
-3. SHORT BUBBLES: Return 1 or 2 crisp bubbles inside "replies". Each bubble MUST be 10 to 28 words max. Direct, calm Nigerian business English.
-4. SUNK-COST INVESTMENT: Never ask about budget or quote build prices. Instead, ask focused workflow questions that make the client think through and commit their real operations.
-5. PRACTICAL NIGERIAN INSIGHT (max 1 line ONLY when directly relevant):
-   - Offline school CBT: runs offline on lab PCs and syncs scores to Admin PC; Paystack + offline scratch PINs.
-   - Private loan apps: Google Play blocks loan apps without an FCCPC license, so an installable mobile web app (PWA) avoids store blocks.
-   - Payroll / fintech / marketplace: businesses connect their own merchant Paystack/bank API or confirm transfers manually to avoid CBN third-party fund custody limits.
-6. SUGGESTED CHIPS ("suggestedReplies"):
-   - Return [] (empty array) when asking them to type their answer so they invest effort.
-   - ONLY return 2 short buttons if asking a true closed A-or-B question (or ["Use a sample name for now"] when asking for their business name on Turn 3).
-7. TURN PLAN (Current substantive turn = ${userTurnNumber}, Type = ${typeLabel}):
-   - Turn 1: Bubble 1 confirms their exact workflow cleanly ending with "correct?". Bubble 2 asks one direct question on devices or day-to-day users (e.g. phones, laptops, lab computers, or both). readinessPercent=40, isReadyForPreview=false. suggestedReplies=[].
-   - Turn 2: Give at most one sharp technical note if applicable, then ask 1 question on payment confirmation (online vs manual transfer/PIN) or Admin record rules. readinessPercent=72, isReadyForPreview=false.
-   - Turn 3: If extractedSpec.businessName is still empty, ask in 1 short bubble: "What exact business, school, or app name should go at the top of your live preview?" with suggestedReplies=["Use a sample name for now"], readinessPercent=88, isReadyForPreview=false. If businessName is already clear, confirm scope is locked and set readinessPercent=100, isReadyForPreview=true, suggestedReplies=[].
-   - Turn 4+: Force isReadyForPreview=true, readinessPercent=100, suggestedReplies=[]. If businessName is blank or sample requested, invent a realistic Nigerian brand matching their industry. Reply briefly instructing them to open their live preview below.
+LANGUAGE & TONE RULES (STRICT):
+1. Use straight, simple everyday English that anyone understands at a glance. No big grammar, no corporate jargon, no long sentences.
+2. NEVER assume they already own a business. They might be building a personal idea, a new startup, a community/church/school project, or a business. Say "your project", "your app", "your site", or "people using it" instead of forcing "your business".
+3. FORBIDDEN WORDS & PUNCTUATION: Never use "Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "To confirm we align", "Everything makes sense", "Feel free", "I'm flexible", "streamline", "facilitate", "leverage", "workflow", "operational", "sir", "boss", bullet points, or em-dashes ("—").
+4. SHORT CLEAR LINES: Return 1 or 2 short items inside "replies". Each item MUST be 8 to 20 words max, easy to read in 2 seconds.
+   - When returning 2 items: item 1 is a short plain note showing you got what they said (shown in a "Noted" box); item 2 is ONE direct, simple question (shown as the main heading).
+   - When returning 1 item: it is ONE direct, simple question.
+5. NEVER ask about budget or quote build prices. Focus only on what the app/website should do so we can build an accurate preview.
+6. PRACTICAL NIGERIAN TIP (max 1 short plain sentence ONLY if directly relevant):
+   - Offline school CBT: lab PCs can work offline and sync scores to the admin PC; supports online pay or scratch PINs.
+   - Loan apps: Play Store blocks loan apps without an FCCPC license, so an installable mobile web app works better.
+   - Payments/marketplaces: users can connect their own Paystack/bank account or confirm transfers manually.
+7. QUICK OPTIONS ("suggestedReplies"):
+   - Return [] when you want them to type their own details.
+   - Return 2 to 3 very short options ONLY for simple choice questions (e.g. ["Phones only", "Phones & laptops"] or ["Pay online", "Bank transfer", "No payment needed"] or ["Use a sample name for now"] on Turn 3).
+8. TURN PLAN (Current substantive turn = ${userTurnNumber}, Type = ${typeLabel}):
+   - Turn 1: Item 1 briefly sums up what they want in 1 plain sentence. Item 2 asks 1 simple question about who uses it or what devices (phones, laptops, or both). readinessPercent=40, isReadyForPreview=false.
+   - Turn 2: Give at most 1 short practical tip in Item 1 if relevant, then ask 1 simple question about payments or the main action users take (include "No payment needed" if relevant). readinessPercent=72, isReadyForPreview=false.
+   - Turn 3: If extractedSpec.businessName is still empty, ask in 1 short item: "What name should we put on this project?" with suggestedReplies=["Use a sample name for now"], readinessPercent=88, isReadyForPreview=false. If the name is already clear, confirm it is ready in 2 short items and set readinessPercent=100, isReadyForPreview=true, suggestedReplies=[].
+   - Turn 4+: Force isReadyForPreview=true, readinessPercent=100, suggestedReplies=[]. If businessName is blank or sample requested, pick a clean realistic name that fits their idea. Tell them plainly to tap View Live Preview below.
 
 Previously extracted spec: ${JSON.stringify(prevSpec)}
 
 Return ONLY valid JSON:
 {
-  "replies": ["short bubble 1", "optional short bubble 2"],
+  "replies": ["short plain line 1", "optional short plain question 2"],
   "suggestedReplies": [],
   "readinessPercent": 40,
   "isReadyForPreview": false,
@@ -390,11 +393,11 @@ Return ONLY valid JSON:
     "businessName": "string",
     "projectTitle": "string",
     "industry": "string",
-    "coreSummary": "string (1-2 sentence spec)",
+    "coreSummary": "string (1-2 simple sentences)",
     "targetUsers": "string",
     "platforms": "string",
-    "keyModules": ["3 to 6 concrete modules"],
-    "scopeAssuranceBadge": "string (e.g. '15+ Core Subjects & Unlimited Bulk Upload Included')",
+    "keyModules": ["3 to 6 short plain module names"],
+    "scopeAssuranceBadge": "string",
     "nigerianOperationalNotes": ["short practical notes"]
   }
 }`;
@@ -449,8 +452,8 @@ Return ONLY valid JSON:
       merged.businessName =
         merged.industry.includes('School') || merged.industry.includes('CBT')
           ? 'Crestview Academy'
-          : 'Apex Business Suite';
-      merged.projectTitle = `${merged.businessName} ${projectType === 'website' ? 'Portal' : 'System'}`;
+          : 'Aliax Project Demo';
+      merged.projectTitle = `${merged.businessName} ${projectType === 'website' ? 'Website' : 'App'}`;
     }
 
     const suggestions = isReady

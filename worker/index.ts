@@ -136,10 +136,10 @@ export default {
 
         const promptGreeting =
           projectType === 'mobile_app'
-            ? "Tell me briefly what this mobile app does and who it's for."
+            ? 'What should this mobile app do, and who will use it?'
             : projectType === 'website'
-            ? "Tell me briefly what this website does and who it's for."
-            : "Tell me briefly what this website and mobile app do and who they're for.";
+            ? 'What should this website do, and who is it for?'
+            : 'What should this website and mobile app do, and who are they for?';
 
         await env.DB.batch([
           env.DB.prepare(

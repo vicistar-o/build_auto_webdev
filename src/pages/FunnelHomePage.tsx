@@ -62,10 +62,10 @@ function buildOptimisticOpening(projectType: ProjectType): {
 
   const promptText =
     projectType === 'mobile_app'
-      ? "Tell me briefly what this mobile app does and who it's for."
+      ? 'What should this mobile app do, and who will use it?'
       : projectType === 'website'
-      ? "Tell me briefly what this website does and who it's for."
-      : "Tell me briefly what this website and mobile app do and who they're for.";
+      ? 'What should this website do, and who is it for?'
+      : 'What should this website and mobile app do, and who are they for?';
 
   const defaultTitle =
     projectType === 'mobile_app'
@@ -139,9 +139,7 @@ export function FunnelHomePage() {
   const [stage, setStage] = useState<Stage>('entry');
   const [session, setSession] = useState<ProjectSessionDTO | null>(null);
   const [messages, setMessages] = useState<ScopingMessageDTO[]>([]);
-  const [isFreshEntry, setIsFreshEntry] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
-  const [typingBubbleVisible, setTypingBubbleVisible] = useState(false);
   const [buildingPreview, setBuildingPreview] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
@@ -195,7 +193,6 @@ export function FunnelHomePage() {
             return;
           }
 
-          setIsFreshEntry(false);
           setSession(data.session);
           setMessages(data.messages);
           setConfig(data.config);
@@ -235,7 +232,6 @@ export function FunnelHomePage() {
     const flowToken = ++activeFlowTokenRef.current;
     const optimistic = buildOptimisticOpening(projectType);
 
-    setIsFreshEntry(true);
     setSession(optimistic.session);
     setMessages(optimistic.messages);
     setStage('scoping');
@@ -277,7 +273,6 @@ export function FunnelHomePage() {
         return;
       }
       saveCurrentSessionId(data.session.id);
-      setIsFreshEntry(false);
       setSession(data.session);
       setMessages(data.messages);
       setConfig(data.config);
@@ -325,7 +320,6 @@ export function FunnelHomePage() {
     };
     setMessages((prev) => [...prev, optimisticUser]);
     setSendingMessage(true);
-    setTypingBubbleVisible(true);
 
     try {
       const targetId = await resolveActiveSessionId();
@@ -333,48 +327,20 @@ export function FunnelHomePage() {
       const res = await sendScopingMessage(targetId, content);
       if (activeFlowTokenRef.current !== flowToken) return;
 
-      // Keep the typing bubble visible for at least 2.2s so replies never drop instantly
-      const minFirstTypingMs = 2200;
+      // Calm, deliberate minimum review pause so the brief feels reviewed by a real desk
+      const minReviewMs = 1850;
       const elapsed = Date.now() - startedAt;
-      if (elapsed < minFirstTypingMs) {
-        await waitMs(minFirstTypingMs - elapsed);
+      if (elapsed < minReviewMs) {
+        await waitMs(minReviewMs - elapsed);
         if (activeFlowTokenRef.current !== flowToken) return;
-      }
-
-      // Count trailing assistant bubbles in this turn and pace them like WhatsApp
-      let firstNewAssistantIdx = res.messages.length;
-      while (firstNewAssistantIdx > 0 && res.messages[firstNewAssistantIdx - 1]?.role === 'assistant') {
-        firstNewAssistantIdx -= 1;
-      }
-      const assistantCount = res.messages.length - firstNewAssistantIdx;
-
-      if (assistantCount > 1) {
-        for (let i = 0; i < assistantCount; i += 1) {
-          if (i > 0) {
-            setTypingBubbleVisible(false);
-            await waitMs(650);
-            if (activeFlowTokenRef.current !== flowToken) return;
-
-            setTypingBubbleVisible(true);
-            await waitMs(2000);
-            if (activeFlowTokenRef.current !== flowToken) return;
-          }
-
-          setTypingBubbleVisible(false);
-          setMessages(res.messages.slice(0, firstNewAssistantIdx + i + 1));
-        }
-      } else {
-        setTypingBubbleVisible(false);
       }
 
       setSession(res.session);
       setMessages(res.messages);
     } catch (err) {
-      setTypingBubbleVisible(false);
       setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
     } finally {
       if (activeFlowTokenRef.current === flowToken) {
-        setTypingBubbleVisible(false);
         setSendingMessage(false);
       }
     }
@@ -417,7 +383,11 @@ export function FunnelHomePage() {
   }, []);
 
   return (
-    <div className={`funnel-viewport ${stage === 'entry' ? 'funnel-viewport-entry' : ''}`}>
+    <div
+      className={`funnel-viewport ${
+        stage === 'entry' || stage === 'scoping' ? 'funnel-viewport-entry' : ''
+      }`}
+    >
       {errorBanner && (
         <div role="alert" className="funnel-error-toast">
           {errorBanner}
@@ -437,17 +407,15 @@ export function FunnelHomePage() {
       {stage === 'scoping' && session && (
         <ScopingArchitectChat
           session={session}
+          config={config}
           messages={messages}
           sending={sendingMessage}
-          isTyping={typingBubbleVisible}
-          isFreshEntry={isFreshEntry}
           onSendMessage={handleSendMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}
           onBackToPresets={() => {
             activeFlowTokenRef.current += 1;
             pendingSessionPromiseRef.current = null;
             saveCurrentSessionId(null);
-            setIsFreshEntry(false);
             setSession(null);
             setMessages([]);
             setStage('entry');
