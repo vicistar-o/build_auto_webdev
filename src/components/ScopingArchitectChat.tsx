@@ -6,6 +6,7 @@ interface ScopingArchitectChatProps {
   session: ProjectSessionDTO;
   messages: ScopingMessageDTO[];
   sending: boolean;
+  isTyping?: boolean;
   isFreshEntry?: boolean;
   onSendMessage: (text: string) => Promise<void> | void;
   onGeneratePreview: () => void;
@@ -16,6 +17,7 @@ export function ScopingArchitectChat({
   session,
   messages,
   sending,
+  isTyping,
   isFreshEntry = false,
   onSendMessage,
   onGeneratePreview,
@@ -32,18 +34,16 @@ export function ScopingArchitectChat({
   const [openingStep, setOpeningStep] = useState<number>(() => (isInitialOpening ? 0 : 4));
 
   const shouldAnimateOnMountRef = useRef(isInitialOpening);
-  const hasPlayedOpeningRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!shouldAnimateOnMountRef.current || hasPlayedOpeningRef.current) {
+    if (!shouldAnimateOnMountRef.current) {
       return;
     }
-    hasPlayedOpeningRef.current = true;
-    const t1 = window.setTimeout(() => setOpeningStep(1), 240);  // typing...
-    const t2 = window.setTimeout(() => setOpeningStep(2), 880);  // "Okay"
-    const t3 = window.setTimeout(() => setOpeningStep(3), 1160); // typing...
-    const t4 = window.setTimeout(() => setOpeningStep(4), 1920); // Prompt question
+    const t1 = window.setTimeout(() => setOpeningStep(1), 300);  // typing... (~2.2s)
+    const t2 = window.setTimeout(() => setOpeningStep(2), 2500); // "Okay"
+    const t3 = window.setTimeout(() => setOpeningStep(3), 3150); // pause -> typing... (~2.2s)
+    const t4 = window.setTimeout(() => setOpeningStep(4), 5350); // Prompt question
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
@@ -52,23 +52,26 @@ export function ScopingArchitectChat({
     };
   }, []);
 
+  const effectiveTyping = isTyping ?? sending;
+
   // Scroll smoothly on message updates / typing
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, sending, openingStep]);
+  }, [messages.length, effectiveTyping, openingStep]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleaned = inputText.trim();
     if (!cleaned || sending) return;
     setInputText('');
+    shouldAnimateOnMountRef.current = false;
     setOpeningStep(4);
     void onSendMessage(cleaned);
   };
 
   // Compute visible bubbles
   let displayedMessages: ScopingMessageDTO[] = messages;
-  let showTyping = sending;
+  let showTyping = effectiveTyping;
 
   if (messages.length <= 3 && session.turnCount === 0 && openingStep < 4) {
     // Hardcoded opening sequence while hiding un-revealed greeting rows

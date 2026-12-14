@@ -141,6 +141,7 @@ export function FunnelHomePage() {
   const [messages, setMessages] = useState<ScopingMessageDTO[]>([]);
   const [isFreshEntry, setIsFreshEntry] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [typingBubbleVisible, setTypingBubbleVisible] = useState(false);
   const [buildingPreview, setBuildingPreview] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
@@ -312,6 +313,9 @@ export function FunnelHomePage() {
     if (!session) return;
     setErrorBanner('');
     const flowToken = activeFlowTokenRef.current;
+    const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const startedAt = Date.now();
+
     const optimisticUser: ScopingMessageDTO = {
       id: Date.now(),
       role: 'user',
@@ -321,6 +325,7 @@ export function FunnelHomePage() {
     };
     setMessages((prev) => [...prev, optimisticUser]);
     setSendingMessage(true);
+    setTypingBubbleVisible(true);
 
     try {
       const targetId = await resolveActiveSessionId();
@@ -328,23 +333,50 @@ export function FunnelHomePage() {
       const res = await sendScopingMessage(targetId, content);
       if (activeFlowTokenRef.current !== flowToken) return;
 
-      const len = res.messages.length;
-      if (
-        len >= 5 &&
-        res.messages[len - 1]?.role === 'assistant' &&
-        res.messages[len - 2]?.role === 'assistant'
-      ) {
-        setMessages(res.messages.slice(0, -1));
-        await new Promise<void>((resolve) => setTimeout(resolve, 620));
+      // Keep the typing bubble visible for at least 2.2s so replies never drop instantly
+      const minFirstTypingMs = 2200;
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < minFirstTypingMs) {
+        await waitMs(minFirstTypingMs - elapsed);
         if (activeFlowTokenRef.current !== flowToken) return;
+      }
+
+      // Count trailing assistant bubbles in this turn and pace them like WhatsApp
+      let firstNewAssistantIdx = res.messages.length;
+      while (firstNewAssistantIdx > 0 && res.messages[firstNewAssistantIdx - 1]?.role === 'assistant') {
+        firstNewAssistantIdx -= 1;
+      }
+      const assistantCount = res.messages.length - firstNewAssistantIdx;
+
+      if (assistantCount > 1) {
+        for (let i = 0; i < assistantCount; i += 1) {
+          if (i > 0) {
+            setTypingBubbleVisible(false);
+            await waitMs(650);
+            if (activeFlowTokenRef.current !== flowToken) return;
+
+            setTypingBubbleVisible(true);
+            await waitMs(2000);
+            if (activeFlowTokenRef.current !== flowToken) return;
+          }
+
+          setTypingBubbleVisible(false);
+          setMessages(res.messages.slice(0, firstNewAssistantIdx + i + 1));
+        }
+      } else {
+        setTypingBubbleVisible(false);
       }
 
       setSession(res.session);
       setMessages(res.messages);
     } catch (err) {
+      setTypingBubbleVisible(false);
       setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
     } finally {
-      setSendingMessage(false);
+      if (activeFlowTokenRef.current === flowToken) {
+        setTypingBubbleVisible(false);
+        setSendingMessage(false);
+      }
     }
   };
 
@@ -407,6 +439,7 @@ export function FunnelHomePage() {
           session={session}
           messages={messages}
           sending={sendingMessage}
+          isTyping={typingBubbleVisible}
           isFreshEntry={isFreshEntry}
           onSendMessage={handleSendMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}
