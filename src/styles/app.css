@@ -573,20 +573,18 @@
   padding: 13px 14px;
   background: linear-gradient(135deg, #052617 0%, #093a24 100%);
   color: #ffffff;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.entry-cert-card-id {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+  column-gap: 10px;
+  row-gap: 3px;
 }
 
 .entry-cert-card-emblem {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  align-self: center;
   width: 36px;
   height: 36px;
   border-radius: 10px;
@@ -600,16 +598,21 @@
 }
 
 .entry-cert-card-kicker {
+  grid-column: 2;
+  grid-row: 1;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: clamp(8.5px, 2.4vw, 9.5px);
   font-weight: 700;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   color: #6ee7b7;
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .entry-cert-card-title {
-  font-size: 13.5px;
+  grid-column: 2 / 4;
+  grid-row: 2;
+  font-size: clamp(13px, 3.6vw, 14.5px);
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.01em;
@@ -617,16 +620,32 @@
 }
 
 .entry-cert-card-badge {
-  padding: 4px 9px;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(0, 224, 122, 0.16);
   border: 1px solid rgba(0, 224, 122, 0.36);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #6ee7b7;
-  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (min-width: 520px) {
+  .entry-cert-card-title {
+    grid-column: 2;
+  }
+
+  .entry-cert-card-badge {
+    grid-row: 1 / 3;
+    align-self: center;
+    padding: 4px 10px;
+    font-size: 9.5px;
+  }
 }
 
 .entry-cert-card-rows {
