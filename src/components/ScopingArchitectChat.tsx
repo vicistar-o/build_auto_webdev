@@ -83,6 +83,9 @@ function getContextualPlaceholder(
   if (lower.includes('pay') || lower.includes('transfer') || lower.includes('bank') || lower.includes('pin')) {
     return 'e.g. People can pay online or send a bank transfer...';
   }
+  if (lower.includes('admin') || lower.includes('approve') || lower.includes('staff') || lower.includes('manage')) {
+    return 'Explain briefly how you want users and admin to handle it...';
+  }
   return 'Write it in your own plain words...';
 }
 

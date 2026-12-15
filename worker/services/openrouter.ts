@@ -199,40 +199,21 @@ function resolveReasoningForModel(model: string, preferred: 'off' | 'low' | 'med
   return preferred;
 }
 
-const FAST_PATH_CHIP_REPLIES = new Set([
-  'phones only',
-  'phones & laptops',
-  'phones and laptops',
-  'laptops only',
-  'pay online',
-  'bank transfer',
-  'no payment needed',
-  'online + scratch pins',
-  'scratch pins only',
-  "i don't have a name yet",
-  'i dont have a name yet',
-  'nigeria (₦)',
-  'international ($)',
-]);
-
-function isFastPathChip(normalized: string): boolean {
-  return FAST_PATH_CHIP_REPLIES.has(normalized) || /^local\s*\(/i.test(normalized);
-}
-
-// 100% STATIC cacheable system prompt (~275 tokens) — zero per-user variables inside system message!
-const COMPACT_SCOPING_SYSTEM = `You are a calm software engineer at Aliax Services scoping a mobile/web project in a short brief.
+// 100% STATIC cacheable system prompt (~365 tokens) — zero per-user variables inside system message!
+const COMPACT_SCOPING_SYSTEM = `You are a calm, busy, authoritative Principal Software Engineer at Aliax Services scoping a mobile/web project on mobile.
 Rules:
-- Straight everyday English. No jargon, no em-dashes, no bullets, no "Great idea/Awesome/Perfect/Understood/sir/boss".
-- Never assume they own a business; say "your project/app/site". Never ask budget or quote prices.
-- Use geo/mkt silently for context (never say "I see you are in X"). Match local examples/currency to mkt (₦ for NG, £ for GB, $ for US/INTL, GH₵ for GH, KSh for KE).
-- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-sentence plain summary","m":["3-5 short modules"]}
-- r: 1 or 2 items, each 7-18 words. If 2 items: [0]=short plain ack, [1]=ONE simple question.
-- q: 0-3 very short tap options only for simple choice questions (e.g. ["Phones only","Phones & laptops"] or ["Pay online","Bank transfer","No payment needed"] or ["I don't have a name yet"]).
+- Straight everyday English anyone understands at a glance. No jargon, no em-dashes, no bullets, no hype or praise ("Great idea/Awesome/Perfect/Understood/sir/boss/Your blueprint is ready").
+- Never assume they already own a business; say "this app/website/project" or "people using it". Never ask budget or quote prices.
+- SUNK-COST INVESTMENT: Ask sharp, domain-specific operational questions that make the client think through how their real system runs day-to-day (user actions, staff/admin approvals, records, access, or payment rules). Do NOT ask generic "Phones or laptops?" unless hardware/labs are genuinely the main technical decision (e.g. school CBT).
+- Use geo/mkt silently for context (never say "I see you are in X"). Match local examples/currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
+- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-2 sentence plain summary incorporating all answers so far","m":["3-6 short concrete modules"]}
+- r: 1 or 2 items, each 8-22 words. If 2 items: [0]=calm confirmation or practical engineering note, [1]=ONE clear direct question.
+- q (tap options): Return [] whenever typing builds real ownership. ONLY return 2-3 very short choices for a genuine closed choice (or ["I don't have a name yet"] on Turn 3).
 - Turn plan (see T in user msg):
-  T=1: ack idea + ask devices (phones/laptops/both). p=45, ok=false.
-  T=2: if mkt needs clarification (non-NG visitor who didn't name a country), ask who will mainly use and pay on it (Local/Nigeria/International). Otherwise optional 1-sentence local tip + ask payment/access. p=72, ok=false.
-  T=3: if brand name empty, ask "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, state "Brief recorded for <name>." and direct them to open the system blueprint below (p=100, ok=true, q=[]).
-  T>=4: force ok=true, p=100, q=[]. If no name, set a realistic working name in "n". State calmly that the brief is recorded and direct them to open the system blueprint below. Never sound hyped or say "Your blueprint is ready".`;
+  T=1: ALWAYS q=[]. r[0]=calm 1-sentence confirmation of their exact workflow. r[1]=ONE sharp operational question tailored to their specific idea (how users use it, what admin approves, or how core flow works). p=45, ok=false.
+  T=2: If mkt_clarify=1, ask calmly who will mainly use and pay on this project with q=[local_chip,"Nigeria (₦)","International ($)"]. Otherwise: optional r[0]=at most 1 practical engineering insight ONLY if directly relevant (e.g. offline lab sync/PINs for CBT, installable PWA for loan apps to avoid Play Store FCCPC blocks, merchant Paystack/Stripe or transfer receipt check); question=ONE concrete follow-up on payments, admin approvals, access, or records tailored to their T=1 answer (q=[] or 2-3 crisp closed choices). p=72, ok=false.
+  T=3: Update "s" and "m" with their T=2 answer. If name empty, ask in 1 item: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, r=["Brief recorded for <name>.","Open the system blueprint below to review the layout."], p=100, ok=true, q=[].
+  T>=4: Force ok=true, p=100, q=[]. If name empty, set a clean domain-fitted working name in "n". Calmly state the brief is recorded and direct them to open the system blueprint below.`;
 
 export async function runScopingTurn(params: {
   apiKey?: string;
@@ -242,8 +223,18 @@ export async function runScopingTurn(params: {
   userMessage: string;
   prevSpec: ExtractedSpec;
   visitorCountry?: string;
+  alreadyReady?: boolean;
 }): Promise<ScopingTurnResult> {
-  const { apiKey, config, projectType, history, userMessage, prevSpec, visitorCountry = 'NG' } = params;
+  const {
+    apiKey,
+    config,
+    projectType,
+    history,
+    userMessage,
+    prevSpec,
+    visitorCountry = 'NG',
+    alreadyReady = false,
+  } = params;
   const substantivePriorTurns = history.filter(
     (m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim())
   ).length;
@@ -251,14 +242,20 @@ export async function runScopingTurn(params: {
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
     return {
-      ...runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry }),
+      ...runInstantScopingTurn({
+        userMessage,
+        history,
+        projectType,
+        prevSpec,
+        visitorCountry,
+        forceFinalizeNameOnly: alreadyReady,
+      }),
       engineSource: 'fallback',
     };
   }
 
-  // Zero-cost deterministic fast-path for simple tap-chip turns & Turn 3/4 brand-name answers
-  // Preserves Turn 1 AI coreSummary/modules while saving 75% of Stage-2 AI calls ($0.000000, 0ms)!
-  const normalizedInput = userMessage.trim().toLowerCase();
+  // Zero-cost deterministic fast-path ONLY for answering the final naming prompt (or Turn 5+ overflow).
+  // Turns 1, 2, and 3 stay on live AI so the Principal Engineer reacts to real operational answers!
   const prevAssistantContent =
     history.length > 0 && history[history.length - 1].role === 'assistant'
       ? history[history.length - 1].content
@@ -269,12 +266,44 @@ export async function runScopingTurn(params: {
     );
 
   if (
-    (userTurnNumber >= 2 && (isFastPathChip(normalizedInput) || isAnsweringNamePrompt)) ||
+    alreadyReady ||
+    (userTurnNumber >= 2 && isAnsweringNamePrompt) ||
     (userTurnNumber >= 5 && Boolean(prevSpec.businessName))
   ) {
-    const fast = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
+    const fast = runInstantScopingTurn({
+      userMessage,
+      history,
+      projectType,
+      prevSpec,
+      visitorCountry,
+      forceFinalizeNameOnly: true,
+    });
+    // Preserve the richer AI-synthesized summary & modules captured during Turns 1-3
+    const preservedSummary =
+      prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fast.extractedSpec.coreSummary.trim().length
+        ? prevSpec.coreSummary.trim()
+        : fast.extractedSpec.coreSummary;
+    const preservedModules =
+      prevSpec.keyModules && prevSpec.keyModules.length >= 3
+        ? Array.from(new Set([...prevSpec.keyModules, ...fast.extractedSpec.keyModules])).slice(0, 6)
+        : fast.extractedSpec.keyModules;
+    const readyReplies = alreadyReady
+      ? [
+          `Note saved for ${fast.extractedSpec.businessName || prevSpec.businessName || 'your brief'}.`,
+          'Open the system blueprint below to review the updated layout.',
+        ]
+      : fast.replies;
     return {
       ...fast,
+      reply: readyReplies.join('\n\n'),
+      replies: readyReplies,
+      isReadyForPreview: alreadyReady ? true : fast.isReadyForPreview,
+      readinessPercent: alreadyReady ? 100 : fast.readinessPercent,
+      extractedSpec: {
+        ...fast.extractedSpec,
+        coreSummary: preservedSummary,
+        keyModules: preservedModules,
+      },
       usedFallback: false,
       engineSource: 'fast_path',
     };
@@ -292,16 +321,19 @@ export async function runScopingTurn(params: {
     { role: 'user', content: userMessage },
   ]);
 
-  // Keep only concise recent user/assistant lines to minimize prompt tokens
+  // Keep full 3-turn conversational memory cleanly so Turn 2 & Turn 3 build on Turn 1 details
   const recentHistory = history
-    .slice(-4)
+    .slice(-8)
     .filter((m) => !OPENING_PRESET_MESSAGES.has(m.content.trim()))
     .map((m) => ({
       role: m.role,
-      content: m.content.slice(0, 260),
+      content: m.content.slice(0, 280),
     }));
 
-  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const localChipHint = market.needsClarification
+    ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
+    : '|mkt_clarify=0';
+  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -389,9 +421,11 @@ export async function runScopingTurn(params: {
       : Array.isArray(parsed.suggestedReplies)
       ? parsed.suggestedReplies
       : [];
-    const suggestions = isReady
-      ? []
-      : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
+    // Turn 1 always invites typed operational input (sunk-cost investment); chips apply on Turn 2+ only
+    const suggestions =
+      isReady || userTurnNumber === 1
+        ? []
+        : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
 
     return {
       reply: cleanedReplies.join('\n\n'),
@@ -1051,8 +1085,13 @@ export async function generateFrontPreview(params: {
       ? `\ncurrent: pal=${existingBlueprint.architecture.palette}|hero="${existingBlueprint.architecture.heroHeadline.slice(0, 70)}"|tiles=${existingBlueprint.architecture.tiles.map((t) => t.title).join(', ')}\nclient_change: ${latestUserNote}`
       : '';
 
+  const moduleHint =
+    Array.isArray(spec.keyModules) && spec.keyModules.length > 0
+      ? `\nmodules: ${spec.keyModules.slice(0, 5).join(', ')}`
+      : '';
+
   const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|city=${signals.city || market.label}|payment=${signals.paymentPref}
-idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${updateLines}`;
+idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${updateLines}`;
 
   const model = config.preview_model || 'google/gemini-2.5-flash-lite';
   const reasoning = resolveReasoningForModel(model, 'off');

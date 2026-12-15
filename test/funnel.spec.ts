@@ -1082,4 +1082,136 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       });
     }
   });
+
+  it('keeps Turns 1-3 on live sunk-cost AI, strips Turn 1 chips, and preserves AI spec on zero-cost Turn 4 name lock', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Church' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let aiScopingCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith('https://openrouter.ai/')) {
+        aiScopingCalls += 1;
+        if (aiScopingCalls === 1) {
+          return mockOpenRouterScopingJson({
+            r: [
+              'A mobile app for church members to access sermons and updates.',
+              'Should members also submit prayer requests or give offerings inside the app, and who approves posts?',
+            ],
+            q: ['Phones only', 'Phones & laptops'], // Must be stripped on Turn 1!
+            p: 45,
+            ok: false,
+            n: '',
+            s: 'Church mobile app for sermons and member updates.',
+            m: ['Sermon Library', 'Church Announcements'],
+          });
+        }
+        if (aiScopingCalls === 2) {
+          return mockOpenRouterScopingJson({
+            r: [
+              'Admin approval keeps announcements and sermon uploads controlled by your media desk.',
+              'How should members give offerings or seed inside the app?',
+            ],
+            q: ['Pay online', 'Bank transfer', 'No payment needed'],
+            p: 72,
+            ok: false,
+            n: '',
+            s: 'Church mobile app with media-desk approved sermons, prayer requests, and member announcements.',
+            m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval'],
+          });
+        }
+        return mockOpenRouterScopingJson({
+          r: ['What name should appear on this mobile app?'],
+          q: ["I don't have a name yet"],
+          p: 88,
+          ok: false,
+          n: '',
+          s: 'Church mobile app with media-desk approved sermons, prayer requests, and online Paystack giving.',
+          m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval', 'Online Giving'],
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    // Turn 1: Live AI (must strip Turn 1 chips for sunk-cost effort!)
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'a mobile app for my church' }),
+    });
+    const t1Json = (await t1.json()) as {
+      messages: Array<{ role: string; content: string; suggestedReplies: string[] }>;
+      engineSource?: string;
+    };
+    expect(t1Json.engineSource).toBe('openrouter');
+    expect(t1Json.messages[t1Json.messages.length - 1].suggestedReplies).toEqual([]);
+
+    // Turn 2: Typed operational answer hits live AI
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Yes, members submit prayer requests and our media pastor approves posts.' }),
+    });
+    const t2Json = (await t2.json()) as {
+      messages: Array<{ role: string; content: string; suggestedReplies: string[] }>;
+      engineSource?: string;
+    };
+    expect(t2Json.engineSource).toBe('openrouter');
+    expect(t2Json.messages[t2Json.messages.length - 1].suggestedReplies).toEqual([
+      'Pay online',
+      'Bank transfer',
+      'No payment needed',
+    ]);
+
+    // Turn 3: Even tapping "Pay online" reaches live AI so it updates spec & asks name naturally
+    const t3 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Pay online' }),
+    });
+    const t3Json = (await t3.json()) as { engineSource?: string };
+    expect(t3Json.engineSource).toBe('openrouter');
+    expect(aiScopingCalls).toBe(3);
+
+    // Turn 4: Answering the naming question uses zero-cost fast_path while preserving AI summary & modules
+    const t4 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Power House Church' }),
+    });
+    const t4Json = (await t4.json()) as {
+      session: {
+        isReadyForPreview: boolean;
+        extractedSpec: { businessName: string; coreSummary: string; keyModules: string[] };
+      };
+      usedFallback: boolean;
+      engineSource?: string;
+    };
+    expect(aiScopingCalls).toBe(3); // Zero AI call on Turn 4 name lock!
+    expect(t4Json.usedFallback).toBe(false);
+    expect(t4Json.engineSource).toBe('fast_path');
+    expect(t4Json.session.isReadyForPreview).toBe(true);
+    expect(t4Json.session.extractedSpec.businessName).toBe('Power House Church');
+    expect(t4Json.session.extractedSpec.coreSummary).toContain('media-desk approved sermons');
+    expect(t4Json.session.extractedSpec.keyModules).toContain('Prayer Request Desk');
+
+    // Turn 5 (post-ready extra note): stays ready at 100% with zero extra AI call
+    const t5 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Please add live YouTube stream link too' }),
+    });
+    const t5Json = (await t5.json()) as {
+      session: { isReadyForPreview: boolean; readinessPercent: number };
+      engineSource?: string;
+    };
+    expect(aiScopingCalls).toBe(3);
+    expect(t5Json.engineSource).toBe('fast_path');
+    expect(t5Json.session.isReadyForPreview).toBe(true);
+    expect(t5Json.session.readinessPercent).toBe(100);
+  });
 });

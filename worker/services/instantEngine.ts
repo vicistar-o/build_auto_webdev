@@ -1655,8 +1655,16 @@ export function runInstantScopingTurn(params: {
   projectType: ProjectType;
   prevSpec: ExtractedSpec;
   visitorCountry?: string;
+  forceFinalizeNameOnly?: boolean;
 }): InstantScopingResult {
-  const { userMessage, history, projectType, prevSpec, visitorCountry = 'NG' } = params;
+  const {
+    userMessage,
+    history,
+    projectType,
+    prevSpec,
+    visitorCountry = 'NG',
+    forceFinalizeNameOnly = false,
+  } = params;
   const substantivePriorTurns = history.filter(
     (m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim().toLowerCase())
   ).length;
@@ -1759,6 +1767,57 @@ export function runInstantScopingTurn(params: {
     scopeAssuranceBadge: prevSpec.scopeAssuranceBadge || meta.scopeAssurance,
     nigerianOperationalNotes: Array.from(new Set(notes)).slice(0, 3),
   };
+
+  // When finalizing a live AI naming prompt, never loop backwards to ask devices/market/payments.
+  if (forceFinalizeNameOnly) {
+    if (signals.invalidNameAttempt && !signals.brandName && !signals.userDeclinedName) {
+      const productLabel =
+        projectType === 'mobile_app'
+          ? 'mobile app'
+          : projectType === 'website'
+          ? 'website'
+          : 'website and app';
+      const retryMsg = `Enter a short name (2 to 4 words) for this ${productLabel}, or select "I don't have a name yet" below.`;
+      return {
+        reply: retryMsg,
+        replies: [retryMsg],
+        suggestedReplies: ["I don't have a name yet"],
+        readinessPercent: 88,
+        isReadyForPreview: false,
+        extractedSpec,
+        usedFallback: true,
+      };
+    }
+    let usedWorkingName = false;
+    if (!extractedSpec.businessName) {
+      extractedSpec.businessName = deriveWorkingName(
+        signals.domain,
+        signals.subVariant,
+        signals.coreIdea,
+        projectType
+      );
+      extractedSpec.projectTitle = extractedSpec.businessName;
+      usedWorkingName = true;
+    }
+    const finalReplies = usedWorkingName
+      ? [
+          `Working name set to ${extractedSpec.businessName}. You can rename this later.`,
+          'Open the system blueprint below to review the layout.',
+        ]
+      : [
+          `Brief recorded for ${extractedSpec.businessName}.`,
+          'Open the system blueprint below to review the layout.',
+        ];
+    return {
+      reply: finalReplies.join('\n\n'),
+      replies: finalReplies,
+      suggestedReplies: [],
+      readinessPercent: 100,
+      isReadyForPreview: true,
+      extractedSpec,
+      usedFallback: true,
+    };
+  }
 
   // Handle ultra-vague Turn 1 (e.g. "my business", "how much?", "🔥🔥💯", phone number) cleanly before asking device/payment
   if (userTurnNumber === 1 && signals.isUltraVague) {

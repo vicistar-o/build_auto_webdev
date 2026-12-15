@@ -146,11 +146,13 @@ Collecting budget inside a structured web flow—at the exact right moment—fli
 
 > **Goal:** Paid Facebook ads must NEVER break, stall, or drop conversion if OpenRouter runs out of credits (`402`), rate-limits (`429`), times out, or is intentionally turned off.
 
-### 5.1 Reliability & Admin Zero-AI Mode Switch
+### 5.1 Two-Tier Engine Split: Live Sunk-Cost AI vs. Zero-AI Safety Net
 - **12-Second Strict Failover Timeout (`AbortController`):** Any slow or failed OpenRouter request in Stage 2 or Stage 3 silently fails over to `instantEngine.ts` with zero user-facing errors.
 - **Admin Engine Toggle (`platform_config.ai_mode` in `/admin`):**
-  - `hybrid` *(default)*: Uses OpenRouter AI (`reasoning: { effort: 'low' }`, zero `max_tokens` cap) with instant silent failover to `instantEngine.ts`.
-  - `instant_only`: Runs 100% on `instantEngine.ts` at **₦0 AI cost** and near-zero latency.
+  - `hybrid` *(default)*:
+    - **Live Sunk-Cost Principal Engineer (`worker/services/openrouter.ts`, `google/gemini-2.5-flash-lite`):** Handles Turns 1, 2, and 3 conversationally in plain everyday English. Turn 1 strictly forces `suggestedReplies = []` so the client types real operational details (building sunk-cost ownership). Turn 2 responds to their real workflow with at most 1 practical insight and asks 1 concrete control/payment/geo follow-up (offering full-width Choice Cards ONLY for clean closed choices). Turn 3 absorbs their Turn 2 answer and calmly asks for the app/website name. Turn 4 name-lock runs on zero-cost `fast_path` while preserving the richer AI-synthesized `coreSummary` and `keyModules`.
+    - Silent failover to `instantEngine.ts` if OpenRouter errors or exceeds 12s.
+  - `instant_only`: Runs 100% on `instantEngine.ts` (strict structured 3-step `Devices → Market/Payments → Name` safety net) at **₦0 AI cost** and near-zero latency.
 
 ### 5.2 Smart Signal Extraction & Turn Engine (`runInstantScopingTurn`)
 - **12 Weighted Nigerian Domain Playbooks + Universal Custom System:**

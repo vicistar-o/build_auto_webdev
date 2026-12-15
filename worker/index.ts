@@ -256,6 +256,7 @@ export default {
           userMessage,
           prevSpec,
           visitorCountry: session.visitor_country || 'NG',
+          alreadyReady: Boolean(session.is_ready_for_preview === 1 || session.preview_html),
         });
 
         const OPENING_PRESETS = new Set([
@@ -302,8 +303,8 @@ export default {
              WHERE id = ?`
           ).bind(
             nextTurnCount,
-            aiResult.readinessPercent,
-            aiResult.isReadyForPreview ? 1 : 0,
+            session.is_ready_for_preview === 1 ? 100 : aiResult.readinessPercent,
+            session.is_ready_for_preview === 1 || aiResult.isReadyForPreview ? 1 : 0,
             JSON.stringify(aiResult.extractedSpec),
             resolvedTitle,
             nextSlug,
