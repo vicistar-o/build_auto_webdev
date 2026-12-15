@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { ProjectSessionDTO, ScopingMessageDTO } from '../types';
+import { formatMoney } from '../lib/stage4Pricing';
 import {
   approveAdminPayment,
   fetchAdminOverview,
@@ -23,6 +24,32 @@ import {
 } from '../lib/api';
 
 type AdminTab = 'all' | 'paid' | 'leads' | 'inquiries' | 'settings';
+
+function formatSessionFee(s: ProjectSessionDTO): string {
+  const currency = (s.paymentCurrency || 'NGN').toUpperCase();
+  const amount = s.paymentAmount > 0 ? s.paymentAmount : s.amountNgn;
+  if (!amount) return 'Pending';
+  if (currency !== 'NGN' && s.amountNgn > 0) {
+    return `${formatMoney(amount, currency)} (${formatMoney(s.amountNgn, 'NGN')})`;
+  }
+  return formatMoney(amount, currency);
+}
+
+function buildWhatsAppHref(contact: string, visitorCountry: string | undefined, message: string): string {
+  const trimmed = contact.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits || trimmed.includes('@')) return '';
+  const waNumber = trimmed.startsWith('+')
+    ? digits
+    : digits.startsWith('0')
+      ? `234${digits.slice(1)}`
+      : digits.startsWith('234')
+        ? digits
+        : !visitorCountry || visitorCountry.toUpperCase() === 'NG'
+          ? `234${digits}`
+          : digits;
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+}
 
 export function AdminDashboard() {
   const [passcode, setPasscode] = useState(
@@ -361,10 +388,12 @@ export function AdminDashboard() {
                 <div className="card" style={{ color: 'var(--text-secondary)' }}>No sessions match this filter yet.</div>
               ) : (
                 filteredSessions.map((s) => {
-                  const waDigits = s.notifContact.replace(/\D/g, '');
-                  const waHref = waDigits
-                    ? `https://wa.me/${waDigits.startsWith('0') ? '234' + waDigits.slice(1) : waDigits.startsWith('234') ? waDigits : '234' + waDigits}?text=${encodeURIComponent(`Hello ${s.ownerName || ''}, this is ${String(configState.lead_engineer_name || 'Victor')} from Aliax Services following up on ${s.projectTitle} (#${s.referenceCode}).`)}`
-                    : '';
+                  const waHref = buildWhatsAppHref(
+                    s.notifContact,
+                    s.visitorCountry,
+                    `Hello ${s.ownerName || ''}, this is ${String(configState.lead_engineer_name || 'Victor')} from Aliax Services following up on ${s.projectTitle} (#${s.referenceCode}).`
+                  );
+                  const isUrgent = /as soon as possible/i.test(s.launchTimeline || '');
                   return (
                     <div
                       key={s.id}
@@ -398,8 +427,46 @@ export function AdminDashboard() {
                       </div>
 
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>
-                        Owner: <strong>{s.ownerName || 'Not entered yet'}</strong> · Contact:{' '}
-                        <span className="mono">{s.notifDisplay || s.notifContact || 'Pending'}</span>
+                        Geo: <strong>{s.visitorCountry || 'NG'}</strong> · Owner: <strong>{s.ownerName || 'Not entered yet'}</strong> · Contact:{' '}
+                        <span className="mono">{s.notifDisplay || s.notifContact || 'Pending'}</span> · Fee:{' '}
+                        <strong className="mono">{formatSessionFee(s)}</strong>
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: s.budgetRange ? '#ecfdf5' : 'var(--bg-subtle)',
+                            color: s.budgetRange ? '#047857' : 'var(--text-muted)',
+                            border: s.budgetRange ? '1px solid rgba(5, 150, 105, 0.28)' : '1px solid var(--border-subtle)',
+                          }}
+                        >
+                          Budget: {s.budgetRange || 'Pending'}
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            background: isUrgent ? '#fef3c7' : s.launchTimeline ? '#eff6ff' : 'var(--bg-subtle)',
+                            color: isUrgent ? '#92400e' : s.launchTimeline ? '#1e40af' : 'var(--text-muted)',
+                            border: isUrgent
+                              ? '1px solid rgba(217, 119, 6, 0.35)'
+                              : s.launchTimeline
+                                ? '1px solid rgba(59, 130, 246, 0.25)'
+                                : '1px solid var(--border-subtle)',
+                          }}
+                        >
+                          Timeline: {s.launchTimeline || 'Pending'}
+                        </span>
                       </div>
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
@@ -452,6 +519,55 @@ export function AdminDashboard() {
                   </button>
                 </div>
 
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                    gap: 8,
+                    marginBottom: 14,
+                    padding: 12,
+                    borderRadius: 12,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div>
+                    <span style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Budget Range
+                    </span>
+                    <strong style={{ color: detail.session.budgetRange ? '#047857' : 'var(--text-secondary)' }}>
+                      {detail.session.budgetRange || 'Not selected'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Launch Timeline
+                    </span>
+                    <strong
+                      style={{
+                        color: /as soon as possible/i.test(detail.session.launchTimeline || '')
+                          ? '#92400e'
+                          : 'var(--text-primary)',
+                      }}
+                    >
+                      {detail.session.launchTimeline || 'Not selected'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Geo / Market
+                    </span>
+                    <strong>{detail.session.visitorCountry || 'NG'}</strong>
+                  </div>
+                  <div>
+                    <span style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Payment ({detail.session.paymentStatus})
+                    </span>
+                    <strong className="mono">{formatSessionFee(detail.session)}</strong>
+                  </div>
+                </div>
+
                 {detail.session.proofUrl && (
                   <div style={{ marginBottom: 14, padding: 12, borderRadius: 12, background: 'var(--amber-soft)', border: '1px solid var(--amber-border)' }}>
                     <strong style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>
@@ -475,7 +591,7 @@ export function AdminDashboard() {
                           onClick={() => void handleApprovePayment(detail.session.id)}
                         >
                           <CheckCircle2 size={15} />
-                          <span>Approve ₦{detail.session.amountNgn.toLocaleString()} Payment</span>
+                          <span>Approve {formatSessionFee(detail.session)} Payment</span>
                         </button>
                       </div>
                     )}

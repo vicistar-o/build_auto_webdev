@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
 import { fetchSession } from '../lib/api';
-import { SiteHeader } from '../components/SiteHeader';
+import { formatMoney } from '../lib/stage4Pricing';
 import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas';
 
 export function ProjectKickoffRoom() {
@@ -38,14 +38,34 @@ export function ProjectKickoffRoom() {
     };
   }, [slug]);
 
+  const lightCanvasStyle: React.CSSProperties = {
+    minHeight: '100dvh',
+    display: 'flex',
+    flexDirection: 'column',
+    background: 'linear-gradient(180deg, #f5faf7 0%, #f8fafb 48%, #ffffff 100%)',
+    color: '#0f172a',
+  };
+
+  const lightCardStyle: React.CSSProperties = {
+    background: '#ffffff',
+    borderRadius: 18,
+    border: '1px solid rgba(15, 23, 42, 0.08)',
+    boxShadow: '0 8px 26px rgba(15, 23, 42, 0.05)',
+    padding: 20,
+  };
+
   if (error) {
     return (
-      <div className="page-shell">
+      <div style={lightCanvasStyle}>
         <div className="main-container">
-          <div className="card" style={{ textAlign: 'center', padding: 36 }}>
-            <h1 style={{ marginTop: 0 }}>Project Room Not Found</h1>
-            <p style={{ color: 'var(--text-secondary)' }}>{error}</p>
-            <Link to="/" className="btn btn-primary">
+          <div style={{ ...lightCardStyle, textAlign: 'center', padding: 36 }}>
+            <h1 style={{ marginTop: 0, color: '#052617' }}>Project Room Not Found</h1>
+            <p style={{ color: '#475569' }}>{error}</p>
+            <Link
+              to="/"
+              className="btn"
+              style={{ background: '#00c46a', color: '#052617', fontWeight: 800 }}
+            >
               Return to Engineering Portal
             </Link>
           </div>
@@ -56,125 +76,240 @@ export function ProjectKickoffRoom() {
 
   if (!session || !config) {
     return (
-      <div className="page-shell">
+      <div style={lightCanvasStyle}>
         <div className="main-container">
-          <div className="card" style={{ textAlign: 'center', padding: 36 }}>
-            Loading your Project Kickoff Room…
+          <div style={{ ...lightCardStyle, textAlign: 'center', padding: 36, color: '#475569' }}>
+            Loading your Project Kickoff Room...
           </div>
         </div>
       </div>
     );
   }
 
-  const fee = session.amountNgn || config.commitmentFee;
+  const displayCurrency = (session.paymentCurrency || 'NGN').toUpperCase();
+  const displayAmount =
+    session.paymentAmount > 0 ? session.paymentAmount : session.amountNgn || config.commitmentFee;
+  const formattedFee = formatMoney(displayAmount, displayCurrency);
   const projectTitle = session.projectTitle || session.extractedSpec.businessName || 'Your System';
-  const waMsg = `Hello ${config.leadEngineerName.split(' ')[0]}, I completed the ₦${fee.toLocaleString()} Stage-1 setup for ${projectTitle} (Ref: #${session.referenceCode}). Ready to align on my working Stage-1 build.`;
+  const waMsg = `Hello ${config.leadEngineerName.split(' ')[0]}, I completed the ${formattedFee} Stage-1 setup for ${projectTitle} (Ref: #${session.referenceCode}). Ready to align on my working Stage-1 build.`;
   const waUrl = `https://wa.me/${config.adminWhatsapp}?text=${encodeURIComponent(waMsg)}`;
 
   return (
-    <div className="page-shell">
-      <SiteHeader config={config} />
+    <div style={lightCanvasStyle}>
+      <div className="main-container" style={{ paddingTop: 16 }}>
+        {/* Aliax Light Studio Floating Pill Header */}
+        <header className="entry-topbar-pill" style={{ marginBottom: 18 }}>
+          <Link to="/" className="entry-brand-lockup" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="entry-logo-slot">
+              <img
+                src="/aliax-logo.svg"
+                alt="Aliax logo"
+                width={30}
+                height={30}
+                className="entry-logo-img"
+              />
+            </div>
+            <span className="entry-wordmark">aliax</span>
+            <span className="entry-webdev-badge">
+              <span className="entry-status-dot" />
+              <span>WEBDEV</span>
+            </span>
+          </Link>
 
-      <div className="main-container">
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '5px 11px',
+              borderRadius: 999,
+              background: '#ecfdf5',
+              border: '1px solid rgba(5, 150, 105, 0.25)',
+              color: '#052617',
+              fontSize: 11,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <ShieldCheck size={13} color="#059669" />
+            <span>CAC {config.cacNumber}</span>
+          </span>
+        </header>
+
+        {/* Primary Light Studio Kickoff Card with #052617 Forest Header Accent */}
         <div
-          className="card"
           style={{
-            background: 'var(--bg-ink-panel)',
-            color: '#ffffff',
-            borderColor: 'transparent',
+            ...lightCardStyle,
+            padding: 0,
+            overflow: 'hidden',
             marginBottom: 16,
+            border: '1px solid rgba(5, 38, 23, 0.12)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-            <span className="resume-pill">
+          <div
+            style={{
+              background: '#052617',
+              color: '#ffffff',
+              padding: '14px 20px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11,
+                fontWeight: 800,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                padding: '4px 10px',
+                borderRadius: 999,
+                background: 'rgba(0, 196, 106, 0.18)',
+                color: '#6ee7b7',
+              }}
+            >
               <CheckCircle2 size={14} />
               <span>
                 {session.paymentStatus === 'paid'
-                  ? `₦${fee.toLocaleString()} Stage-1 Setup Confirmed`
-                  : `₦${fee.toLocaleString()} Transfer Receipt Received`}
+                  ? `${formattedFee} Stage-1 Setup Confirmed`
+                  : `${formattedFee} Transfer Receipt Received`}
               </span>
             </span>
-            <span className="mono" style={{ fontSize: 13, fontWeight: 800, color: '#93c5fd' }}>
+            <span className="mono" style={{ fontSize: 13, fontWeight: 800, color: '#a7f3d0' }}>
               Ref #{session.referenceCode}
             </span>
           </div>
 
-          <h1 style={{ margin: '14px 0 6px', fontSize: 'clamp(1.4rem, 4vw, 1.9rem)', fontWeight: 800 }}>
-            {projectTitle} — Engineering Kickoff Room
-          </h1>
-          <p style={{ margin: 0, fontSize: 14, color: '#cbd5e1', lineHeight: 1.55 }}>
-            100% of your <strong>₦{fee.toLocaleString()}</strong> Stage-1 setup fee is credited toward full project deployment.
-          </p>
-
-          <div
-            style={{
-              marginTop: 16,
-              padding: '12px 14px',
-              borderRadius: 12,
-              background: 'rgba(255, 255, 255, 0.08)',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-              gap: 10,
-              fontSize: 12,
-            }}
-          >
-            <div>
-              <span style={{ color: '#94a3b8', display: 'block' }}>Registered Owner</span>
-              <strong>{session.ownerName || 'Confirmed Client'}</strong>
-            </div>
-            <div>
-              <span style={{ color: '#94a3b8', display: 'block' }}>Assigned Lead Engineer</span>
-              <strong>{config.leadEngineerName}</strong>
-            </div>
-            <div>
-              <span style={{ color: '#94a3b8', display: 'block' }}>Delivery Line</span>
-              <strong className="mono">{session.notifDisplay || session.notifContact}</strong>
-            </div>
-          </div>
-
-          <div style={{ marginTop: 18, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <a
-              id="priority-whatsapp-btn"
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-emerald"
-              style={{ flex: '1 1 250px' }}
+          <div style={{ padding: 20 }}>
+            <h1
+              style={{
+                margin: '0 0 6px',
+                fontSize: 'clamp(1.35rem, 4vw, 1.85rem)',
+                fontWeight: 800,
+                color: '#052617',
+                letterSpacing: '-0.02em',
+              }}
             >
-              <MessageSquare size={18} />
-              <span>Open Priority WhatsApp With Lead Engineer ({config.leadEngineerName.split(' ')[0]})</span>
-              <ArrowRight size={17} />
-            </a>
+              {projectTitle} · Engineering Kickoff Room
+            </h1>
+            <p style={{ margin: 0, fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
+              100% of your <strong>{formattedFee}</strong> Stage-1 setup fee is credited toward full project deployment.
+            </p>
 
-            {session.stage1Published && (
-              <Link
-                id="open-stage1-prototype-btn"
-                to={`/stage1/${session.slug}`}
-                className="btn btn-amber"
+            {/* Client Project Dossier Grid */}
+            <div
+              style={{
+                marginTop: 16,
+                padding: '14px 16px',
+                borderRadius: 14,
+                background: '#f5faf7',
+                border: '1px solid rgba(5, 38, 23, 0.08)',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                gap: 12,
+                fontSize: 12,
+              }}
+            >
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Registered Owner</span>
+                <strong style={{ color: '#052617' }}>{session.ownerName || 'Confirmed Client'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Assigned Senior Expert</span>
+                <strong style={{ color: '#052617' }}>{config.leadEngineerName}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Delivery Line</span>
+                <strong className="mono" style={{ color: '#052617' }}>
+                  {session.notifDisplay || session.notifContact}
+                </strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Paid Setup Credit</span>
+                <strong className="mono" style={{ color: '#059669' }}>{formattedFee}</strong>
+              </div>
+              {session.budgetRange && (
+                <div>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Target Budget Range</span>
+                  <strong style={{ color: '#052617' }}>{session.budgetRange}</strong>
+                </div>
+              )}
+              {session.launchTimeline && (
+                <div>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Launch Timeline</span>
+                  <strong style={{ color: '#052617' }}>{session.launchTimeline}</strong>
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginTop: 18, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              <a
+                id="priority-whatsapp-btn"
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn"
+                style={{
+                  flex: '1 1 250px',
+                  background: '#00c46a',
+                  color: '#052617',
+                  fontWeight: 800,
+                  boxShadow: '0 8px 20px rgba(0, 196, 106, 0.22)',
+                }}
               >
-                <ExternalLink size={17} />
-                <span>Open Live Stage-1 Working Build</span>
-              </Link>
-            )}
+                <MessageSquare size={18} />
+                <span>Open Priority WhatsApp With {config.leadEngineerName.split(' ')[0]}</span>
+                <ArrowRight size={17} />
+              </a>
 
-            <Link
-              id="start-new-project-btn"
-              to="/?new=1"
-              className="btn btn-ghost-dark"
-            >
-              <span>Scope Another Project</span>
-            </Link>
+              {session.stage1Published && (
+                <Link
+                  id="open-stage1-prototype-btn"
+                  to={`/stage1/${session.slug}`}
+                  className="btn"
+                  style={{
+                    background: '#052617',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                  }}
+                >
+                  <ExternalLink size={17} />
+                  <span>Open Live Stage-1 Working Build</span>
+                </Link>
+              )}
+
+              <Link
+                id="start-new-project-btn"
+                to="/?new=1"
+                className="btn btn-outline"
+                style={{
+                  background: '#ffffff',
+                  color: '#052617',
+                  borderColor: 'rgba(5, 38, 23, 0.2)',
+                }}
+              >
+                <span>Scope Another Project</span>
+              </Link>
+            </div>
           </div>
         </div>
 
-        <div className="card" style={{ marginBottom: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+        <div style={{ ...lightCardStyle, marginBottom: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
           <Clock size={20} color="#059669" style={{ flexShrink: 0, marginTop: 2 }} />
-          <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
-            <strong style={{ color: 'var(--text-primary)', display: 'block', marginBottom: 2 }}>
+          <div style={{ fontSize: 13, lineHeight: 1.55, color: '#475569' }}>
+            <strong style={{ color: '#052617', display: 'block', marginBottom: 2 }}>
               What happens in the next 24 hours:
             </strong>
-            Your Senior Engineer already has your complete requirements and front preview below—you do not need to type any blueprint or specification yourself. Your testable Stage-1 working system link will be sent directly to{' '}
-            <strong className="mono">{session.notifDisplay || session.notifContact}</strong>.
+            Your Senior Expert already has your complete requirements and front preview below, so you do not need to type any specification yourself. Your testable Stage-1 working system link will be sent directly to{' '}
+            <strong className="mono" style={{ color: '#052617' }}>
+              {session.notifDisplay || session.notifContact}
+            </strong>
+            .
           </div>
         </div>
 
@@ -199,26 +334,34 @@ export function ProjectKickoffRoom() {
         </div>
 
         {activeTab === 'spec' && (
-          <div className="card">
-            <h2 style={{ marginTop: 0, fontSize: 18 }}>{projectTitle} — Structured Scope Summary</h2>
-            <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+          <div style={lightCardStyle}>
+            <h2 style={{ marginTop: 0, fontSize: 18, color: '#052617' }}>
+              {projectTitle} · Structured Scope Summary
+            </h2>
+            <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>
               {session.extractedSpec.coreSummary}
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 14 }}>
-              <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg-subtle)' }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)' }}>TARGET USERS</span>
-                <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>{session.extractedSpec.targetUsers}</div>
+              <div style={{ padding: 12, borderRadius: 12, background: '#f5faf7', border: '1px solid rgba(5, 38, 23, 0.08)' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>TARGET USERS</span>
+                <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4, color: '#052617' }}>
+                  {session.extractedSpec.targetUsers}
+                </div>
               </div>
-              <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg-subtle)' }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)' }}>PLATFORMS</span>
-                <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>{session.extractedSpec.platforms}</div>
+              <div style={{ padding: 12, borderRadius: 12, background: '#f5faf7', border: '1px solid rgba(5, 38, 23, 0.08)' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>PLATFORMS</span>
+                <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4, color: '#052617' }}>
+                  {session.extractedSpec.platforms}
+                </div>
               </div>
             </div>
 
             {session.extractedSpec.keyModules.length > 0 && (
               <div style={{ marginTop: 16 }}>
-                <strong style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>Included Core Modules:</strong>
-                <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.7 }}>
+                <strong style={{ fontSize: 13, display: 'block', marginBottom: 8, color: '#052617' }}>
+                  Included Core Modules:
+                </strong>
+                <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.7, color: '#334155' }}>
                   {session.extractedSpec.keyModules.map((mod) => (
                     <li key={mod}>{mod}</li>
                   ))}
@@ -231,30 +374,32 @@ export function ProjectKickoffRoom() {
                 marginTop: 16,
                 padding: 12,
                 borderRadius: 12,
-                background: 'var(--emerald-soft)',
-                border: '1px solid var(--emerald-border)',
+                background: '#ecfdf5',
+                border: '1px solid rgba(5, 150, 105, 0.25)',
                 fontSize: 12,
                 fontWeight: 700,
-                color: 'hsl(156, 74%, 25%)',
+                color: '#052617',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
               }}
             >
-              <ShieldCheck size={16} />
-              <span>{config.companyName} ({config.cacNumber}) · Official ₦{fee.toLocaleString()} Kickoff Credit Applied</span>
+              <ShieldCheck size={16} color="#059669" />
+              <span>
+                {config.companyName} ({config.cacNumber}) · Official {formattedFee} Kickoff Credit Applied
+              </span>
             </div>
           </div>
         )}
 
         {activeTab === 'preview' && (
           <div
-            className="card"
             style={{
+              ...lightCardStyle,
               padding: session.previewBlueprint ? 0 : 10,
-              background: session.previewBlueprint ? 'transparent' : 'var(--bg-surface)',
-              border: session.previewBlueprint ? 'none' : undefined,
-              boxShadow: session.previewBlueprint ? 'none' : undefined,
+              background: session.previewBlueprint ? 'transparent' : '#ffffff',
+              border: session.previewBlueprint ? 'none' : lightCardStyle.border,
+              boxShadow: session.previewBlueprint ? 'none' : lightCardStyle.boxShadow,
             }}
           >
             {session.previewBlueprint ? (
@@ -272,7 +417,7 @@ export function ProjectKickoffRoom() {
                 style={{ width: '100%', height: 520, border: 'none', borderRadius: 12 }}
               />
             ) : (
-              <p style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>
+              <p style={{ padding: 20, textAlign: 'center', color: '#475569' }}>
                 Front preview snapshot unavailable.
               </p>
             )}

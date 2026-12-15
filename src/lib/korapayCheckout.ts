@@ -88,10 +88,22 @@ export function loadKorapayScript(): Promise<void> {
   return scriptPromise;
 }
 
+export function isUnsupportedCurrencyKorapayError(err: unknown): boolean {
+  const msg =
+    typeof err === 'string'
+      ? err
+      : err && typeof err === 'object'
+      ? JSON.stringify(err)
+      : '';
+  return /currency|not\s*supported|not\s*enabled|invalid\s*currency/i.test(msg);
+}
+
 export async function openKorapayModal(params: {
   publicKey: string;
   reference: string;
   amountNgn: number;
+  amount?: number;
+  currency?: string;
   customerName: string;
   customerEmail: string;
   narration: string;
@@ -102,6 +114,7 @@ export async function openKorapayModal(params: {
   onPending: () => void;
   onFailed: (data: { reference?: string; status?: string }) => void;
   onError?: (err: unknown) => void;
+  onUnsupportedCurrency?: () => void;
   onClose: () => void;
 }): Promise<void> {
   await loadKorapayScript();
@@ -109,21 +122,25 @@ export async function openKorapayModal(params: {
     throw new Error('Korapay Checkout SDK did not initialize');
   }
 
+  const currency = (params.currency || 'NGN').trim().toUpperCase() || 'NGN';
+  const amount = Math.round(Number(params.amount ?? params.amountNgn));
+  const isNgn = currency === 'NGN';
+
   document.documentElement.setAttribute('data-korapay-open', 'true');
   params.onBeforeOpen?.();
 
   const opts: KorapayInitOptions = {
     key: params.publicKey.trim(),
     reference: params.reference.trim(),
-    amount: Math.round(Number(params.amountNgn)),
-    currency: 'NGN',
+    amount,
+    currency,
     customer: {
       name: sanitizeKorapayClientText(params.customerName, 'Aliax Client', 60),
       email: params.customerEmail.trim(),
     },
     narration: sanitizeKorapayClientText(params.narration, 'Aliax Services Stage-1 Setup', 80),
-    channels: ['bank_transfer', 'pay_with_bank', 'card'],
-    default_channel: 'bank_transfer',
+    channels: isNgn ? ['bank_transfer', 'pay_with_bank', 'card'] : ['card'],
+    default_channel: isNgn ? 'bank_transfer' : 'card',
     merchant_bears_cost: true,
     onSuccess: (data) => {
       document.documentElement.removeAttribute('data-korapay-open');
@@ -134,10 +151,18 @@ export async function openKorapayModal(params: {
     },
     onFailed: (data) => {
       document.documentElement.removeAttribute('data-korapay-open');
+      if (!isNgn && params.onUnsupportedCurrency && isUnsupportedCurrencyKorapayError(data)) {
+        params.onUnsupportedCurrency();
+        return;
+      }
       params.onFailed(data || {});
     },
     onError: (err) => {
       document.documentElement.removeAttribute('data-korapay-open');
+      if (!isNgn && params.onUnsupportedCurrency && isUnsupportedCurrencyKorapayError(err)) {
+        params.onUnsupportedCurrency();
+        return;
+      }
       params.onError?.(err);
     },
     onClose: () => {
@@ -157,6 +182,10 @@ export async function openKorapayModal(params: {
     await Promise.resolve(window.Korapay.initialize(opts));
   } catch (err) {
     document.documentElement.removeAttribute('data-korapay-open');
+    if (!isNgn && params.onUnsupportedCurrency && isUnsupportedCurrencyKorapayError(err)) {
+      params.onUnsupportedCurrency();
+      return;
+    }
     throw err;
   }
 }

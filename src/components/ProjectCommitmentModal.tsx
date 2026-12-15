@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
+  FileCheck2,
   HelpCircle,
   Loader2,
   Lock,
@@ -44,6 +45,8 @@ import {
   writeActiveModalSnapshot,
 } from '../lib/api';
 import {
+  STAGE4_ORDERED_STEPS,
+  STAGE4_STEP_DEPTH_MAP,
   ensureCushionAtBase,
   popFlowHistorySilently,
   pushFlowHistoryStep,
@@ -55,22 +58,47 @@ import {
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
 import {
-  formatNigerianPhoneDisplay,
+  formatPhoneDisplay,
+  getDefaultDialCode,
   isNigerianPhoneComplete,
-  maskNigerianPhone,
+  isValidInternationalOrNgPhone,
+  maskPhoneDisplay,
   sanitizeNigerianPhoneInput,
 } from '../lib/phoneUtils';
+import {
+  LAUNCH_TIMELINE_OPTIONS,
+  formatMoney,
+  getLocalizedStage4Pricing,
+} from '../lib/stage4Pricing';
+import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 
-const STEP_DEPTH_MAP: Record<CommitmentStep, number> = {
-  ownership_setup: 1,
-  workspace_entry: 2,
-  workspace_verifying: 2,
-  workspace_confirm: 3,
-  notif_select: 4,
-  notif_input: 5,
-  notif_confirm: 6,
-  final_commitment: 7,
-};
+type NormalCommitmentStep = Exclude<
+  CommitmentStep,
+  'exit_prompt' | 'need_help' | 'inquiry_sent'
+>;
+
+function getProgressMeta(step: CommitmentStep): { label: string; percent: number } {
+  switch (step) {
+    case 'ownership_setup':
+      return { label: 'STEP 1 OF 6', percent: 15 };
+    case 'workspace_entry':
+      return { label: 'STEP 2 OF 6', percent: 35 };
+    case 'workspace_verifying':
+    case 'workspace_confirm':
+      return { label: 'PROJECT FILE', percent: 35 };
+    case 'notif_select':
+    case 'notif_input':
+    case 'notif_confirm':
+      return { label: 'STEP 3 OF 6', percent: 55 };
+    case 'launch_timeline':
+      return { label: 'STEP 4 OF 6', percent: 70 };
+    case 'budget_select':
+      return { label: 'STEP 5 OF 6', percent: 85 };
+    case 'final_commitment':
+    default:
+      return { label: 'FINAL REVIEW', percent: 100 };
+  }
+}
 
 interface ProjectCommitmentModalProps {
   open: boolean;
@@ -105,35 +133,52 @@ function ProjectCommitmentModalInner({
 }: ProjectCommitmentModalProps) {
   const navigate = useNavigate();
 
-  const [currentStep, setCurrentStep] = useState<CommitmentStep>(initialStep);
-  const currentStepRef = useRef<CommitmentStep>(initialStep);
+  const safeInitialStep: NormalCommitmentStep =
+    initialStep === 'exit_prompt' ||
+    initialStep === 'need_help' ||
+    initialStep === 'inquiry_sent'
+      ? 'ownership_setup'
+      : initialStep;
+
+  const [currentStep, setCurrentStep] = useState<NormalCommitmentStep>(safeInitialStep);
+  const currentStepRef = useRef<NormalCommitmentStep>(safeInitialStep);
 
   const [exitView, setExitView] = useState<ExitView>(initialExitView);
   const exitViewRef = useRef<ExitView>(initialExitView);
 
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const isForward = navDirection === 'forward';
-  const stepDepthRef = useRef<number>(STEP_DEPTH_MAP[initialStep] || 1);
+  const stepDepthRef = useRef<number>(STAGE4_STEP_DEPTH_MAP[safeInitialStep] || 1);
   const maxVisitedStepRef = useRef<CommitmentStep>(
-    (session.maxVisitedStep as CommitmentStep) || initialStep
+    (session.maxVisitedStep as CommitmentStep) || safeInitialStep
   );
   const isForceClosingRef = useRef(false);
   const modalOpenRef = useRef(open);
 
-  // Step 1-3 User Inputs
+  const visitorCountry = (session.visitorCountry || 'NG').trim().toUpperCase() || 'NG';
+  const isNgMarket = visitorCountry === 'NG';
+  const defaultDialCode = getDefaultDialCode(visitorCountry);
+  const pricing = getLocalizedStage4Pricing(visitorCountry, config.commitmentFee || 5000);
+
+  // Beat 1-5 User Inputs
   const [ownershipMode, setOwnershipMode] = useState<OwnershipMode | null>(
     session.ownershipMode || null
   );
   const [projectTitle, setProjectTitle] = useState(
-    session.projectTitle || session.extractedSpec.businessName || session.extractedSpec.projectTitle || ''
+    session.projectTitle ||
+      session.extractedSpec.businessName ||
+      session.extractedSpec.projectTitle ||
+      ''
   );
   const [ownerName, setOwnerName] = useState(session.ownerName || '');
   const [verificationStage, setVerificationStage] = useState(1);
 
   const [notifMethod, setNotifMethod] = useState<NotifMethod>(session.notifMethod || 'whatsapp');
   const [notifContact, setNotifContact] = useState(session.notifContact || '');
+  const [launchTimeline, setLaunchTimeline] = useState(session.launchTimeline || '');
+  const [budgetRange, setBudgetRange] = useState(session.budgetRange || '');
 
-  // Step 4B Audio Gate
+  // Beat 6 Voice Note Gate
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playPromiseRef = useRef<Promise<void> | null>(null);
   const isPlayPromisePendingRef = useRef(false);
@@ -147,32 +192,34 @@ function ProjectCommitmentModalInner({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [audioQualified, setAudioQualified] = useState(Boolean(session.audioQualified));
   const [audioHighlight, setAudioHighlight] = useState(false);
+  const [audioNudgeText, setAudioNudgeText] = useState('');
 
   // Payment & Proof Fallback States
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentStatusNote, setPaymentStatusNote] = useState('');
   const [showTransferSheet, setShowTransferSheet] = useState(false);
   const [activePayReference, setActivePayReference] = useState(session.korapayReference || '');
+  const [activePayCurrency, setActivePayCurrency] = useState<string>(
+    session.paymentCurrency || pricing.currency
+  );
+  const [activePayAmount, setActivePayAmount] = useState<number>(
+    session.paymentAmount > 0 ? session.paymentAmount : pricing.commitmentAmount
+  );
   const [hasLiveKorapayKey, setHasLiveKorapayKey] = useState(config.hasLiveKorapayKey);
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
 
-  // Exit-Intent Inquiry ("Having issues?")
+  // Exit-Intent Inquiry
   const [inquiryWhatsapp, setInquiryWhatsapp] = useState(session.notifContact || '');
   const [inquiryQuestion, setInquiryQuestion] = useState('');
   const [submittingInquiry, setSubmittingInquiry] = useState(false);
   const [inquiryId, setInquiryId] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState('');
 
-  const fee = config.commitmentFee || 5000;
-  const anchorFee = config.standardAnchorFee || 25000;
-  const hasAnchorDiscount = anchorFee > fee;
   const audioUrl = config.audioUrl || '/audio/final-cta.mp3';
-
   const ladderSnapRef = useRef({ ownerName, notifContact });
 
-  // Keep refs synchronized outside render for popstate & ladder helpers
   useEffect(() => {
     currentStepRef.current = currentStep;
     exitViewRef.current = exitView;
@@ -180,14 +227,14 @@ function ProjectCommitmentModalInner({
     ladderSnapRef.current = { ownerName, notifContact };
   }, [currentStep, exitView, open, ownerName, notifContact]);
 
-  // Log opening telemetry once per mount
   useEffect(() => {
-    logFunnelTelemetry(session.id, 'opened_commitment_modal', 'engagement', initialStep, {
+    logFunnelTelemetry(session.id, 'opened_commitment_modal', 'engagement', safeInitialStep, {
       triggeredFeature,
+      visitorCountry,
+      currency: pricing.currency,
     });
-  }, [session.id, initialStep, triggeredFeature]);
+  }, [session.id, safeInitialStep, triggeredFeature, visitorCountry, pricing.currency]);
 
-  // Preload audio as soon as modal opens so MTN/Airtel mobile browsers don't buffer on Step 4B
   useEffect(() => {
     if (open && audioRef.current && audioRef.current.readyState === 0) {
       try {
@@ -198,7 +245,6 @@ function ProjectCommitmentModalInner({
     }
   }, [open, audioUrl]);
 
-  // Body scroll lock
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
     const prev = document.body.style.overflow;
@@ -208,7 +254,6 @@ function ProjectCommitmentModalInner({
     };
   }, [open]);
 
-  // Persist sessionStorage active snapshot for WebView tab reloads
   useEffect(() => {
     if (!open) {
       writeActiveModalSnapshot(null);
@@ -230,6 +275,8 @@ function ProjectCommitmentModalInner({
       ownerName,
       notifMethod,
       notifContact,
+      launchTimeline,
+      budgetRange,
       maxVisitedStep: maxVisitedStepRef.current,
     });
   }, [
@@ -243,9 +290,10 @@ function ProjectCommitmentModalInner({
     ownerName,
     notifMethod,
     notifContact,
+    launchTimeline,
+    budgetRange,
   ]);
 
-  // Save Step 4 progress to localStorage
   useEffect(() => {
     if (open && currentStep === 'final_commitment' && ownerName && notifContact) {
       saveStep4Progress({
@@ -256,34 +304,29 @@ function ProjectCommitmentModalInner({
         notifMethod,
         notifContact,
         notifDisplay:
-          notifMethod === 'email' ? notifContact : formatNigerianPhoneDisplay(notifContact),
+          notifMethod === 'email'
+            ? notifContact
+            : formatPhoneDisplay(notifContact, visitorCountry),
+        launchTimeline,
+        budgetRange,
         step: 'final_commitment',
         timestamp: Date.now(),
       });
     }
-  }, [open, currentStep, session.id, session.slug, session.projectTitle, projectTitle, ownerName, notifMethod, notifContact]);
-
-  // Rhythmic vibration choreography matching EnterLineCTA
-  useEffect(() => {
-    if (!open || !isForward || exitView !== 'none') return;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    if (currentStep === 'ownership_setup') {
-      timers.push(setTimeout(() => triggerHaptic('tick'), 1500));
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3200));
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3600));
-    } else if (currentStep === 'workspace_entry') {
-      timers.push(setTimeout(() => triggerHaptic('tick'), 1500));
-      timers.push(setTimeout(() => triggerHaptic('tick'), 3200));
-    } else if (currentStep === 'notif_select') {
-      timers.push(setTimeout(() => triggerHaptic('tick'), 1500));
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3200));
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3600));
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3900));
-    } else if (currentStep === 'notif_confirm') {
-      timers.push(setTimeout(() => triggerHaptic('cardReveal'), 3000));
-    }
-    return () => timers.forEach(clearTimeout);
-  }, [open, currentStep, isForward, exitView]);
+  }, [
+    open,
+    currentStep,
+    session.id,
+    session.slug,
+    session.projectTitle,
+    projectTitle,
+    ownerName,
+    notifMethod,
+    notifContact,
+    launchTimeline,
+    budgetRange,
+    visitorCountry,
+  ]);
 
   const safePauseAudio = useCallback(() => {
     shouldBePlayingRef.current = false;
@@ -318,22 +361,22 @@ function ProjectCommitmentModalInner({
     };
   }, [safePauseAudio]);
 
-  const buildLadderEntries = useCallback((targetStep: CommitmentStep): FlowLadderEntry[] => {
+  const buildLadderEntries = useCallback((targetStep: NormalCommitmentStep): FlowLadderEntry[] => {
     const snap = ladderSnapRef.current;
     const hasWorkspace = Boolean(snap.ownerName.trim());
     const hasContact = Boolean(snap.notifContact.trim().length >= 5);
 
-    const ordered: CommitmentStep[] = [
-      'ownership_setup',
-      'workspace_entry',
-      ...(hasWorkspace || targetStep === 'workspace_confirm' ? (['workspace_confirm'] as CommitmentStep[]) : []),
-      'notif_select',
-      'notif_input',
-      ...(hasContact || targetStep === 'notif_confirm' ? (['notif_confirm'] as CommitmentStep[]) : []),
-      'final_commitment',
-    ];
+    const ordered = STAGE4_ORDERED_STEPS.filter((step) => {
+      if (step === 'workspace_confirm') {
+        return hasWorkspace || targetStep === 'workspace_confirm';
+      }
+      if (step === 'notif_confirm') {
+        return hasContact || targetStep === 'notif_confirm';
+      }
+      return true;
+    }) as NormalCommitmentStep[];
 
-    const effective =
+    const effective: NormalCommitmentStep =
       targetStep === 'workspace_verifying'
         ? hasWorkspace
           ? 'workspace_confirm'
@@ -356,7 +399,7 @@ function ProjectCommitmentModalInner({
         state: {
           enterLineFlow: true as const,
           step: s,
-          depth: STEP_DEPTH_MAP[s] || 1,
+          depth: STAGE4_STEP_DEPTH_MAP[s] || 1,
         },
       })),
     ];
@@ -364,14 +407,17 @@ function ProjectCommitmentModalInner({
 
   useEffect(() => {
     if (!open) return;
-    seedFlowHistoryLadder(buildLadderEntries(initialStep));
-  }, [open, initialStep, buildLadderEntries]);
+    seedFlowHistoryLadder(buildLadderEntries(safeInitialStep));
+  }, [open, safeInitialStep, buildLadderEntries]);
 
   const advanceToStep = useCallback(
-    (nextStep: CommitmentStep) => {
-      const nextDepth = STEP_DEPTH_MAP[nextStep] || stepDepthRef.current + 1;
+    (nextStep: NormalCommitmentStep) => {
+      const nextDepth = STAGE4_STEP_DEPTH_MAP[nextStep] || stepDepthRef.current + 1;
       stepDepthRef.current = nextDepth;
-      if ((STEP_DEPTH_MAP[nextStep] || 0) > (STEP_DEPTH_MAP[maxVisitedStepRef.current] || 0)) {
+      if (
+        (STAGE4_STEP_DEPTH_MAP[nextStep] || 0) >
+        (STAGE4_STEP_DEPTH_MAP[maxVisitedStepRef.current] || 0)
+      ) {
         maxVisitedStepRef.current = nextStep;
       }
       setNavDirection('forward');
@@ -384,11 +430,15 @@ function ProjectCommitmentModalInner({
   );
 
   const getPreviousStep = useCallback(
-    (step: CommitmentStep): CommitmentStep | 'exit' => {
+    (step: NormalCommitmentStep): NormalCommitmentStep | 'exit' => {
       const hasWorkspace = Boolean(ownerName.trim());
       const hasContact = Boolean(notifContact.trim().length >= 5);
       switch (step) {
         case 'final_commitment':
+          return 'budget_select';
+        case 'budget_select':
+          return 'launch_timeline';
+        case 'launch_timeline':
           return hasContact ? 'notif_confirm' : 'notif_input';
         case 'notif_confirm':
           return 'notif_input';
@@ -425,26 +475,51 @@ function ProjectCommitmentModalInner({
   const handleResumeToFurthestStep = useCallback(() => {
     triggerHaptic('medium');
     safePauseAudio();
-    let target: CommitmentStep = maxVisitedStepRef.current || 'ownership_setup';
-    if (target === 'final_commitment' && !notifContact.trim()) {
+    let target: NormalCommitmentStep =
+      maxVisitedStepRef.current === 'exit_prompt' ||
+      maxVisitedStepRef.current === 'need_help' ||
+      maxVisitedStepRef.current === 'inquiry_sent'
+        ? 'ownership_setup'
+        : (maxVisitedStepRef.current as NormalCommitmentStep) || 'ownership_setup';
+
+    if (target === 'final_commitment' && !budgetRange.trim()) {
+      target = launchTimeline.trim() ? 'budget_select' : 'launch_timeline';
+    }
+    if ((target === 'budget_select' || target === 'final_commitment') && !notifContact.trim()) {
       target = 'notif_input';
     }
-    if ((target === 'notif_select' || target === 'notif_input' || target === 'notif_confirm' || target === 'final_commitment') && !ownerName.trim()) {
+    if (
+      (target === 'notif_select' ||
+        target === 'notif_input' ||
+        target === 'notif_confirm' ||
+        target === 'launch_timeline' ||
+        target === 'budget_select' ||
+        target === 'final_commitment') &&
+      !ownerName.trim()
+    ) {
       target = ownershipMode ? 'workspace_entry' : 'ownership_setup';
     }
     if (target === 'workspace_verifying') {
       target = ownerName.trim() ? 'workspace_confirm' : 'workspace_entry';
     }
-    stepDepthRef.current = STEP_DEPTH_MAP[target] || 1;
+
+    stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[target] || 1;
     setNavDirection('forward');
     seedFlowHistoryLadder(buildLadderEntries(target));
     currentStepRef.current = target;
     setCurrentStep(target);
     exitViewRef.current = 'none';
     setExitView('none');
-  }, [buildLadderEntries, notifContact, ownerName, ownershipMode, safePauseAudio]);
+  }, [
+    buildLadderEntries,
+    budgetRange,
+    launchTimeline,
+    notifContact,
+    ownerName,
+    ownershipMode,
+    safePauseAudio,
+  ]);
 
-  // Native hardware back / popstate listener
   useEffect(() => {
     if (!open) return;
     const onPopState = () => {
@@ -472,7 +547,7 @@ function ProjectCommitmentModalInner({
         setExitView('exit_prompt');
       } else {
         setNavDirection('back');
-        stepDepthRef.current = STEP_DEPTH_MAP[prevStep] || 1;
+        stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[prevStep] || 1;
         currentStepRef.current = prevStep;
         setCurrentStep(prevStep);
         ensureCushionAtBase(
@@ -485,9 +560,15 @@ function ProjectCommitmentModalInner({
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [open, buildLadderEntries, getPreviousStep, handleForceClose, handleResumeToFurthestStep, safePauseAudio]);
+  }, [
+    open,
+    buildLadderEntries,
+    getPreviousStep,
+    handleForceClose,
+    handleResumeToFurthestStep,
+    safePauseAudio,
+  ]);
 
-  // UI Back button
   const handleGoBack = () => {
     triggerHaptic('light');
     safePauseAudio();
@@ -506,7 +587,7 @@ function ProjectCommitmentModalInner({
       return;
     }
     setNavDirection('back');
-    stepDepthRef.current = STEP_DEPTH_MAP[prevStep] || 1;
+    stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[prevStep] || 1;
     currentStepRef.current = prevStep;
     setCurrentStep(prevStep);
     if (Number(window.history.state?.totalLadderDepth) > 1) {
@@ -520,7 +601,7 @@ function ProjectCommitmentModalInner({
     }
   };
 
-  // Step 1 Selection
+  // Beat 1: Ownership Selection
   const handleSelectOwnership = (mode: OwnershipMode) => {
     triggerHaptic('rhythmTap');
     setOwnershipMode(mode);
@@ -533,7 +614,7 @@ function ProjectCommitmentModalInner({
     advanceToStep('workspace_entry');
   };
 
-  // Step 2A -> 2B (5s) -> 2C Trophy Card
+  // Beat 2: Workspace Scan (~3.2s) -> Project File Card
   const handleStartWorkspaceScan = async () => {
     const cleanTitle = projectTitle.trim() || session.projectTitle;
     const cleanOwner = ownerName.trim();
@@ -549,11 +630,11 @@ function ProjectCommitmentModalInner({
     setTimeout(() => {
       setVerificationStage(2);
       triggerHaptic('stagePulse');
-    }, 1700);
+    }, 1050);
     setTimeout(() => {
       setVerificationStage(3);
       triggerHaptic('stagePulse');
-    }, 3400);
+    }, 2150);
 
     const syncPromise = patchFunnelState(session.id, {
       projectTitle: cleanTitle,
@@ -564,7 +645,7 @@ function ProjectCommitmentModalInner({
 
     const [res] = await Promise.all([
       syncPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 3200)),
     ]);
 
     if (res?.session) onSessionUpdated(res.session);
@@ -572,53 +653,99 @@ function ProjectCommitmentModalInner({
     triggerHaptic('celebration');
   };
 
-  // Step 3A Selection
+  // Beat 3A: Delivery Channel Selection
   const handleSelectNotifMethod = (method: NotifMethod) => {
     triggerHaptic('rhythmTap');
     setNotifMethod(method);
-    setNotifContact('');
+    if (method === 'email') {
+      setNotifContact(notifContact.includes('@') ? notifContact : '');
+    } else if (!isNgMarket && !notifContact.trim().startsWith('+')) {
+      setNotifContact(`${defaultDialCode} `);
+    } else if (notifContact.includes('@')) {
+      setNotifContact('');
+    }
     advanceToStep('notif_input');
   };
 
-  // Step 3B Contact Input -> Instant Database Lead Save
+  // Beat 3B: Contact Input -> Instant DB Lead Save
+  const contactStepValid =
+    notifMethod === 'email'
+      ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(notifContact.trim())
+      : isValidInternationalOrNgPhone(notifContact, visitorCountry);
+
   const handleSubmitNotifContact = async () => {
-    const valid =
-      notifMethod === 'email'
-        ? notifContact.includes('@') && notifContact.trim().length >= 5
-        : isNigerianPhoneComplete(notifContact);
-    if (!valid) return;
+    if (!contactStepValid) return;
 
     triggerHaptic('medium');
+    const cleanContact = notifContact.trim();
     const display =
-      notifMethod === 'email' ? notifContact.trim() : formatNigerianPhoneDisplay(notifContact);
-    setInquiryWhatsapp(notifMethod === 'email' ? inquiryWhatsapp : notifContact);
+      notifMethod === 'email'
+        ? cleanContact
+        : formatPhoneDisplay(cleanContact, visitorCountry);
+
+    if (notifMethod !== 'email') {
+      setInquiryWhatsapp(cleanContact);
+    }
 
     const res = await patchFunnelState(session.id, {
       notifMethod,
-      notifContact: notifContact.trim(),
+      notifContact: cleanContact,
       notifDisplay: display,
       contactCaptured: true,
       funnelStep: 'notif_confirm',
       maxVisitedStep: 'notif_confirm',
     }).catch(() => null);
+
     if (res?.session) onSessionUpdated(res.session);
     logFunnelTelemetry(session.id, 'captured_step3_contact_lead', 'conversion', 'notif_input', {
       channel: notifMethod,
+      visitorCountry,
     });
     advanceToStep('notif_confirm');
   };
 
-  // Step 3C Confirm -> Straight to Step 4B (skip Step 4A text gate)
+  // Beat 3C: Instant Contact Confirm -> Beat 4 (launch_timeline)
   const handleConfirmNotifContact = () => {
     triggerHaptic('medium');
     void patchFunnelState(session.id, {
+      funnelStep: 'launch_timeline',
+      maxVisitedStep: 'launch_timeline',
+    }).then((r) => r.session && onSessionUpdated(r.session));
+    advanceToStep('launch_timeline');
+  };
+
+  // Beat 4: 1-Tap Launch Timeline -> Beat 5 (budget_select)
+  const handleSelectTimeline = (timeline: string) => {
+    triggerHaptic('rhythmTap');
+    setLaunchTimeline(timeline);
+    void patchFunnelState(session.id, {
+      launchTimeline: timeline,
+      funnelStep: 'budget_select',
+      maxVisitedStep: 'budget_select',
+    }).then((r) => r.session && onSessionUpdated(r.session));
+    logFunnelTelemetry(session.id, 'selected_launch_timeline', 'qualification', 'launch_timeline', {
+      launchTimeline: timeline,
+    });
+    advanceToStep('budget_select');
+  };
+
+  // Beat 5: 1-Tap Budget Range -> Beat 6 (final_commitment)
+  const handleSelectBudget = (budget: string) => {
+    triggerHaptic('rhythmTap');
+    setBudgetRange(budget);
+    void patchFunnelState(session.id, {
+      budgetRange: budget,
       funnelStep: 'final_commitment',
       maxVisitedStep: 'final_commitment',
     }).then((r) => r.session && onSessionUpdated(r.session));
+    logFunnelTelemetry(session.id, 'selected_budget_range', 'qualification', 'budget_select', {
+      budgetRange: budget,
+      currency: pricing.currency,
+    });
     advanceToStep('final_commitment');
   };
 
-  // Audio Controls
+  // Beat 6: Voice Note Controls
   const safelyApplyTime = useCallback(
     (targetTime: number) => {
       if (!audioRef.current) return;
@@ -645,6 +772,7 @@ function ProjectCommitmentModalInner({
     if (!audioRef.current) return;
     triggerHaptic('light');
     setIsScrubbing(false);
+    setAudioNudgeText('');
     if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
 
     if (isPlayingAudio) {
@@ -695,7 +823,7 @@ function ProjectCommitmentModalInner({
         return;
       }
       setIsPlayingAudio(true);
-      logFunnelTelemetry(session.id, 'played_woman_voice_audio', 'engagement', 'final_commitment');
+      logFunnelTelemetry(session.id, 'played_voice_note', 'engagement', 'final_commitment');
     } catch {
       setIsPlayingAudio(false);
     } finally {
@@ -704,10 +832,12 @@ function ProjectCommitmentModalInner({
     }
   };
 
-  // Fix Trap 5: Tapping the locked bottom CTA auto-starts audio & highlights the player!
   const handleLockedBottomTap = () => {
     setAudioHighlight(true);
-    setTimeout(() => setAudioHighlight(false), 1200);
+    setAudioNudgeText(
+      'Tap Play above to listen to the quick note from our Engineering Desk first.'
+    );
+    setTimeout(() => setAudioHighlight(false), 1400);
     if (!isPlayingAudio) {
       void handleToggleAudio();
     } else {
@@ -737,81 +867,125 @@ function ProjectCommitmentModalInner({
     [navigate, onClose, onSessionUpdated]
   );
 
-  // Launch Korapay Checkout OR Transfer Sheet
+  // Launch Korapay Checkout (with safe NGN fallback if localized currency fails)
+  const launchKorapayAttempt = async (forceNgn: boolean): Promise<void> => {
+    const init = await initPaymentTransaction(session.id, 'bank_transfer', forceNgn);
+    setActivePayReference(init.reference);
+    setActivePayCurrency(init.currency || 'NGN');
+    setActivePayAmount(init.amount || init.amountNgn);
+    setHasLiveKorapayKey(init.hasLiveKorapayKey);
+
+    const formattedInitAmount = formatMoney(init.amount || init.amountNgn, init.currency || 'NGN');
+
+    if (!init.korapayPublicKey) {
+      setShowTransferSheet(true);
+      return;
+    }
+
+    await openKorapayModal({
+      publicKey: init.korapayPublicKey,
+      reference: init.reference,
+      amountNgn: init.amountNgn,
+      amount: init.amount,
+      currency: init.currency,
+      customerName: init.customerName,
+      customerEmail: init.customerEmail,
+      narration: init.narration,
+      notificationUrl: init.notificationUrl,
+      metadata: init.metadata,
+      onSuccess: async (data) => {
+        closeKorapayModal();
+        setPaymentBusy(true);
+        setPaymentStatusNote(`Verifying your ${formattedInitAmount} payment...`);
+        try {
+          const verified = await verifyPaymentTransaction({
+            sessionId: session.id,
+            reference: data.reference || init.reference,
+          });
+          if (verified.verified && verified.session) {
+            triggerHaptic('celebration');
+            void finalizeToKickoffRoom(verified.session);
+          } else {
+            setShowTransferSheet(true);
+            setPaymentStatusNote(
+              verified.message ||
+                'Transfer is still settling. Click Re-Verify below or upload your receipt.'
+            );
+          }
+        } catch (err) {
+          setShowTransferSheet(true);
+          setPaymentStatusNote(err instanceof Error ? err.message : 'Verification pending');
+        } finally {
+          setPaymentBusy(false);
+        }
+      },
+      onPending: () => {
+        setShowTransferSheet(true);
+        setPaymentStatusNote(
+          'Transfer is taking longer than 20 seconds to confirm. You can keep waiting, click Re-Verify below, or upload your transfer receipt.'
+        );
+      },
+      onFailed: () => {
+        setPaymentBusy(false);
+        setShowTransferSheet(true);
+        setPaymentStatusNote('Payment did not complete. Try again or use direct bank transfer.');
+      },
+      onUnsupportedCurrency: () => {
+        if (!forceNgn && (init.currency || 'NGN') !== 'NGN') {
+          setPaymentStatusNote(
+            `Switching checkout to NGN (${pricing.formattedFallbackNgn}) for card and bank processing...`
+          );
+          void launchKorapayAttempt(true).catch(() => {
+            setPaymentBusy(false);
+            setShowTransferSheet(true);
+            setPaymentStatusNote(
+              'Checkout window encountered an issue. You can retry or complete via direct transfer below.'
+            );
+          });
+          return;
+        }
+        setPaymentBusy(false);
+        setShowTransferSheet(true);
+      },
+      onError: () => {
+        if (!forceNgn && (init.currency || 'NGN') !== 'NGN') {
+          setPaymentStatusNote(
+            `Switching checkout to NGN (${pricing.formattedFallbackNgn}) for card and bank processing...`
+          );
+          void launchKorapayAttempt(true).catch(() => {
+            setPaymentBusy(false);
+            setShowTransferSheet(true);
+            setPaymentStatusNote(
+              'Checkout window encountered an issue. You can retry or complete via direct transfer below.'
+            );
+          });
+          return;
+        }
+        setPaymentBusy(false);
+        setShowTransferSheet(true);
+        setPaymentStatusNote(
+          'Checkout window encountered an issue. You can retry or complete via direct transfer below.'
+        );
+      },
+      onClose: () => {
+        setPaymentBusy(false);
+      },
+    });
+  };
+
   const handleStartPayment = async () => {
     safePauseAudio();
     triggerHaptic('heavy');
     setPaymentBusy(true);
     setPaymentStatusNote('');
     logFunnelTelemetry(session.id, 'clicked_final_pay_cta', 'conversion', 'final_commitment', {
-      fee,
+      amount: pricing.commitmentAmount,
+      currency: pricing.currency,
     });
     await flushTelemetry(session.id);
 
     try {
-      const init = await initPaymentTransaction(session.id, 'bank_transfer');
-      setActivePayReference(init.reference);
-      setHasLiveKorapayKey(init.hasLiveKorapayKey);
-
-      if (init.korapayPublicKey) {
-        await openKorapayModal({
-          publicKey: init.korapayPublicKey,
-          reference: init.reference,
-          amountNgn: init.amountNgn,
-          customerName: init.customerName,
-          customerEmail: init.customerEmail,
-          narration: init.narration,
-          notificationUrl: init.notificationUrl,
-          metadata: init.metadata,
-          onSuccess: async (data) => {
-            closeKorapayModal();
-            setPaymentBusy(true);
-            setPaymentStatusNote('Verifying your ₦' + init.amountNgn.toLocaleString() + ' payment…');
-            try {
-              const verified = await verifyPaymentTransaction({
-                sessionId: session.id,
-                reference: data.reference || init.reference,
-              });
-              if (verified.verified && verified.session) {
-                triggerHaptic('celebration');
-                void finalizeToKickoffRoom(verified.session);
-              } else {
-                setShowTransferSheet(true);
-                setPaymentStatusNote(
-                  verified.message ||
-                    'Transfer is still settling on the banking switch. Click Re-Verify below or upload your receipt.'
-                );
-              }
-            } catch (err) {
-              setShowTransferSheet(true);
-              setPaymentStatusNote(err instanceof Error ? err.message : 'Verification pending');
-            } finally {
-              setPaymentBusy(false);
-            }
-          },
-          onPending: () => {
-            setShowTransferSheet(true);
-            setPaymentStatusNote(
-              'Bank transfer is taking longer than 20 seconds to confirm. You can keep waiting, click Re-Verify below, or upload your transfer receipt.'
-            );
-          },
-          onFailed: () => {
-            setPaymentBusy(false);
-            setShowTransferSheet(true);
-            setPaymentStatusNote('Payment did not complete. Try again or use direct bank transfer.');
-          },
-          onError: () => {
-            setPaymentBusy(false);
-            setShowTransferSheet(true);
-            setPaymentStatusNote('Checkout window encountered an issue. You can retry or complete via direct transfer below.');
-          },
-          onClose: () => {
-            setPaymentBusy(false);
-          },
-        });
-      } else {
-        setShowTransferSheet(true);
-      }
+      await launchKorapayAttempt(false);
     } catch (err) {
       setShowTransferSheet(true);
       setPaymentStatusNote(err instanceof Error ? err.message : 'Could not open payment window');
@@ -843,7 +1017,7 @@ function ProjectCommitmentModalInner({
     if (!activePayReference) return;
     triggerHaptic('medium');
     setPaymentBusy(true);
-    setPaymentStatusNote('Checking latest Korapay transfer settlement status…');
+    setPaymentStatusNote('Checking latest Korapay transfer settlement status...');
     try {
       const verified = await verifyPaymentTransaction({
         sessionId: session.id,
@@ -855,7 +1029,8 @@ function ProjectCommitmentModalInner({
         void finalizeToKickoffRoom(verified.session);
       } else {
         setPaymentStatusNote(
-          verified.message || 'Transfer is still pending settlement. Wait 10 seconds or upload your receipt below.'
+          verified.message ||
+            'Transfer is still pending settlement. Wait 10 seconds or upload your receipt below.'
         );
       }
     } catch (err) {
@@ -868,7 +1043,8 @@ function ProjectCommitmentModalInner({
   const handleSandboxDevConfirm = async () => {
     setPaymentBusy(true);
     try {
-      const ref = activePayReference || (await initPaymentTransaction(session.id, 'sandbox_demo')).reference;
+      const ref =
+        activePayReference || (await initPaymentTransaction(session.id, 'sandbox_demo')).reference;
       const verified = await verifyPaymentTransaction({
         sessionId: session.id,
         reference: ref,
@@ -892,8 +1068,8 @@ function ProjectCommitmentModalInner({
       setInquiryError('Please type your question first.');
       return;
     }
-    if (inquiryWhatsapp.replace(/\D/g, '').length < 10) {
-      setInquiryError('Please enter a valid WhatsApp number so our team can reach you.');
+    if (!isValidInternationalOrNgPhone(inquiryWhatsapp, visitorCountry)) {
+      setInquiryError('Please enter a valid WhatsApp number so our Senior Expert can reply.');
       return;
     }
     setSubmittingInquiry(true);
@@ -919,10 +1095,9 @@ function ProjectCommitmentModalInner({
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-  const contactStepValid =
-    notifMethod === 'email'
-      ? notifContact.includes('@') && notifContact.trim().length >= 5
-      : isNigerianPhoneComplete(notifContact);
+  const progressMeta = getProgressMeta(currentStep);
+  const audioProgressPct =
+    audioDuration > 0 ? Math.min(100, Math.round((audioCurrentTime / audioDuration) * 100)) : 0;
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -950,7 +1125,11 @@ function ProjectCommitmentModalInner({
           if (!shouldBePlayingRef.current) setIsPlayingAudio(false);
         }}
         onLoadedMetadata={() => {
-          if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
+          if (
+            audioRef.current &&
+            Number.isFinite(audioRef.current.duration) &&
+            audioRef.current.duration > 0
+          ) {
             setAudioDuration(audioRef.current.duration);
           }
         }}
@@ -961,6 +1140,7 @@ function ProjectCommitmentModalInner({
             const dur = audioRef.current.duration || audioDuration || 28;
             if (!audioQualified && dur > 0 && t / dur >= 0.98) {
               setAudioQualified(true);
+              setAudioNudgeText('');
               void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
             }
           }
@@ -970,8 +1150,14 @@ function ProjectCommitmentModalInner({
           setIsPlayingAudio(false);
           setAudioCurrentTime(0);
           setAudioQualified(true);
+          setAudioNudgeText('');
           void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
-          logFunnelTelemetry(session.id, 'completed_woman_voice_audio', 'engagement', 'final_commitment');
+          logFunnelTelemetry(
+            session.id,
+            'completed_voice_note',
+            'engagement',
+            'final_commitment'
+          );
         }}
         onError={() => {
           isPlayPromisePendingRef.current = false;
@@ -988,987 +1174,1055 @@ function ProjectCommitmentModalInner({
         }}
       />
 
-      {/* Top Navigation */}
-      <div className="modal-topbar">
-        {exitView === 'exit_prompt' ? (
-          <div style={{ width: 70 }} aria-hidden="true" />
-        ) : (
-          <button
-            id="modal-back-btn"
-            type="button"
-            className="modal-back-btn"
-            onClick={handleGoBack}
-          >
-            <ArrowLeft size={15} />
-            <span>Back</span>
-          </button>
-        )}
+      {/* Floating Pill Top Header */}
+      <header className="stage4-header-shell">
+        <div className="stage4-topbar-pill">
+          <div className="stage4-topbar-left">
+            {exitView === 'exit_prompt' ? (
+              <span className="stage4-back-spacer" aria-hidden="true" />
+            ) : (
+              <button
+                id="modal-back-btn"
+                type="button"
+                className="modal-back-btn"
+                onClick={handleGoBack}
+              >
+                <ArrowLeft size={14} strokeWidth={2.4} />
+                <span>Back</span>
+              </button>
+            )}
+            <div className="stage4-brand-lockup">
+              <img
+                src="/aliax-logo.svg"
+                alt="Aliax logo"
+                width={26}
+                height={26}
+                className="stage4-logo-img"
+              />
+              <span className="stage4-wordmark">aliax</span>
+            </div>
+          </div>
 
-        <div className="modal-desk-label">
-          <ShieldCheck size={15} color="#10b981" />
-          <span>
-            {exitView !== 'none'
-              ? 'Project Assistance Desk'
-              : `${config.companyName} · ${config.cacNumber}`}
+          <span className="stage4-context-pill">
+            <span className="stage4-status-dot" />
+            <span>{exitView !== 'none' ? 'ASSISTANCE' : 'DEVELOPMENT'}</span>
           </span>
         </div>
-      </div>
+      </header>
 
-      <div className="modal-body">
-        {/* EXIT VIEW 1: HAVING ISSUES? */}
-        {exitView === 'exit_prompt' && (
-          <div className="anim-fade-in" style={{ textAlign: 'center', paddingTop: 20 }}>
-            <div
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: '50%',
-                margin: '0 auto 14px',
-                background: 'rgba(245, 158, 11, 0.14)',
-                border: '2px solid rgba(245, 158, 11, 0.35)',
-                color: '#fbbf24',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <HelpCircle size={30} />
-            </div>
-            <h2 style={{ margin: '0 0 18px', fontSize: 24, fontWeight: 800 }}>Having issues?</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button
-                id="exit-ask-question-btn"
-                type="button"
-                className="btn btn-amber btn-full"
-                onClick={() => {
-                  triggerHaptic('medium');
-                  exitViewRef.current = 'need_help';
-                  setExitView('need_help');
-                }}
-              >
-                <HelpCircle size={18} />
-                <span>Need help? Ask question</span>
-              </button>
-              <button
-                id="exit-continue-setup-btn"
-                type="button"
-                className="btn btn-ghost-dark btn-full"
-                onClick={handleResumeToFurthestStep}
-              >
-                Continue to set up
-              </button>
-              <button
-                id="exit-leave-btn"
-                type="button"
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--modal-sub)',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  padding: '12px',
-                }}
-                onClick={handleForceClose}
-              >
-                Leave setup &amp; return to preview
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* EXIT VIEW 2: ASK QUESTION FORM */}
-        {exitView === 'need_help' && (
-          <div className="anim-fade-in">
-            <span className="step-pill amber">Pre-Activation Engineering Desk</span>
-            <h2 className="modal-h1">Need help?</h2>
-            <p className="modal-sub">
-              Ask any question about your app, website, timeline, or how Stage-1 works. Our Lead Engineer will reply directly on WhatsApp.
-            </p>
-            <form onSubmit={handleSubmitInquiry}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="inquiry-whatsapp-input">
-                  Your WhatsApp Number (+234)
-                </label>
-                <input
-                  id="inquiry-whatsapp-input"
-                  className="modal-input mono"
-                  type="tel"
-                  inputMode="numeric"
-                  placeholder="0803 860 1217"
-                  value={inquiryWhatsapp}
-                  onChange={(e) => setInquiryWhatsapp(sanitizeNigerianPhoneInput(e.target.value))}
+      <main className="modal-body">
+        <div className="stage4-card">
+          {/* Dark-Forest Endowed-Progress Strip */}
+          {exitView === 'none' && (
+            <div className="stage4-progress-head">
+              <div className="stage4-progress-row">
+                <span className="stage4-progress-step">{progressMeta.label}</span>
+                <span className="stage4-progress-pct">{progressMeta.percent}%</span>
+              </div>
+              <div className="stage4-progress-track" aria-hidden="true">
+                <div
+                  className="stage4-progress-fill"
+                  style={{ width: `${progressMeta.percent}%` }}
                 />
               </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="inquiry-question-input">
-                  Describe your question
-                </label>
-                <textarea
-                  id="inquiry-question-input"
-                  rows={4}
-                  value={inquiryQuestion}
-                  onChange={(e) => setInquiryQuestion(e.target.value)}
-                  placeholder="Type your question clearly here…"
-                  style={{
-                    width: '100%',
-                    padding: 14,
-                    background: 'var(--modal-card)',
-                    border: '2px solid var(--modal-border)',
-                    borderRadius: 13,
-                    color: 'var(--modal-fg)',
-                    fontSize: 14,
-                    resize: 'none',
-                    outline: 'none',
-                  }}
-                />
-              </div>
-              {inquiryError && (
-                <p style={{ color: '#f87171', fontSize: 13, marginTop: 10 }}>{inquiryError}</p>
-              )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 16 }}>
-                <button
-                  id="submit-inquiry-btn"
-                  type="submit"
-                  className="btn btn-emerald btn-full"
-                  disabled={submittingInquiry}
-                >
-                  {submittingInquiry ? (
-                    <>
-                      <Loader2 size={17} />
-                      <span>Sending Question…</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Submit Question to Team</span>
-                      <Send size={16} />
-                    </>
-                  )}
-                </button>
-                <button
-                  id="cancel-inquiry-btn"
-                  type="button"
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--modal-sub)',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    padding: '10px',
-                  }}
-                  onClick={handleResumeToFurthestStep}
-                >
-                  Cancel &amp; Return
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* EXIT VIEW 3: INQUIRY SENT */}
-        {exitView === 'inquiry_sent' && (
-          <div className="anim-fade-in" style={{ textAlign: 'center', paddingTop: 18 }}>
-            <div
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: '50%',
-                margin: '0 auto 14px',
-                background: 'rgba(16, 185, 129, 0.16)',
-                border: '2px solid rgba(16, 185, 129, 0.35)',
-                color: '#34d399',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <CheckCircle2 size={30} />
             </div>
-            <h2 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 800 }}>Question Received</h2>
-            <p className="modal-sub" style={{ maxWidth: 360, margin: '0 auto 16px' }}>
-              Our engineering desk has logged your inquiry ({inquiryId ? `#${inquiryId.slice(0, 8)}` : '#LOGGED'}). You do not need to wait before finishing your Stage-1 setup.
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button
-                id="inquiry-continue-btn"
-                type="button"
-                className="btn btn-emerald btn-full"
-                onClick={handleResumeToFurthestStep}
-              >
-                <span>Continue Project Setup</span>
-                <ArrowRight size={17} />
-              </button>
-              <button
-                id="inquiry-leave-btn"
-                type="button"
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--modal-sub)',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  padding: '10px',
-                }}
-                onClick={handleForceClose}
-              >
-                Leave setup &amp; return
-              </button>
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* NORMAL FLOW STEPS */}
-        {exitView === 'none' && (
-          <>
-            {currentStep !== 'workspace_verifying' && (
-              <div className="context-banner">
-                <Lock size={14} />
-                <span>
-                  Setting up Stage-1 access for: {triggeredFeature || projectTitle}
-                </span>
-              </div>
-            )}
-
-            {/* STEP 1: OWNERSHIP & TECHNICAL SETUP */}
-            {currentStep === 'ownership_setup' && (
-              <div>
-                <div>
-                  <span className={`step-pill ${isForward ? 'anim-badge-entrance' : ''}`}>
-                    Step 1 of 4: Ownership &amp; Setup Mode
-                  </span>
+          <div className="stage4-card-inner">
+            {/* EXIT VIEW 1: HAVE A QUESTION BEFORE STARTING? */}
+            {exitView === 'exit_prompt' && (
+              <div className="anim-fade-in stage4-exit-center">
+                <div className="stage4-exit-icon">
+                  <HelpCircle size={28} />
                 </div>
-                <div className={isForward ? 'anim-question-entrance' : ''}>
-                  <h1 className="modal-h1">
-                    How do you want ownership and technical setup handled?{' '}
-                    <span style={{ color: '#fb923c' }}>Choose carefully.</span>
-                  </h1>
-                </div>
-
-                <div className="choice-stack">
-                  <button
-                    id="ownership-managed-btn"
-                    type="button"
-                    className={`choice-card ${isForward ? 'anim-slide-left anim-delay-after-q1' : ''}`}
-                    onClick={() => handleSelectOwnership('managed_business_ownership')}
-                  >
-                    <span className="recommended-tag">Recommended</span>
-                    <div className="choice-row">
-                      <div className="choice-icon">
-                        <Building2 size={22} color="#34d399" />
-                      </div>
-                      <div>
-                        <strong style={{ display: 'block', fontSize: 16 }}>
-                          Full Ownership Under My Business Name
-                        </strong>
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    id="ownership-handover-btn"
-                    type="button"
-                    className={`choice-card ${isForward ? 'anim-slide-left anim-delay-after-q2' : ''}`}
-                    onClick={() => handleSelectOwnership('direct_code_handover')}
-                  >
-                    <div className="choice-row">
-                      <div className="choice-icon">
-                        <Lock size={22} color="#fbbf24" />
-                      </div>
-                      <div>
-                        <strong style={{ display: 'block', fontSize: 16 }}>
-                          Direct Source Code &amp; Self-Managed Handover
-                        </strong>
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 2A: WORKSPACE & OWNER ENTRY */}
-            {currentStep === 'workspace_entry' && (
-              <div>
-                <div>
-                  <span className={`step-pill ${isForward ? 'anim-badge-entrance' : ''}`}>
-                    Step 2 of 4: Project Ownership Record
-                  </span>
-                </div>
-                <div className={isForward ? 'anim-question-entrance' : ''}>
-                  <h1 className="modal-h1">Who should project ownership be registered under?</h1>
-                </div>
-
-                <div className={isForward ? 'anim-slide-left anim-delay-after-q1' : ''}>
-                  <div className="field-group">
-                    <label className="field-label" htmlFor="workspace-title-input">
-                      Business / Project Title
-                    </label>
-                    <input
-                      id="workspace-title-input"
-                      type="text"
-                      className="modal-input"
-                      placeholder="e.g. Wrightsville Schools CBT"
-                      value={projectTitle}
-                      onChange={(e) => setProjectTitle(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className={isForward ? 'anim-slide-left anim-delay-after-q2' : ''}>
-                  <div className="field-group">
-                    <label className="field-label" htmlFor="workspace-owner-input">
-                      Owner&apos;s Full Legal Name
-                    </label>
-                    <input
-                      id="workspace-owner-input"
-                      type="text"
-                      className="modal-input"
-                      placeholder="e.g. Oladoja Abiola Raphael"
-                      value={ownerName}
-                      onChange={(e) => setOwnerName(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                {projectTitle.trim().length >= 2 && ownerName.trim().length >= 2 && (
-                  <div className="anim-slide-up" style={{ marginTop: 20 }}>
-                    <button
-                      id="verify-workspace-btn"
-                      type="button"
-                      className="btn btn-emerald btn-full"
-                      onClick={handleStartWorkspaceScan}
-                    >
-                      <span>Verify &amp; Reserve Project File</span>
-                      <ArrowRight size={18} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* STEP 2B: 5-SECOND WORKSPACE PROVISIONING SCAN */}
-            {currentStep === 'workspace_verifying' && (
-              <div className="verify-scan-box anim-fade-in">
-                <div className="verify-ring pulse-verify">
-                  <Building2 size={34} />
-                </div>
-                <h2 style={{ margin: '0 0 6px', fontSize: 22, fontWeight: 800 }}>
-                  Reserving Project Workspace…
+                <h2 className="modal-h1" style={{ marginTop: 0 }}>
+                  Have a question before starting?
                 </h2>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--modal-sub)' }}>
-                  Binding ownership &amp; Stage-1 engineering modules for {projectTitle}
+                <p className="modal-sub" style={{ maxWidth: 360, margin: '8px auto 20px' }}>
+                  Your preview and project notes are saved. You can message our Senior Expert directly or continue your setup anytime.
                 </p>
-
-                <div className="scan-stages">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
-                    <Loader2 size={16} color="#34d399" />
-                    <span>Allocating project reference #{session.referenceCode}…</span>
-                  </div>
-                  {verificationStage >= 2 && (
-                    <div
-                      className="anim-fade-in"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#34d399' }}
-                    >
-                      <CheckCircle2 size={16} />
-                      <span>Front hub &amp; modules bound ({projectTitle})</span>
-                    </div>
-                  )}
-                  {verificationStage >= 3 && (
-                    <div
-                      className="anim-fade-in"
-                      style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#34d399' }}
-                    >
-                      <CheckCircle2 size={16} />
-                      <span>Owner record verified!</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* STEP 2C: ENDOWMENT TROPHY CARD */}
-            {currentStep === 'workspace_confirm' && (
-              <div>
-                <div
-                  style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: 14,
-                    background: 'rgba(16, 185, 129, 0.16)',
-                    color: '#34d399',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    marginBottom: 14,
-                  }}
-                >
-                  <CheckCircle2 size={26} />
-                </div>
-
-                <div className={isForward ? 'anim-slide-left anim-delay-100' : ''}>
-                  <span className="step-pill">WORKSPACE &amp; OWNERSHIP RESERVED</span>
-                  <h1 className="modal-h1">Project File Confirmed</h1>
-                </div>
-
-                <div className={`trophy-card ${isForward ? 'anim-slide-left anim-delay-300' : ''}`}>
-                  <div>
-                    <span className="field-label">Registered Project Owner</span>
-                    <p className="trophy-owner-name">{ownerName}</p>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      paddingTop: 12,
-                      borderTop: '1px solid var(--modal-border)',
-                    }}
-                  >
-                    <div>
-                      <span className="field-label">System Title</span>
-                      <div style={{ fontSize: 14, fontWeight: 700, marginTop: 3 }}>{projectTitle}</div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <span className="field-label">Ref Code</span>
-                      <div className="mono" style={{ fontSize: 14, fontWeight: 800, marginTop: 3 }}>
-                        #{session.referenceCode}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="trophy-lock-bar">
-                    <Lock size={15} />
-                    <span>Stage-1 Working Build &amp; Ownership Held Under This Name</span>
-                  </div>
-                </div>
-
-                <div
-                  className={isForward ? 'anim-slide-up anim-delay-500' : ''}
-                  style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 8 }}
-                >
+                <div className="stage4-btn-stack">
                   <button
-                    id="confirm-workspace-btn"
+                    id="exit-ask-question-btn"
                     type="button"
-                    className="btn btn-emerald btn-full"
+                    className="btn stage4-btn-primary btn-full"
                     onClick={() => {
                       triggerHaptic('medium');
-                      advanceToStep('notif_select');
+                      exitViewRef.current = 'need_help';
+                      setExitView('need_help');
                     }}
                   >
-                    <span>Confirm Ownership Details</span>
-                    <ArrowRight size={18} />
+                    <MessageSquare size={17} />
+                    <span>Message Our Senior Expert</span>
                   </button>
                   <button
-                    id="edit-workspace-btn"
+                    id="exit-continue-setup-btn"
                     type="button"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--modal-sub)',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      padding: '10px',
-                    }}
-                    onClick={() => {
-                      setNavDirection('back');
-                      currentStepRef.current = 'workspace_entry';
-                      setCurrentStep('workspace_entry');
-                    }}
+                    className="btn stage4-btn-secondary btn-full"
+                    onClick={handleResumeToFurthestStep}
                   >
-                    Change / Edit Name or Title
+                    Continue Setup
+                  </button>
+                  <button
+                    id="exit-leave-btn"
+                    type="button"
+                    className="stage4-quiet-link"
+                    onClick={handleForceClose}
+                  >
+                    Leave setup &amp; return to preview
                   </button>
                 </div>
               </div>
             )}
 
-            {/* STEP 3A: DELIVERY CHANNEL */}
-            {currentStep === 'notif_select' && (
-              <div>
-                <div>
-                  <span className={`step-pill ${isForward ? 'anim-badge-entrance' : ''}`}>
-                    Step 3 of 4: Direct Engineer Line
-                  </span>
-                </div>
-                <div className={isForward ? 'anim-question-entrance' : ''}>
-                  <h1 className="modal-h1">
-                    Where should your Senior Engineer send your live Stage-1 working link?
-                  </h1>
-                </div>
-
-                <div className="choice-stack">
-                  <button
-                    id="notif-whatsapp-btn"
-                    type="button"
-                    className={`choice-card ${isForward ? 'anim-slide-left anim-delay-after-q1' : ''}`}
-                    onClick={() => handleSelectNotifMethod('whatsapp')}
-                  >
-                    <span className="recommended-tag">Recommended</span>
-                    <div className="choice-row">
-                      <div className="choice-icon" style={{ background: 'rgba(16, 185, 129, 0.16)' }}>
-                        <MessageSquare size={22} color="#34d399" />
-                      </div>
-                      <strong style={{ fontSize: 16 }}>WhatsApp Notification</strong>
-                    </div>
-                  </button>
-
-                  <button
-                    id="notif-sms-btn"
-                    type="button"
-                    className={`choice-card ${isForward ? 'anim-slide-left anim-delay-after-q2' : ''}`}
-                    onClick={() => handleSelectNotifMethod('sms')}
-                  >
-                    <div className="choice-row">
-                      <div className="choice-icon" style={{ background: 'rgba(59, 130, 246, 0.16)' }}>
-                        <Smartphone size={22} color="#60a5fa" />
-                      </div>
-                      <strong style={{ fontSize: 16 }}>Standard SMS Text Message</strong>
-                    </div>
-                  </button>
-
-                  <button
-                    id="notif-email-btn"
-                    type="button"
-                    className={`choice-card ${isForward ? 'anim-slide-left anim-delay-after-q3' : ''}`}
-                    onClick={() => handleSelectNotifMethod('email')}
-                  >
-                    <div className="choice-row">
-                      <div className="choice-icon" style={{ background: 'rgba(245, 158, 11, 0.16)' }}>
-                        <Mail size={22} color="#fbbf24" />
-                      </div>
-                      <strong style={{ fontSize: 16 }}>Official Email Address</strong>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 3B: CONTACT INPUT (10/11-DIGIT NIGERIAN FIX + INSTANT DB SAVE) */}
-            {currentStep === 'notif_input' && (
-              <div>
-                <span className="step-pill">Step 3 of 4: Contact Line</span>
-                <h1 className="modal-h1">
-                  Enter your{' '}
-                  {notifMethod === 'email' ? 'email address' : `${notifMethod.toUpperCase()} number`}
-                </h1>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="notif-contact-input">
-                    {notifMethod === 'email' ? 'Email Address' : 'Nigerian Phone Number (+234)'}
-                  </label>
-                  {notifMethod === 'email' ? (
+            {/* EXIT VIEW 2: MESSAGE SENIOR EXPERT FORM */}
+            {exitView === 'need_help' && (
+              <div className="anim-fade-in">
+                <span className="step-pill">Senior Expert Desk</span>
+                <h2 className="modal-h1">Message our Senior Expert</h2>
+                <p className="modal-sub">
+                  Ask anything about your build, timeline, or Stage-1. {config.leadEngineerName} will reply directly on WhatsApp.
+                </p>
+                <form onSubmit={handleSubmitInquiry}>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="inquiry-whatsapp-input">
+                      Your WhatsApp Number ({defaultDialCode})
+                    </label>
                     <input
-                      id="notif-contact-input"
-                      type="email"
-                      className="modal-input"
-                      placeholder="youremail@company.com"
-                      value={notifContact}
-                      onChange={(e) => setNotifContact(e.target.value)}
+                      id="inquiry-whatsapp-input"
+                      className="modal-input mono"
+                      type="tel"
+                      inputMode="tel"
+                      placeholder={isNgMarket ? '0803 860 1217' : `${defaultDialCode} 7911 123456`}
+                      value={inquiryWhatsapp}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (isNgMarket && !raw.trim().startsWith('+')) {
+                          setInquiryWhatsapp(sanitizeNigerianPhoneInput(raw));
+                        } else {
+                          setInquiryWhatsapp(raw);
+                        }
+                      }}
                     />
-                  ) : (
-                    <div className="phone-input-wrap">
-                      <span className="phone-prefix">+234</span>
-                      <input
-                        id="notif-contact-input"
-                        type="tel"
-                        inputMode="numeric"
-                        className="phone-input"
-                        placeholder="0803 860 1217"
-                        value={notifContact}
-                        onChange={(e) => {
-                          const val = sanitizeNigerianPhoneInput(e.target.value);
-                          setNotifContact(val);
-                          if (isNigerianPhoneComplete(val)) {
-                            e.currentTarget.blur();
-                            (document.activeElement as HTMLElement | null)?.blur?.();
-                            triggerHaptic('accountFilled');
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div style={{ marginTop: 20 }}>
-                  <button
-                    id="submit-notif-btn"
-                    type="button"
-                    className="btn btn-emerald btn-full"
-                    disabled={!contactStepValid}
-                    onClick={handleSubmitNotifContact}
-                  >
-                    <span>Continue</span>
-                    <ArrowRight size={18} />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 3C: 3-SECOND DELAYED CONFIRMATION */}
-            {currentStep === 'notif_confirm' && (
-              <div>
-                <div
-                  style={{
-                    width: 52,
-                    height: 52,
-                    borderRadius: 14,
-                    background: 'rgba(245, 158, 11, 0.16)',
-                    color: '#fbbf24',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    marginBottom: 14,
-                  }}
-                >
-                  <AlertCircle size={28} />
-                </div>
-                <span className="field-label" style={{ color: '#fbbf24' }}>
-                  Important Confirmation
-                </span>
-                <h1 className="modal-h1">Please confirm: Is this detail 100% correct?</h1>
-
-                <div
-                  style={{
-                    marginTop: 18,
-                    padding: 18,
-                    borderRadius: 16,
-                    background: 'var(--modal-card)',
-                    border: '1px solid var(--modal-border)',
-                  }}
-                >
-                  <span className="field-label">
-                    {notifMethod === 'email' ? 'Delivery Email' : `${notifMethod.toUpperCase()} Line`}
-                  </span>
-                  <p
-                    className="mono"
-                    style={{
-                      margin: '6px 0 0',
-                      fontSize: notifMethod === 'email' && notifContact.length > 22 ? 15 : 20,
-                      fontWeight: 800,
-                      color: '#ffffff',
-                      wordBreak: 'break-all',
-                    }}
-                  >
-                    {notifMethod === 'email'
-                      ? notifContact
-                      : formatNigerianPhoneDisplay(notifContact)}
-                  </p>
-                </div>
-
-                <div
-                  className={isForward ? 'anim-confirm-btn-reveal' : ''}
-                  style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 10 }}
-                >
-                  <button
-                    id="confirm-notif-btn"
-                    type="button"
-                    className="btn btn-emerald btn-full"
-                    onClick={handleConfirmNotifContact}
-                  >
-                    <span>Yes, Confirm &amp; Proceed</span>
-                    <ArrowRight size={18} />
-                  </button>
-                  <button
-                    id="edit-notif-btn"
-                    type="button"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--modal-sub)',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      padding: '10px',
-                    }}
-                    onClick={() => {
-                      setNavDirection('back');
-                      currentStepRef.current = 'notif_input';
-                      setCurrentStep('notif_input');
-                    }}
-                  >
-                    Change / Edit Line
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* STEP 4B: WOMAN'S VOICE AUDIO GATE + ANCHOR PRICE CARD + KORAPAY */}
-            {currentStep === 'final_commitment' && (
-              <div>
-                <span className="step-pill amber">
-                  Final Step: Stage-1 Working Build &amp; Engineer Assignment
-                </span>
-                <h1 className="modal-h1">Start your working Stage-1 system</h1>
-
-                {config.audioEnabled && (
-                  <div className={`audio-card ${audioHighlight ? 'highlight' : ''}`}>
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="inquiry-question-input">
+                      Your question
+                    </label>
+                    <textarea
+                      id="inquiry-question-input"
+                      rows={4}
+                      className="stage4-textarea"
+                      value={inquiryQuestion}
+                      onChange={(e) => setInquiryQuestion(e.target.value)}
+                      placeholder="Type your question clearly here..."
+                    />
+                  </div>
+                  {inquiryError && <p className="stage4-error-text">{inquiryError}</p>}
+                  <div className="stage4-btn-stack" style={{ marginTop: 18 }}>
                     <button
-                      id="toggle-explainer-audio-btn"
-                      type="button"
-                      className="audio-play-btn"
-                      onClick={handleToggleAudio}
-                      aria-label={isPlayingAudio ? 'Pause quick note' : 'Play quick note'}
+                      id="submit-inquiry-btn"
+                      type="submit"
+                      className="btn stage4-btn-primary btn-full"
+                      disabled={submittingInquiry}
                     >
-                      {isPlayingAudio ? <Pause size={20} /> : <Play size={20} />}
-                    </button>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          marginBottom: 4,
-                        }}
-                      >
-                        <Volume2 size={14} color="#34d399" />
-                        <span>Listen to this quick note first</span>
-                      </div>
-                      <input
-                        id="explainer-audio-slider"
-                        type="range"
-                        className="audio-range"
-                        min={0}
-                        max={audioDuration || 28}
-                        step={0.1}
-                        value={Math.min(audioCurrentTime, audioDuration || 28)}
-                        onPointerDown={() => setIsScrubbing(true)}
-                        onPointerUp={(e) => {
-                          setIsScrubbing(false);
-                          const val = parseFloat((e.target as HTMLInputElement).value);
-                          safelyApplyTime(val);
-                          if (!audioQualified && audioDuration > 0 && val / audioDuration >= 0.98) {
-                            setAudioQualified(true);
-                          }
-                        }}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value);
-                          setIsScrubbing(true);
-                          setAudioCurrentTime(val);
-                          safelyApplyTime(val);
-                        }}
-                        aria-label="Audio progress"
-                      />
-                      <div
-                        className="mono"
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: 10,
-                          color: 'var(--modal-sub)',
-                        }}
-                      >
-                        <span>{formatTime(audioCurrentTime)}</span>
-                        <span>{formatTime(audioDuration)}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Dynamic Anchor Pricing Card */}
-                <div className="anchor-card">
-                  <div className="anchor-price-row">
-                    {hasAnchorDiscount ? (
-                      <span className="price-old">₦{anchorFee.toLocaleString()}</span>
-                    ) : (
-                      <span className="step-pill">AI-Subsidized Setup</span>
-                    )}
-                    <span className="price-new">₦{fee.toLocaleString()}</span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#ffffff' }}>
-                    AI-subsidized Stage-1 Working System Setup — you only pay ₦{fee.toLocaleString()} today (100% deducted from your main build).
-                  </p>
-                  <div className="amber-notice">
-                    <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                    <span>
-                      Active Session Notice: Completing setup now permanently locks your generated preview, project specification, and assigns Senior Engineer {config.leadEngineerName} before this temporary staging session expires.
-                    </span>
-                  </div>
-                </div>
-
-                {/* Verified Summary Receipt */}
-                <div className="receipt-summary-card">
-                  <div className="receipt-row">
-                    <span>Registered Owner:</span>
-                    <strong>{ownerName.toUpperCase() || projectTitle}</strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Delivery Channel:</span>
-                    <strong>
-                      {notifMethod.toUpperCase()} (
-                      {notifMethod === 'email' ? notifContact : maskNigerianPhone(notifContact)})
-                    </strong>
-                  </div>
-                </div>
-
-                {/* CTA Gate */}
-                <div style={{ marginTop: 16 }}>
-                  {!config.audioEnabled || audioQualified ? (
-                    <button
-                      id="final-pay-cta-btn"
-                      type="button"
-                      className="btn btn-emerald btn-full explainer-btn-unlock"
-                      style={{ minHeight: 58, fontSize: 16 }}
-                      disabled={paymentBusy}
-                      onClick={handleStartPayment}
-                    >
-                      {paymentBusy ? (
+                      {submittingInquiry ? (
                         <>
-                          <Loader2 size={19} />
-                          <span>Opening Secure Checkout…</span>
+                          <Loader2 size={17} className="anim-spin" />
+                          <span>Sending Question...</span>
                         </>
                       ) : (
                         <>
-                          <span>I Agree &amp; Start My Working System (₦{fee.toLocaleString()})</span>
-                          <ArrowRight size={18} />
+                          <span>Send to Senior Expert</span>
+                          <Send size={16} />
                         </>
                       )}
                     </button>
-                  ) : (
                     <button
-                      id="locked-audio-cta-btn"
+                      id="cancel-inquiry-btn"
                       type="button"
-                      className="locked-audio-cta"
-                      onClick={handleLockedBottomTap}
+                      className="stage4-quiet-link"
+                      onClick={handleResumeToFurthestStep}
                     >
-                      <Volume2 size={17} />
-                      <span>
-                        {isPlayingAudio
-                          ? 'Listening to quick note above…'
-                          : 'Tap here to listen to the quick note above'}
-                      </span>
+                      Back to Setup
                     </button>
-                  )}
-                </div>
+                  </div>
+                </form>
+              </div>
+            )}
 
-                {paymentStatusNote && (
-                  <p style={{ fontSize: 12, color: '#fbbf24', marginTop: 10, lineHeight: 1.45 }}>
-                    {paymentStatusNote}
-                  </p>
+            {/* EXIT VIEW 3: INQUIRY SENT */}
+            {exitView === 'inquiry_sent' && (
+              <div className="anim-fade-in stage4-exit-center">
+                <div className="stage4-success-icon">
+                  <CheckCircle2 size={28} />
+                </div>
+                <h2 className="modal-h1" style={{ marginTop: 0 }}>
+                  Question Received
+                </h2>
+                <p className="modal-sub" style={{ maxWidth: 360, margin: '8px auto 20px' }}>
+                  Our engineering desk has logged your note ({inquiryId ? `#${inquiryId.slice(0, 8)}` : '#LOGGED'}). You can continue your Stage-1 setup right away.
+                </p>
+                <div className="stage4-btn-stack">
+                  <button
+                    id="inquiry-continue-btn"
+                    type="button"
+                    className="btn stage4-btn-primary btn-full"
+                    onClick={handleResumeToFurthestStep}
+                  >
+                    <span>Continue Project Setup</span>
+                    <ArrowRight size={17} />
+                  </button>
+                  <button
+                    id="inquiry-leave-btn"
+                    type="button"
+                    className="stage4-quiet-link"
+                    onClick={handleForceClose}
+                  >
+                    Leave setup &amp; return
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* NORMAL 6-BEAT FLOW */}
+            {exitView === 'none' && (
+              <>
+                {currentStep !== 'workspace_verifying' && triggeredFeature && (
+                  <div className="context-banner">
+                    <Lock size={13} />
+                    <span>Stage-1 setup: {triggeredFeature || projectTitle}</span>
+                  </div>
                 )}
 
-                {/* Backup Direct Transfer & Receipt Upload Sheet */}
-                {showTransferSheet && (
-                  <div className="transfer-sheet anim-fade-in">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 14, color: '#fbbf24' }}>
-                        Complete ₦{fee.toLocaleString()} Transfer &amp; Upload Receipt
-                      </strong>
-                      <span className="mono" style={{ fontSize: 11, color: 'var(--modal-sub)' }}>
-                        {activePayReference || `#${session.referenceCode}`}
-                      </span>
-                    </div>
+                {/* BEAT 1: OWNERSHIP & DELIVERY MODE (15%) */}
+                {currentStep === 'ownership_setup' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">How should we deliver and manage this build?</h1>
 
-                    <div
-                      style={{
-                        padding: 12,
-                        borderRadius: 12,
-                        background: 'var(--modal-muted)',
-                        fontSize: 13,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                      }}
-                    >
-                      <div>
-                        <span style={{ color: 'var(--modal-sub)', fontSize: 11 }}>Bank: </span>
-                        <strong>{config.fallbackBankName}</strong>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <div>
-                          <span style={{ color: 'var(--modal-sub)', fontSize: 11 }}>Account No: </span>
-                          <strong className="mono" style={{ fontSize: 16 }}>
-                            {config.fallbackAccountNumber}
-                          </strong>
+                    <div className="choice-stack">
+                      <button
+                        id="ownership-managed-btn"
+                        type="button"
+                        className={`choice-card ${
+                          ownershipMode === 'managed_business_ownership' ? 'selected' : ''
+                        }`}
+                        onClick={() => handleSelectOwnership('managed_business_ownership')}
+                      >
+                        <div className="choice-card-top">
+                          <span className="recommended-tag">Recommended</span>
+                          <span className="choice-check" aria-hidden="true">
+                            <Check size={14} strokeWidth={2.8} />
+                          </span>
                         </div>
-                        <button
-                          id="copy-fallback-account-btn"
-                          type="button"
-                          className="btn btn-ghost-dark"
-                          style={{ minHeight: 32, padding: '4px 10px', fontSize: 11 }}
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(config.fallbackAccountNumber);
-                            setCopiedAccount(true);
-                            setTimeout(() => setCopiedAccount(false), 1800);
-                          }}
-                        >
-                          {copiedAccount ? <Check size={13} /> : <Copy size={13} />}
-                          <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
-                        </button>
-                      </div>
-                      <div>
-                        <span style={{ color: 'var(--modal-sub)', fontSize: 11 }}>Account Name: </span>
-                        <strong>{config.fallbackAccountName}</strong>
-                      </div>
-                    </div>
+                        <div className="choice-row">
+                          <div className="choice-icon">
+                            <Building2 size={20} />
+                          </div>
+                          <div className="choice-text">
+                            <strong className="choice-title">Managed Build in Your Name</strong>
+                            <span className="choice-desc">
+                              Registered to you while Aliax handles hosting, setup, and technical updates.
+                            </span>
+                          </div>
+                        </div>
+                      </button>
 
-                    <form onSubmit={handleUploadProof} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <label className="field-label" htmlFor="upload-receipt-input">
-                        Upload Transfer Screenshot or PDF Receipt
+                      <button
+                        id="ownership-handover-btn"
+                        type="button"
+                        className={`choice-card ${
+                          ownershipMode === 'direct_code_handover' ? 'selected' : ''
+                        }`}
+                        onClick={() => handleSelectOwnership('direct_code_handover')}
+                      >
+                        <div className="choice-card-top">
+                          <span className="choice-tag-muted">Self-Hosted</span>
+                          <span className="choice-check" aria-hidden="true">
+                            <Check size={14} strokeWidth={2.8} />
+                          </span>
+                        </div>
+                        <div className="choice-row">
+                          <div className="choice-icon muted">
+                            <Lock size={20} />
+                          </div>
+                          <div className="choice-text">
+                            <strong className="choice-title">Direct Source Code Handover</strong>
+                            <span className="choice-desc">
+                              Full source code delivered for your own team to host and manage.
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 2A: WORKSPACE & OWNER ENTRY (35%) */}
+                {currentStep === 'workspace_entry' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">Who should this project file be registered under?</h1>
+
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="workspace-title-input">
+                        Project or App Name
                       </label>
                       <input
-                        id="upload-receipt-input"
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,application/pdf"
-                        onChange={(e) => setProofFile(e.target.files?.[0] || null)}
-                        style={{ fontSize: 12, color: 'var(--modal-fg)' }}
+                        id="workspace-title-input"
+                        type="text"
+                        className="modal-input"
+                        placeholder="e.g. Wrightsville Schools Portal"
+                        value={projectTitle}
+                        onChange={(e) => setProjectTitle(e.target.value)}
                       />
-                      <button
-                        id="submit-receipt-btn"
-                        type="submit"
-                        className="btn btn-emerald btn-full"
-                        disabled={!proofFile || uploadingProof}
-                      >
-                        {uploadingProof ? (
-                          <>
-                            <Loader2 size={16} />
-                            <span>Confirming Receipt…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Upload size={16} />
-                            <span>Submit Receipt &amp; Open Kickoff Room</span>
-                          </>
-                        )}
-                      </button>
-                    </form>
+                    </div>
 
-                    {hasLiveKorapayKey && activePayReference && (
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="workspace-owner-input">
+                        Your Full Name
+                      </label>
+                      <input
+                        id="workspace-owner-input"
+                        type="text"
+                        className="modal-input"
+                        placeholder="e.g. Adebayo Okafor"
+                        value={ownerName}
+                        onChange={(e) => setOwnerName(e.target.value)}
+                      />
+                    </div>
+
+                    <div style={{ marginTop: 22 }}>
                       <button
-                        id="reverify-korapay-btn"
+                        id="verify-workspace-btn"
                         type="button"
-                        className="btn btn-primary btn-full"
-                        style={{ fontSize: 13, minHeight: 44 }}
-                        disabled={paymentBusy}
-                        onClick={handleReverifyKorapayPayment}
+                        className="btn stage4-btn-primary btn-full"
+                        disabled={projectTitle.trim().length < 2 || ownerName.trim().length < 2}
+                        onClick={handleStartWorkspaceScan}
                       >
-                        <RefreshCw size={15} />
-                        <span>I Already Paid — Re-Verify Korapay Transfer</span>
+                        <span>Verify &amp; Reserve Project File</span>
+                        <ArrowRight size={17} />
                       </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 2B: ~3.2s WORKSPACE PROVISIONING SCAN (35%) */}
+                {currentStep === 'workspace_verifying' && (
+                  <div className="verify-scan-box anim-fade-in">
+                    <div className="verify-mark-wrap">
+                      <EngineeringMotionMark size={52} />
+                    </div>
+                    <h2 className="verify-title">Preparing Your Project File...</h2>
+                    <p className="modal-sub" style={{ marginTop: 4 }}>
+                      Reserving ownership record for {projectTitle}
+                    </p>
+
+                    <div className="scan-stages">
+                      <div className="scan-stage-row active">
+                        <CheckCircle2 size={16} />
+                        <span>Allocating reference #{session.referenceCode}</span>
+                      </div>
+                      <div
+                        className={`scan-stage-row ${verificationStage >= 2 ? 'active' : 'pending'}`}
+                      >
+                        {verificationStage >= 2 ? (
+                          <CheckCircle2 size={16} />
+                        ) : (
+                          <Loader2 size={16} className="anim-spin" />
+                        )}
+                        <span>Binding blueprint modules ({projectTitle})</span>
+                      </div>
+                      <div
+                        className={`scan-stage-row ${verificationStage >= 3 ? 'active' : 'pending'}`}
+                      >
+                        {verificationStage >= 3 ? (
+                          <CheckCircle2 size={16} />
+                        ) : (
+                          <Loader2 size={16} className="anim-spin" />
+                        )}
+                        <span>Preparing ownership record for {ownerName}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 2C: OFFICIAL ALIAX PROJECT FILE CARD (35%) */}
+                {currentStep === 'workspace_confirm' && (
+                  <div className="anim-fade-in">
+                    <h1 className="modal-h1">Project File Ready</h1>
+                    <p className="modal-sub">
+                      Confirm your registration details below before we lock your delivery channel.
+                    </p>
+
+                    <div className="trophy-card">
+                      <div className="trophy-banner">
+                        <div className="trophy-banner-emblem">
+                          <FileCheck2 size={18} />
+                        </div>
+                        <div className="trophy-banner-text">
+                          <span className="trophy-kicker">PROJECT FILE RESERVED · VERIFIED</span>
+                          <strong className="trophy-heading">{projectTitle}</strong>
+                        </div>
+                      </div>
+
+                      <div className="trophy-rows">
+                        <div className="trophy-row">
+                          <span className="trophy-row-label">Owner</span>
+                          <span className="trophy-row-value">{ownerName}</span>
+                        </div>
+                        <div className="trophy-row">
+                          <span className="trophy-row-label">Project Title</span>
+                          <span className="trophy-row-value">{projectTitle}</span>
+                        </div>
+                        <div className="trophy-row">
+                          <span className="trophy-row-label">Delivery Mode</span>
+                          <span className="trophy-row-value">
+                            {ownershipMode === 'direct_code_handover'
+                              ? 'Direct Source Code Handover'
+                              : 'Managed Build in Your Name'}
+                          </span>
+                        </div>
+                        <div className="trophy-row">
+                          <span className="trophy-row-label">Reference</span>
+                          <span className="trophy-row-value mono">#{session.referenceCode}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="stage4-btn-stack" style={{ marginTop: 20 }}>
+                      <button
+                        id="confirm-workspace-btn"
+                        type="button"
+                        className="btn stage4-btn-primary btn-full"
+                        onClick={() => {
+                          triggerHaptic('medium');
+                          advanceToStep('notif_select');
+                        }}
+                      >
+                        <span>Confirm Ownership Details</span>
+                        <ArrowRight size={17} />
+                      </button>
+                      <button
+                        id="edit-workspace-btn"
+                        type="button"
+                        className="stage4-quiet-link"
+                        onClick={() => {
+                          setNavDirection('back');
+                          currentStepRef.current = 'workspace_entry';
+                          setCurrentStep('workspace_entry');
+                        }}
+                      >
+                        Edit details
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 3A: DELIVERY CHANNEL SELECTION (55%) */}
+                {currentStep === 'notif_select' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">
+                      Where should your Senior Expert send your Stage-1 working link?
+                    </h1>
+
+                    <div className="choice-stack">
+                      <button
+                        id="notif-whatsapp-btn"
+                        type="button"
+                        className={`choice-card ${notifMethod === 'whatsapp' ? 'selected' : ''}`}
+                        onClick={() => handleSelectNotifMethod('whatsapp')}
+                      >
+                        <div className="choice-card-top">
+                          <span className="recommended-tag">Recommended</span>
+                          <span className="choice-check" aria-hidden="true">
+                            <Check size={14} strokeWidth={2.8} />
+                          </span>
+                        </div>
+                        <div className="choice-row">
+                          <div className="choice-icon">
+                            <MessageSquare size={20} />
+                          </div>
+                          <div className="choice-text">
+                            <strong className="choice-title">WhatsApp</strong>
+                            <span className="choice-desc">
+                              Direct Stage-1 link and quick updates from your Senior Expert.
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        id="notif-sms-btn"
+                        type="button"
+                        className={`choice-card ${notifMethod === 'sms' ? 'selected' : ''}`}
+                        onClick={() => handleSelectNotifMethod('sms')}
+                      >
+                        <div className="choice-row">
+                          <div className="choice-icon muted">
+                            <Smartphone size={20} />
+                          </div>
+                          <div className="choice-text">
+                            <strong className="choice-title">SMS Text</strong>
+                            <span className="choice-desc">
+                              Standard text alert when your working link is ready.
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        id="notif-email-btn"
+                        type="button"
+                        className={`choice-card ${notifMethod === 'email' ? 'selected' : ''}`}
+                        onClick={() => handleSelectNotifMethod('email')}
+                      >
+                        <div className="choice-row">
+                          <div className="choice-icon muted">
+                            <Mail size={20} />
+                          </div>
+                          <div className="choice-text">
+                            <strong className="choice-title">Email Address</strong>
+                            <span className="choice-desc">
+                              Official build link and written agreement sent to your inbox.
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 3B: GEO-AWARE CONTACT INPUT (55%) */}
+                {currentStep === 'notif_input' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">
+                      Enter your{' '}
+                      {notifMethod === 'email'
+                        ? 'email address'
+                        : notifMethod === 'whatsapp'
+                        ? 'WhatsApp number'
+                        : 'SMS phone number'}
+                    </h1>
+
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="notif-contact-input">
+                        {notifMethod === 'email'
+                          ? 'Email Address'
+                          : isNgMarket && !notifContact.trim().startsWith('+')
+                          ? 'Phone Number (+234 or international +)'
+                          : `Phone Number (${defaultDialCode} or E.164)`}
+                      </label>
+
+                      {notifMethod === 'email' ? (
+                        <input
+                          id="notif-contact-input"
+                          type="email"
+                          className="modal-input"
+                          placeholder="name@company.com"
+                          value={notifContact}
+                          onChange={(e) => setNotifContact(e.target.value)}
+                        />
+                      ) : isNgMarket && !notifContact.trim().startsWith('+') ? (
+                        <div className="phone-input-wrap">
+                          <span className="phone-prefix">+234</span>
+                          <input
+                            id="notif-contact-input"
+                            type="tel"
+                            inputMode="tel"
+                            className="phone-input"
+                            placeholder="0803 860 1217"
+                            value={notifContact}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw.trim().startsWith('+')) {
+                                setNotifContact(raw);
+                                return;
+                              }
+                              const val = sanitizeNigerianPhoneInput(raw);
+                              setNotifContact(val);
+                              if (isNigerianPhoneComplete(val)) {
+                                triggerHaptic('accountFilled');
+                              }
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <input
+                          id="notif-contact-input"
+                          type="tel"
+                          inputMode="tel"
+                          className="modal-input mono"
+                          placeholder={`${defaultDialCode} 7911 123456`}
+                          value={notifContact}
+                          onChange={(e) => setNotifContact(e.target.value)}
+                        />
+                      )}
+                    </div>
+
+                    <div style={{ marginTop: 22 }}>
+                      <button
+                        id="submit-notif-btn"
+                        type="button"
+                        className="btn stage4-btn-primary btn-full"
+                        disabled={!contactStepValid}
+                        onClick={handleSubmitNotifContact}
+                      >
+                        <span>Continue</span>
+                        <ArrowRight size={17} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 3C: INSTANT CONTACT CONFIRMATION (55%, NO DELAY) */}
+                {currentStep === 'notif_confirm' && (
+                  <div className="anim-fade-in">
+                    <h1 className="modal-h1">Confirm your contact line</h1>
+                    <p className="modal-sub">
+                      Make sure this is accurate so your Senior Expert can reach you without delay.
+                    </p>
+
+                    <div className="stage4-confirm-box">
+                      <span className="field-label">
+                        {notifMethod === 'email'
+                          ? 'Delivery Email'
+                          : notifMethod === 'whatsapp'
+                          ? 'WhatsApp Number'
+                          : 'SMS Number'}
+                      </span>
+                      <p className="stage4-confirm-value mono">
+                        {notifMethod === 'email'
+                          ? notifContact
+                          : formatPhoneDisplay(notifContact, visitorCountry)}
+                      </p>
+                    </div>
+
+                    <div className="stage4-btn-stack" style={{ marginTop: 20 }}>
+                      <button
+                        id="confirm-notif-btn"
+                        type="button"
+                        className="btn stage4-btn-primary btn-full"
+                        onClick={handleConfirmNotifContact}
+                      >
+                        <span>Confirm &amp; Continue</span>
+                        <ArrowRight size={17} />
+                      </button>
+                      <button
+                        id="edit-notif-btn"
+                        type="button"
+                        className="stage4-quiet-link"
+                        onClick={() => {
+                          setNavDirection('back');
+                          currentStepRef.current = 'notif_input';
+                          setCurrentStep('notif_input');
+                        }}
+                      >
+                        Edit line
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 4: LAUNCH TIMELINE (70%, 1-TAP) */}
+                {currentStep === 'launch_timeline' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">When would you like to launch this?</h1>
+
+                    <div className="choice-stack">
+                      {LAUNCH_TIMELINE_OPTIONS.map((option, idx) => (
+                        <button
+                          key={option}
+                          id={`timeline-option-${idx}`}
+                          type="button"
+                          className={`choice-card choice-card-compact ${
+                            launchTimeline === option ? 'selected' : ''
+                          }`}
+                          onClick={() => handleSelectTimeline(option)}
+                        >
+                          <div className="choice-row choice-row-between">
+                            <div className="choice-row">
+                              <div className="choice-icon muted">
+                                <Clock size={19} />
+                              </div>
+                              <strong className="choice-title">{option}</strong>
+                            </div>
+                            <ArrowRight size={17} className="choice-arrow" />
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 5: PROJECT BUDGET RANGE (85%, 1-TAP, EXACT LOCKED SPEC) */}
+                {currentStep === 'budget_select' && (
+                  <div className={isForward ? 'anim-fade-in' : ''}>
+                    <h1 className="modal-h1">What budget do you have in mind for this project?</h1>
+                    <p className="stage4-expert-sub">
+                      <ShieldCheck size={15} />
+                      <span>A Senior Expert will review this.</span>
+                    </p>
+
+                    <div className="choice-stack">
+                      {pricing.budgetOptions.map((option, idx) => (
+                        <button
+                          key={option}
+                          id={`budget-option-${idx}`}
+                          type="button"
+                          className={`choice-card choice-card-compact ${
+                            budgetRange === option ? 'selected' : ''
+                          }`}
+                          onClick={() => handleSelectBudget(option)}
+                        >
+                          <div className="choice-row choice-row-between">
+                            <strong className="budget-range-label">{option}</strong>
+                            <ArrowRight size={17} className="choice-arrow" />
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* BEAT 6: FINAL COMMITMENT (100%) */}
+                {currentStep === 'final_commitment' && (
+                  <div className="anim-fade-in">
+                    <h1 className="modal-h1">Review &amp; start your Stage-1 build</h1>
+
+                    {/* Always-Available Light Studio Voice Note Card */}
+                    {config.audioEnabled && (
+                      <div className={`audio-card ${audioHighlight ? 'highlight' : ''}`}>
+                        <button
+                          id="toggle-explainer-audio-btn"
+                          type="button"
+                          className="audio-play-btn"
+                          onClick={handleToggleAudio}
+                          aria-label={
+                            isPlayingAudio
+                              ? 'Pause Voice Note from Aliax Engineering Desk'
+                              : 'Play Voice Note from Aliax Engineering Desk'
+                          }
+                        >
+                          {isPlayingAudio ? <Pause size={19} /> : <Play size={19} />}
+                        </button>
+
+                        <div className="audio-meta-col">
+                          <div className="audio-label-row">
+                            <Volume2 size={14} className="audio-vol-icon" />
+                            <span>Voice Note · Aliax Engineering Desk</span>
+                            {audioQualified && (
+                              <span className="audio-done-pill">
+                                <Check size={11} strokeWidth={3} />
+                                <span>Heard</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="audio-track-wrap">
+                            <div
+                              className="audio-track-fill"
+                              style={{ width: `${audioProgressPct}%` }}
+                            />
+                            <input
+                              id="explainer-audio-slider"
+                              type="range"
+                              className="audio-range"
+                              min={0}
+                              max={audioDuration || 28}
+                              step={0.1}
+                              value={Math.min(audioCurrentTime, audioDuration || 28)}
+                              onPointerDown={() => setIsScrubbing(true)}
+                              onPointerUp={(e) => {
+                                setIsScrubbing(false);
+                                const val = parseFloat((e.target as HTMLInputElement).value);
+                                safelyApplyTime(val);
+                                if (
+                                  !audioQualified &&
+                                  audioDuration > 0 &&
+                                  val / audioDuration >= 0.98
+                                ) {
+                                  setAudioQualified(true);
+                                  setAudioNudgeText('');
+                                }
+                              }}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                setIsScrubbing(true);
+                                setAudioCurrentTime(val);
+                                safelyApplyTime(val);
+                              }}
+                              aria-label="Audio progress"
+                            />
+                          </div>
+
+                          <div className="audio-time-row mono">
+                            <span>{formatTime(audioCurrentTime)}</span>
+                            <span>{formatTime(audioDuration)}</span>
+                          </div>
+                        </div>
+                      </div>
                     )}
 
-                    {!hasLiveKorapayKey && isLocalHost && (
+                    {audioNudgeText && !audioQualified && config.audioEnabled && (
+                      <p className="audio-nudge-msg">{audioNudgeText}</p>
+                    )}
+
+                    {/* Project File Summary Stub */}
+                    <div className="receipt-summary-card">
+                      <div className="receipt-row">
+                        <span>Owner</span>
+                        <strong>{ownerName || projectTitle}</strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Project</span>
+                        <strong>{projectTitle}</strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Delivery Line</span>
+                        <strong className="mono">
+                          {notifMethod === 'email'
+                            ? notifContact
+                            : maskPhoneDisplay(notifContact, visitorCountry)}
+                        </strong>
+                      </div>
+                      {launchTimeline && (
+                        <div className="receipt-row">
+                          <span>Launch Timeline</span>
+                          <strong>{launchTimeline}</strong>
+                        </div>
+                      )}
+                      {budgetRange && (
+                        <div className="receipt-row">
+                          <span>Project Budget</span>
+                          <strong>{budgetRange}</strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Commitment Block */}
+                    <div className="anchor-card">
+                      <div className="anchor-top-row">
+                        <div>
+                          <span className="anchor-kicker">
+                            Stage-1 Working Build &amp; Senior Expert Review
+                          </span>
+                          <div className="anchor-price">{pricing.formattedCommitment}</div>
+                        </div>
+                        <span className="anchor-deduct-badge">
+                          100% deducted from your main build
+                        </span>
+                      </div>
+
+                      <ul className="anchor-guarantees">
+                        <li>
+                          <CheckCircle2 size={15} />
+                          <span>Senior Expert reviews your brief, timeline, and budget</span>
+                        </li>
+                        <li>
+                          <CheckCircle2 size={15} />
+                          <span>
+                            Working Stage-1 build sent to your WhatsApp or Email to test
+                          </span>
+                        </li>
+                        <li>
+                          <CheckCircle2 size={15} />
+                          <span>
+                            Backed by our Signed 1-Page Written Agreement ({config.companyName}, CAC{' '}
+                            {config.cacNumber})
+                          </span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    {/* Primary CTA Gate */}
+                    <div style={{ marginTop: 16 }}>
+                      {!config.audioEnabled || audioQualified ? (
+                        <button
+                          id="final-pay-cta-btn"
+                          type="button"
+                          className="btn stage4-btn-primary btn-full stage4-pay-cta"
+                          disabled={paymentBusy}
+                          onClick={handleStartPayment}
+                        >
+                          {paymentBusy ? (
+                            <>
+                              <Loader2 size={18} className="anim-spin" />
+                              <span>Opening Secure Checkout...</span>
+                            </>
+                          ) : (
+                            <>
+                              <span>
+                                I Agree &amp; Start Stage-1 Build ({pricing.formattedCommitment})
+                              </span>
+                              <ArrowRight size={18} />
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          id="locked-audio-cta-btn"
+                          type="button"
+                          className="locked-audio-cta"
+                          onClick={handleLockedBottomTap}
+                        >
+                          <Volume2 size={17} />
+                          <span>
+                            {isPlayingAudio
+                              ? 'Listening to Engineering Desk note...'
+                              : 'Listen to Voice Note above to unlock'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="stage4-post-cta-links">
                       <button
-                        id="sandbox-confirm-pay-btn"
+                        id="final-ask-expert-btn"
                         type="button"
-                        className="btn btn-ghost-dark btn-full"
-                        style={{ fontSize: 12, minHeight: 40 }}
-                        disabled={paymentBusy}
-                        onClick={handleSandboxDevConfirm}
+                        className="stage4-quiet-link"
+                        onClick={() => {
+                          safePauseAudio();
+                          triggerHaptic('light');
+                          exitViewRef.current = 'need_help';
+                          setExitView('need_help');
+                        }}
                       >
-                        [Local Dev Test Mode] Simulate Instant Korapay ₦{fee.toLocaleString()} Success
+                        Have a question first? Message our Senior Expert
                       </button>
+
+                      <button
+                        id="toggle-transfer-sheet-btn"
+                        type="button"
+                        className="stage4-transfer-toggle"
+                        onClick={() => setShowTransferSheet((prev) => !prev)}
+                      >
+                        {showTransferSheet
+                          ? 'Hide Direct Bank Transfer'
+                          : 'Prefer Direct Bank Transfer or Receipt Upload?'}
+                      </button>
+                    </div>
+
+                    {paymentStatusNote && (
+                      <p className="stage4-status-note">{paymentStatusNote}</p>
+                    )}
+
+                    {/* Direct Bank Transfer & Receipt Upload Sheet */}
+                    {showTransferSheet && (
+                      <div className="transfer-sheet anim-fade-in">
+                        <div className="transfer-sheet-head">
+                          <strong>
+                            Direct Transfer ({formatMoney(activePayAmount, activePayCurrency)})
+                          </strong>
+                          <span className="mono transfer-ref">
+                            {activePayReference || `#${session.referenceCode}`}
+                          </span>
+                        </div>
+
+                        <div className="transfer-bank-box">
+                          <div className="transfer-bank-row">
+                            <span>Bank</span>
+                            <strong>{config.fallbackBankName}</strong>
+                          </div>
+                          <div className="transfer-bank-row">
+                            <div>
+                              <span>Account No</span>
+                              <strong className="mono" style={{ display: 'block', fontSize: 16 }}>
+                                {config.fallbackAccountNumber}
+                              </strong>
+                            </div>
+                            <button
+                              id="copy-fallback-account-btn"
+                              type="button"
+                              className="btn stage4-btn-secondary"
+                              style={{ minHeight: 34, padding: '4px 10px', fontSize: 12 }}
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(config.fallbackAccountNumber);
+                                setCopiedAccount(true);
+                                setTimeout(() => setCopiedAccount(false), 1800);
+                              }}
+                            >
+                              {copiedAccount ? <Check size={13} /> : <Copy size={13} />}
+                              <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                          <div className="transfer-bank-row">
+                            <span>Account Name</span>
+                            <strong>{config.fallbackAccountName}</strong>
+                          </div>
+                        </div>
+
+                        <form onSubmit={handleUploadProof} className="transfer-upload-form">
+                          <label className="field-label" htmlFor="upload-receipt-input">
+                            Upload Transfer Screenshot or PDF Receipt
+                          </label>
+                          <input
+                            id="upload-receipt-input"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,application/pdf"
+                            onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                            className="transfer-file-input"
+                          />
+                          <button
+                            id="submit-receipt-btn"
+                            type="submit"
+                            className="btn stage4-btn-primary btn-full"
+                            disabled={!proofFile || uploadingProof}
+                          >
+                            {uploadingProof ? (
+                              <>
+                                <Loader2 size={16} className="anim-spin" />
+                                <span>Confirming Receipt...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload size={16} />
+                                <span>Submit Receipt &amp; Open Kickoff Room</span>
+                              </>
+                            )}
+                          </button>
+                        </form>
+
+                        {hasLiveKorapayKey && activePayReference && (
+                          <button
+                            id="reverify-korapay-btn"
+                            type="button"
+                            className="btn stage4-btn-secondary btn-full"
+                            disabled={paymentBusy}
+                            onClick={handleReverifyKorapayPayment}
+                          >
+                            <RefreshCw size={15} />
+                            <span>I Already Paid - Re-Verify Transfer</span>
+                          </button>
+                        )}
+
+                        {!hasLiveKorapayKey && isLocalHost && (
+                          <button
+                            id="sandbox-confirm-pay-btn"
+                            type="button"
+                            className="btn stage4-btn-secondary btn-full"
+                            style={{ fontSize: 12, minHeight: 40 }}
+                            disabled={paymentBusy}
+                            onClick={handleSandboxDevConfirm}
+                          >
+                            [Local Dev] Simulate Instant {pricing.formattedCommitment} Success
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
+              </>
             )}
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      </main>
 
-      <div className="modal-footer-security">
-        <Lock size={13} />
+      <footer className="modal-footer-security">
+        <Lock size={12} />
         <span>
           {config.companyName} ({config.cacNumber}) · 256-Bit Encrypted Korapay Checkout
         </span>
-      </div>
+      </footer>
     </div>,
     document.body
   );

@@ -227,9 +227,13 @@ export interface ProjectSessionRow {
   contact_captured: number;
   funnel_step: string;
   max_visited_step: string;
+  launch_timeline?: string;
+  budget_range?: string;
   audio_qualified: number;
   payment_status: PaymentStatus;
   payment_channel: string;
+  payment_currency?: string;
+  payment_amount?: number;
   amount_ngn: number;
   anchor_amount_ngn: number;
   korapay_reference: string;

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
 import { buildFallbackPreviewBlueprint } from '../worker/services/openrouter';
 import { detectDomain, detectSubVariant, extractClientSignals } from '../worker/services/instantEngine';
+import { getLocalizedStage4Pricing } from '../src/lib/stage4Pricing';
 import type { AppEnv, ExtractedSpec } from '../worker/types';
 
 function makeTestEnv(overrides: Partial<AppEnv> = {}): AppEnv {
@@ -288,7 +289,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       };
     };
     expect(patched.session.contactCaptured).toBe(true);
-    expect(patched.session.notifContact).toBe('07019437040');
+    expect(patched.session.notifContact).toBe('2347019437040');
     expect(patched.session.ownerName).toBe('Oladoja Abiola Raphael');
 
     // Unauthenticated exit-intent "Having issues?" inquiry
@@ -1342,5 +1343,93 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
         body: JSON.stringify({ ai_mode: 'hybrid' }),
       });
     }
+  });
+
+  it('persists launchTimeline and budgetRange, computes localized Stage 4 pricing, and supports multi-currency payment init with forceNgn fallback', async () => {
+    // 1. Localized pricing assertions
+    const ngPricing = getLocalizedStage4Pricing('NG', 5000);
+    expect(ngPricing.currency).toBe('NGN');
+    expect(ngPricing.commitmentAmount).toBe(5000);
+
+    const gbPricing = getLocalizedStage4Pricing('GB', 5000);
+    expect(gbPricing.currency).toBe('GBP');
+    expect(gbPricing.commitmentAmount).toBe(3);
+
+    const usPricing = getLocalizedStage4Pricing('US', 5000);
+    expect(usPricing.currency).toBe('USD');
+    expect(usPricing.commitmentAmount).toBe(4);
+
+    // 2. Create GB session and persist launchTimeline + budgetRange + international phone
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'cf-ipcountry': 'GB',
+      },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'UK Catering' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string; visitorCountry: string } };
+    expect(session.visitorCountry).toBe('GB');
+
+    const patchRes = await callWorker(`/api/sessions/${session.id}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownershipMode: 'managed_business_ownership',
+        projectTitle: 'Thames Spice Kitchen',
+        ownerName: 'Adaeze Okafor',
+        notifMethod: 'whatsapp',
+        notifContact: '+44 7700 900077',
+        contactCaptured: true,
+        launchTimeline: 'As soon as possible',
+        budgetRange: '£165 – £300',
+        funnelStep: 'final_commitment',
+        maxVisitedStep: 'final_commitment',
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as {
+      session: {
+        launchTimeline: string;
+        budgetRange: string;
+        notifContact: string;
+        contactCaptured: boolean;
+      };
+    };
+    expect(patched.session.launchTimeline).toBe('As soon as possible');
+    expect(patched.session.budgetRange).toBe('£165 – £300');
+    expect(patched.session.notifContact).toBe('447700900077');
+    expect(patched.session.contactCaptured).toBe(true);
+
+    // 3. Localized GBP payment init
+    const gbpInitRes = await callWorker('/api/payments/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, channel: 'card' }),
+    });
+    expect(gbpInitRes.status).toBe(200);
+    const gbpInit = (await gbpInitRes.json()) as {
+      currency: string;
+      amount: number;
+      fallbackNgnAmount: number;
+    };
+    expect(gbpInit.currency).toBe('GBP');
+    expect(gbpInit.amount).toBe(3);
+    expect(gbpInit.fallbackNgnAmount).toBe(5000);
+
+    // 4. forceNgn fallback payment init
+    const ngnFallbackRes = await callWorker('/api/payments/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, channel: 'bank_transfer', forceNgn: true }),
+    });
+    expect(ngnFallbackRes.status).toBe(200);
+    const ngnFallback = (await ngnFallbackRes.json()) as {
+      currency: string;
+      amount: number;
+    };
+    expect(ngnFallback.currency).toBe('NGN');
+    expect(ngnFallback.amount).toBe(5000);
   });
 });

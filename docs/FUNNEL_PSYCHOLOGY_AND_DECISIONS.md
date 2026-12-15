@@ -48,7 +48,7 @@ We are dissecting and rebuilding the funnel **one stage at a time** in order:
 | **Stage 1: Landing Page** | `PresetEntryStage.tsx` | **Done & Live** | Light studio theme, floating `aliax` pill header (`• WEBDEV`, `our terms`), CAC `BN 9763151` + `Signed Agreement` bar, rotating typewriter headline (strictly website/mobile app phrases), 3 option cards, Section 2 CAC Verification card. |
 | **Stage 2: Executive Brief** | `ScopingArchitectChat.tsx`, `worker/services/openrouter.ts` | **Done & Live** | Replaced dark chatroom with Light Executive Brief Card, `25% → 100%` endowed progress, custom geometric `EngineeringMotionMark`, `PROJECT SPEC · STRUCTURING` visualizer, typewriter reveals + spring transitions, context-smart Studio Composer, `"I don't have a name yet"` option, plain-English AI scoping prompt. |
 | **Stage 3: Build Theatre & System Blueprint** | `BuildTheatreAndPreview.tsx`, `InteractivePreviewCanvas.tsx`, `BlueprintWireframeIcons.tsx`, `blueprint.css` | **Done & Live** | Light engineering graph-paper CAD Blueprint Engine powered by 1 compact JSON call (4 archetypes: `workspace_portal`, `marketplace_store`, `service_booking`, `mobile_app_suite`; 5 dynamic brand palettes; custom SVG wireframe icons; 6-beat line-by-line CAD wiring reveal; custom geometric `EngineeringMotionMark`; live interactive tabs/filters/admin-gate; non-jarring feature inspection sheet instead of abrupt redirect; plain `Back` top button with credit-smart Senior Expert note flow; `Proceed to Development →` sticky CTA). |
-| **Stage 4: Commitment Flow & Final CTA** | `ProjectCommitmentModal.tsx` | **NEXT UP** | Must be thoroughly dissected, rebuilt in light Aliax Studio theme, and integrated with the **Budget Selection & Senior Expert Review** step locked in Section 4 below. |
+| **Stage 4: Commitment Flow & Final CTA** | `ProjectCommitmentModal.tsx`, `ProjectKickoffRoom.tsx`, `AdminDashboard.tsx`, `src/lib/stage4Pricing.ts`, `src/lib/korapayCheckout.ts`, `src/lib/phoneUtils.ts`, `migrations/0004_add_budget_and_timeline.sql` | **IMPLEMENTED** | 100% Aliax Light Studio teardown (Ponzi artifacts removed: no `"AI-subsidized"`, no crossed-out `₦25,000`, no dark obsidian modal). 6-beat flow with `launch_timeline` (1-tap self-generated urgency) + `budget_select` (locked Senior Expert copy + localized currency equivalents), geo-aware international phone support, Korapay multi-currency billing with safe NGN fallback, always-available voice audio gate (CTA locked until listened), and Light Studio `ProjectKickoffRoom` + `AdminDashboard` budget/timeline/currency surfacing. |
 
 ---
 
@@ -126,19 +126,21 @@ Collecting budget inside a structured web flow—at the exact right moment—fli
   - Subtle emerald authority badge/subline: **`A Senior Expert will review this.`** (paired with a crisp shield/check icon—never sparkles).
   - 4 elevated white one-tap Naira range cards (`>= 56px` thumb height on mobile), clean `Plus Jakarta Sans` bold currency typography, smooth emerald border/fill feedback on tap, auto-advancing cleanly (or instant tactile confirm) into `final_commitment`.
 
-### 4.7 Technical Implementation Checklist (For When We Build Stage 4)
-1. **Database (`migrations/0003_add_budget_range.sql`):**
-   - `ALTER TABLE project_sessions ADD COLUMN budget_range TEXT NOT NULL DEFAULT '';`
-   - Run migration locally and on remote Cloudflare D1 `aliax-funnel-db`.
-2. **Backend (`worker/types.ts`, `worker/db.ts`, `worker/index.ts`):**
-   - Add `budgetRange: string` to `ProjectSessionDTO` and row mapper.
-   - Accept `budgetRange` in `PATCH /api/sessions/:id/funnel-state` (validated string).
-   - Surface `budgetRange` in `AdminDashboard.tsx` lead list and detail drawer so Victor sees budget at a glance.
-3. **Frontend (`src/types.ts`, `src/components/ProjectCommitmentModal.tsx`):**
-   - Add `'budget_select'` to `CommitmentStep` union type.
-   - Insert `'budget_select'` in `STEP_DEPTH_MAP` between `'notif_confirm'` and `'final_commitment'`.
-   - Persist `budgetRange` in `SavedStep4Progress` so returning users resume cleanly without re-entering.
-   - Reflect the **"Senior Expert Review"** framing seamlessly on the `final_commitment` (₦5,000) screen so Stage 4 feels like one continuous, cohesive high-trust flow.
+### 4.7 Stage 4 Implementation Summary (**IMPLEMENTED**)
+1. **100% Aliax Light Studio Teardown:**
+   - Rebuilt `ProjectCommitmentModal.tsx` and `ProjectKickoffRoom.tsx` in **Aliax Light Studio** (`#f5faf7` canvas, `/aliax-logo.svg` + `aliax` floating pill header, `#052617` forest header accents, crisp white cards, `#00c46a` emerald actions).
+   - Removed all dark obsidian modal surfaces, sparkle icons, em-dashes, and Ponzi artifacts (zero `"AI-subsidized"` phrasing, zero crossed-out `₦25,000` anchor pricing).
+2. **6-Beat Stage 4 Flow:**
+   - `ownership_setup` → `workspace_entry` / `workspace_confirm` → `notif_select` / `notif_input` / `notif_confirm` → **`launch_timeline`** (1-tap self-generated urgency: `As soon as possible`, `Within 1 to 2 months`, `Flexible, no fixed rush`) → **`budget_select`** (locked `"What budget do you have in mind for this project?"` + `"A Senior Expert will review this."` copy with localized currency equivalents) → **`final_commitment`** (always-available voice audio gate with CTA locked until listened).
+3. **Geo-Aware International Phone Support & Korapay Multi-Currency Billing:**
+   - `src/lib/phoneUtils.ts` supports international dial codes and validation alongside Nigerian local numbers (`getDefaultDialCode`, `normalizePhoneForMarket`, `isValidInternationalOrNgPhone`, `formatPhoneDisplay`, `maskPhoneDisplay`).
+   - `src/lib/stage4Pricing.ts` + `src/lib/korapayCheckout.ts` resolve localized pricing (`NGN`, `GBP`, `USD`, `EUR`, `GHS`, `KES`, `ZAR`) based on `visitorCountry` and initialize Korapay multi-currency checkout with safe NGN fallback (`forceNgn`) if needed.
+4. **Database & Backend (`migrations/0004_add_budget_and_timeline.sql`, `worker/*`, `src/types.ts`):**
+   - Added `budget_range`, `launch_timeline`, `payment_currency`, and `payment_amount` to `project_sessions` via `migrations/0004_add_budget_and_timeline.sql`.
+   - Added `budgetRange`, `launchTimeline`, `paymentCurrency`, and `paymentAmount` to `ProjectSessionDTO`, row mappers, `PATCH /api/sessions/:id/funnel-state`, and `SavedStep4Progress`.
+5. **Dashboards (`src/pages/AdminDashboard.tsx`, `src/pages/ProjectKickoffRoom.tsx`):**
+   - `AdminDashboard.tsx` surfaces `budgetRange`, `launchTimeline`, `visitorCountry` (`Geo`), WhatsApp/Email contact, and localized payment currency/amount (`paymentCurrency` + `paymentAmount` / `amountNgn`) in both the leads list cards and the lead detail drawer.
+   - `ProjectKickoffRoom.tsx` displays `budgetRange`, `launchTimeline`, and localized paid amount cleanly in the client's project dossier.
 
 ---
 

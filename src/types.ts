@@ -11,7 +11,12 @@ export type CommitmentStep =
   | 'notif_select'
   | 'notif_input'
   | 'notif_confirm'
-  | 'final_commitment';
+  | 'launch_timeline'
+  | 'budget_select'
+  | 'final_commitment'
+  | 'exit_prompt'
+  | 'need_help'
+  | 'inquiry_sent';
 
 export type ExitView = 'none' | 'exit_prompt' | 'need_help' | 'inquiry_sent';
 
@@ -189,9 +194,13 @@ export interface ProjectSessionDTO {
   contactCaptured: boolean;
   funnelStep: string;
   maxVisitedStep: string;
+  launchTimeline: string;
+  budgetRange: string;
   audioQualified: boolean;
   paymentStatus: PaymentStatus;
   paymentChannel: string;
+  paymentCurrency: string;
+  paymentAmount: number;
   amountNgn: number;
   anchorAmountNgn: number;
   korapayReference: string;
@@ -220,6 +229,8 @@ export interface SavedStep4Progress {
   notifMethod: NotifMethod;
   notifContact: string;
   notifDisplay: string;
+  launchTimeline?: string;
+  budgetRange?: string;
   step: 'final_commitment';
   timestamp: number;
 }

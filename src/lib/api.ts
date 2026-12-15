@@ -25,6 +25,8 @@ export interface ActiveModalSessionSnapshot {
   ownerName: string;
   notifMethod: NotifMethod;
   notifContact: string;
+  launchTimeline?: string;
+  budgetRange?: string;
   maxVisitedStep: CommitmentStep;
 }
 
@@ -185,6 +187,8 @@ export async function patchFunnelState(
     contactCaptured: boolean;
     funnelStep: string;
     maxVisitedStep: string;
+    launchTimeline: string;
+    budgetRange: string;
     audioQualified: boolean;
   }>
 ): Promise<{ session: ProjectSessionDTO }> {
@@ -251,11 +255,14 @@ export async function flushTelemetry(sessionId: string | null): Promise<void> {
 
 export async function initPaymentTransaction(
   sessionId: string,
-  channel = 'bank_transfer'
+  channel = 'bank_transfer',
+  forceNgn = false
 ): Promise<{
   reference: string;
+  amount: number;
   amountNgn: number;
   currency: string;
+  fallbackNgnAmount: number;
   customerName: string;
   customerEmail: string;
   korapayPublicKey: string;
@@ -267,7 +274,7 @@ export async function initPaymentTransaction(
   return apiFetch('/api/payments/init', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId, channel }),
+    body: JSON.stringify({ sessionId, channel, forceNgn }),
   });
 }
 

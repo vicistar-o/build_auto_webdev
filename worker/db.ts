@@ -59,9 +59,13 @@ const SCHEMA_STATEMENTS = [
     contact_captured INTEGER NOT NULL DEFAULT 0,
     funnel_step TEXT NOT NULL DEFAULT 'entry',
     max_visited_step TEXT NOT NULL DEFAULT 'ownership_setup',
+    launch_timeline TEXT NOT NULL DEFAULT '',
+    budget_range TEXT NOT NULL DEFAULT '',
     audio_qualified INTEGER NOT NULL DEFAULT 0,
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     payment_channel TEXT NOT NULL DEFAULT '',
+    payment_currency TEXT NOT NULL DEFAULT 'NGN',
+    payment_amount INTEGER NOT NULL DEFAULT 0,
     amount_ngn INTEGER NOT NULL DEFAULT 5000,
     anchor_amount_ngn INTEGER NOT NULL DEFAULT 25000,
     korapay_reference TEXT NOT NULL DEFAULT '',
@@ -123,17 +127,44 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_telemetry_session ON telemetry_events(session_id, created_at)`,
 ];
 
+const PROJECT_SESSIONS_MIGRATIONS: Array<{ column: string; ddl: string }> = [
+  {
+    column: 'visitor_country',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN visitor_country TEXT NOT NULL DEFAULT 'NG'",
+  },
+  {
+    column: 'launch_timeline',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN launch_timeline TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'budget_range',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN budget_range TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'payment_currency',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN payment_currency TEXT NOT NULL DEFAULT 'NGN'",
+  },
+  {
+    column: 'payment_amount',
+    ddl: 'ALTER TABLE project_sessions ADD COLUMN payment_amount INTEGER NOT NULL DEFAULT 0',
+  },
+];
+
+async function ensureProjectSessionsColumns(db: D1Database): Promise<void> {
+  for (const mig of PROJECT_SESSIONS_MIGRATIONS) {
+    try {
+      await db.prepare(`SELECT ${mig.column} FROM project_sessions LIMIT 1`).first();
+    } catch {
+      await db.prepare(mig.ddl).run();
+    }
+  }
+}
+
 export async function ensureDbInitialized(db: D1Database): Promise<void> {
   try {
     const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
     if (row) {
-      try {
-        await db.prepare('SELECT visitor_country FROM project_sessions LIMIT 1').first();
-      } catch {
-        await db
-          .prepare("ALTER TABLE project_sessions ADD COLUMN visitor_country TEXT NOT NULL DEFAULT 'NG'")
-          .run();
-      }
+      await ensureProjectSessionsColumns(db);
       return;
     }
   } catch {
@@ -144,13 +175,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
         await db
           .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
           .run();
-        try {
-          await db.prepare('SELECT visitor_country FROM project_sessions LIMIT 1').first();
-        } catch {
-          await db
-            .prepare("ALTER TABLE project_sessions ADD COLUMN visitor_country TEXT NOT NULL DEFAULT 'NG'")
-            .run();
-        }
+        await ensureProjectSessionsColumns(db);
         return;
       }
     } catch {
@@ -308,9 +333,14 @@ export function serializeSessionForClient(row: ProjectSessionRow, includePreview
     contactCaptured: Boolean(row.contact_captured),
     funnelStep: row.funnel_step,
     maxVisitedStep: row.max_visited_step,
+    launchTimeline: row.launch_timeline || '',
+    budgetRange: row.budget_range || '',
     audioQualified: Boolean(row.audio_qualified),
     paymentStatus: row.payment_status,
     paymentChannel: row.payment_channel,
+    paymentCurrency: (row.payment_currency || 'NGN').toUpperCase(),
+    paymentAmount:
+      row.payment_amount && row.payment_amount > 0 ? row.payment_amount : row.amount_ngn,
     amountNgn: row.amount_ngn,
     anchorAmountNgn: row.anchor_amount_ngn,
     korapayReference: row.korapay_reference,

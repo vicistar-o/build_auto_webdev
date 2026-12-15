@@ -6,6 +6,31 @@ export interface FlowLadderState {
   totalLadderDepth?: number;
 }
 
+export const STAGE4_STEP_DEPTH_MAP: Record<string, number> = {
+  ownership_setup: 1,
+  workspace_entry: 2,
+  workspace_verifying: 2,
+  workspace_confirm: 3,
+  notif_select: 4,
+  notif_input: 5,
+  notif_confirm: 6,
+  launch_timeline: 7,
+  budget_select: 8,
+  final_commitment: 9,
+};
+
+export const STAGE4_ORDERED_STEPS = [
+  'ownership_setup',
+  'workspace_entry',
+  'workspace_confirm',
+  'notif_select',
+  'notif_input',
+  'notif_confirm',
+  'launch_timeline',
+  'budget_select',
+  'final_commitment',
+] as const;
+
 export interface FlowLadderEntry {
   state: FlowLadderState;
 }

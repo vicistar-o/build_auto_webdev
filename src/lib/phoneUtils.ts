@@ -53,3 +53,95 @@ export function maskNigerianPhone(digits: string): string {
   }
   return '+234 ••••••••';
 }
+
+const COUNTRY_DIAL_CODES: Record<string, string> = {
+  NG: '+234',
+  GB: '+44',
+  US: '+1',
+  CA: '+1',
+  GH: '+233',
+  KE: '+254',
+  ZA: '+27',
+  DE: '+49',
+  FR: '+33',
+  NL: '+31',
+  IE: '+353',
+  ES: '+34',
+  IT: '+39',
+  AU: '+61',
+};
+
+export function getDefaultDialCode(visitorCountry?: string | null): string {
+  const code = (visitorCountry || 'NG').trim().toUpperCase().slice(0, 2) || 'NG';
+  return COUNTRY_DIAL_CODES[code] || '+234';
+}
+
+export function normalizePhoneForMarket(input: string, visitorCountry?: string | null): string {
+  const trimmed = (input || '').trim();
+  const country = (visitorCountry || 'NG').trim().toUpperCase().slice(0, 2) || 'NG';
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  if (!digitsOnly) return '';
+
+  // Explicit international prefix (+...)
+  if (trimmed.startsWith('+')) {
+    // Handle Nigeria +234 080... accidental leading zero
+    if (digitsOnly.startsWith('2340') && digitsOnly.length === 14) {
+      return `234${digitsOnly.slice(4)}`;
+    }
+    return digitsOnly;
+  }
+
+  if (country === 'NG') {
+    return toWhatsAppDigits(digitsOnly);
+  }
+
+  const dialDigits = getDefaultDialCode(country).replace(/\D/g, '');
+  if (dialDigits && digitsOnly.startsWith(dialDigits) && digitsOnly.length >= 9) {
+    return digitsOnly;
+  }
+
+  // Strip national trunk zero when user enters local format (e.g. 07911123456 in GB)
+  const local = digitsOnly.startsWith('0') ? digitsOnly.slice(1) : digitsOnly;
+  if (dialDigits && local.length >= 7 && local.length <= 12) {
+    return `${dialDigits}${local}`;
+  }
+
+  return digitsOnly;
+}
+
+export function isValidInternationalOrNgPhone(
+  input: string,
+  visitorCountry?: string | null
+): boolean {
+  const trimmed = (input || '').trim();
+  if (!trimmed) return false;
+  const country = (visitorCountry || 'NG').trim().toUpperCase().slice(0, 2) || 'NG';
+  const normalized = normalizePhoneForMarket(trimmed, country);
+
+  // If Nigeria and not explicitly prefixed with a non-234 international code, enforce NG rules
+  if (country === 'NG' && (!trimmed.startsWith('+') || normalized.startsWith('234'))) {
+    return isValidNigerianPhone(normalized);
+  }
+
+  return /^[1-9]\d{6,14}$/.test(normalized);
+}
+
+export function formatPhoneDisplay(input: string, visitorCountry?: string | null): string {
+  const normalized = normalizePhoneForMarket(input, visitorCountry);
+  if (!normalized) return '';
+  if (normalized.startsWith('234') && normalized.length === 13) {
+    return formatNigerianPhoneDisplay(normalized);
+  }
+  return `+${normalized}`;
+}
+
+export function maskPhoneDisplay(input: string, visitorCountry?: string | null): string {
+  const normalized = normalizePhoneForMarket(input, visitorCountry);
+  if (normalized.startsWith('234') && normalized.length === 13) {
+    return maskNigerianPhone(normalized);
+  }
+  if (normalized.length >= 4) {
+    return `+${normalized.slice(0, Math.min(3, normalized.length - 4))} ••• ${normalized.slice(-4)}`;
+  }
+  return '+••• ••••••••';
+}

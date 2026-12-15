@@ -8,11 +8,16 @@ import {
   serializeSessionForClient,
   toPublicConfig,
 } from './db';
+import { formatMoney, getLocalizedStage4Pricing } from '../src/lib/stage4Pricing';
+import {
+  formatPhoneDisplay,
+  isValidInternationalOrNgPhone,
+  normalizePhoneForMarket,
+} from '../src/lib/phoneUtils';
 import {
   buildCustomerEmail,
   buildKorapayReference,
   sanitizeKorapayText,
-  verifyKorapayChargeServerSide,
   verifyKorapayWebhookSignature,
 } from './services/korapay';
 import { sendTelegramAlert } from './services/notifications';
@@ -151,12 +156,14 @@ export default {
             ? 'What should this website do, and who is it for?'
             : 'What should this website and mobile app do, and who are they for?';
 
+        const pricing = getLocalizedStage4Pricing(cfCountry, config.commitment_fee);
+
         await env.DB.batch([
           env.DB.prepare(
             `INSERT INTO project_sessions (
               id, reference_code, slug, project_type, sector_hint, visitor_country, project_title,
-              amount_ngn, anchor_amount_ngn, funnel_step
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
+              amount_ngn, anchor_amount_ngn, payment_currency, payment_amount, funnel_step
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
           ).bind(
             id,
             refCode,
@@ -165,8 +172,10 @@ export default {
             sectorHint,
             cfCountry,
             defaultTitle,
-            config.commitment_fee,
-            config.standard_anchor_fee
+            pricing.fallbackNgnAmount,
+            config.standard_anchor_fee,
+            pricing.currency,
+            pricing.commitmentAmount
           ),
           env.DB.prepare(
             `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
@@ -421,6 +430,8 @@ export default {
           contactCaptured?: boolean;
           funnelStep?: string;
           maxVisitedStep?: string;
+          launchTimeline?: string;
+          budgetRange?: string;
           audioQualified?: boolean;
         }>(request);
 
@@ -430,7 +441,22 @@ export default {
             ? slugifyProject(nextTitle, session.reference_code)
             : session.slug;
         const nextNotifMethod = body.notifMethod ?? session.notif_method;
-        const nextNotifContact = (body.notifContact ?? session.notif_contact).trim();
+        const rawNotifContact = (body.notifContact ?? session.notif_contact).trim();
+        let nextNotifContact = rawNotifContact;
+        let nextNotifDisplay = (body.notifDisplay ?? session.notif_display).trim();
+
+        if (body.notifContact !== undefined && rawNotifContact) {
+          if (nextNotifMethod === 'whatsapp' || nextNotifMethod === 'sms') {
+            if (!isValidInternationalOrNgPhone(rawNotifContact, session.visitor_country)) {
+              return errorResponse('Please enter a valid WhatsApp or phone number');
+            }
+            nextNotifContact = normalizePhoneForMarket(rawNotifContact, session.visitor_country);
+            if (!nextNotifDisplay) {
+              nextNotifDisplay = formatPhoneDisplay(rawNotifContact, session.visitor_country);
+            }
+          }
+        }
+
         const nextDerivedEmail =
           nextNotifMethod === 'email' && nextNotifContact.includes('@')
             ? nextNotifContact
@@ -442,6 +468,17 @@ export default {
 
         const becomingCaptured =
           Boolean(body.contactCaptured) && session.contact_captured === 0 && Boolean(nextNotifContact);
+
+        const nextLaunchTimeline = (
+          body.launchTimeline !== undefined ? body.launchTimeline : session.launch_timeline || ''
+        )
+          .trim()
+          .slice(0, 120);
+        const nextBudgetRange = (
+          body.budgetRange !== undefined ? body.budgetRange : session.budget_range || ''
+        )
+          .trim()
+          .slice(0, 120);
 
         await env.DB.prepare(
           `UPDATE project_sessions
@@ -457,6 +494,8 @@ export default {
                contact_captured = ?,
                funnel_step = ?,
                max_visited_step = ?,
+               launch_timeline = ?,
+               budget_range = ?,
                audio_qualified = ?,
                updated_at = datetime('now')
            WHERE id = ?`
@@ -469,11 +508,13 @@ export default {
             (body.ownerName ?? session.owner_name).trim(),
             nextNotifMethod,
             nextNotifContact,
-            (body.notifDisplay ?? session.notif_display).trim(),
+            nextNotifDisplay,
             nextDerivedEmail,
             body.contactCaptured || session.contact_captured ? 1 : 0,
             body.funnelStep ?? session.funnel_step,
             body.maxVisitedStep ?? session.max_visited_step,
+            nextLaunchTimeline,
+            nextBudgetRange,
             body.audioQualified || session.audio_qualified ? 1 : 0,
             session.id
           )
@@ -489,6 +530,7 @@ export default {
               `Owner: ${updated.owner_name || 'Pending'}`,
               `Project: ${updated.project_title}`,
               `Channel: ${updated.notif_method.toUpperCase()} (${updated.notif_display || updated.notif_contact})`,
+              `Country: ${(updated.visitor_country || 'NG').toUpperCase()}`,
               `Type: ${updated.project_type}`,
             ])
           );
@@ -511,7 +553,7 @@ export default {
         const question = (body.question || '').trim();
         const whatsappContact = (body.whatsappContact || '').trim();
         if (!question) return errorResponse('Please describe your question first');
-        if (!whatsappContact || whatsappContact.replace(/\D/g, '').length < 10) {
+        if (!whatsappContact || whatsappContact.replace(/\D/g, '').length < 7) {
           return errorResponse('Please include a valid WhatsApp or phone number so we can reply');
         }
 
@@ -588,13 +630,23 @@ export default {
 
       // 10. Initialize Korapay / Checkout transaction
       if (path === '/api/payments/init' && method === 'POST') {
-        const body = await readJsonBody<{ sessionId?: string; channel?: string }>(request);
+        const body = await readJsonBody<{
+          sessionId?: string;
+          channel?: string;
+          forceNgn?: boolean;
+        }>(request);
         if (!body.sessionId) return errorResponse('sessionId is required');
         const session = await findSessionByIdOrSlug(env.DB, body.sessionId);
         if (!session) return errorResponse('Session not found', 404);
 
         const config = await getPlatformConfig(env.DB);
-        const amountNgn = config.commitment_fee;
+        const pricing = getLocalizedStage4Pricing(session.visitor_country, config.commitment_fee);
+        const amountNgn = pricing.fallbackNgnAmount;
+        const billingCurrency = body.forceNgn ? 'NGN' : pricing.currency;
+        const billingAmount = body.forceNgn ? amountNgn : pricing.commitmentAmount;
+        const defaultChannel =
+          body.channel || (billingCurrency === 'NGN' ? 'bank_transfer' : 'card');
+
         const reference = buildKorapayReference(session.reference_code);
         const customerEmail = session.derived_email || buildCustomerEmail(session);
         const customerName = sanitizeKorapayText(
@@ -614,24 +666,36 @@ export default {
         await env.DB.batch([
           env.DB.prepare(
             `INSERT INTO payment_transactions (session_id, reference, amount_ngn, currency, status, channel)
-             VALUES (?, ?, ?, 'NGN', 'initialized', ?)`
-          ).bind(session.id, reference, amountNgn, body.channel || 'bank_transfer'),
+             VALUES (?, ?, ?, ?, 'initialized', ?)`
+          ).bind(session.id, reference, billingAmount, billingCurrency, defaultChannel),
           env.DB.prepare(
             `UPDATE project_sessions
              SET korapay_reference = ?,
                  amount_ngn = ?,
                  anchor_amount_ngn = ?,
+                 payment_currency = ?,
+                 payment_amount = ?,
                  derived_email = ?,
                  funnel_step = 'final_commitment',
                  updated_at = datetime('now')
              WHERE id = ?`
-          ).bind(reference, amountNgn, config.standard_anchor_fee, customerEmail, session.id),
+          ).bind(
+            reference,
+            amountNgn,
+            config.standard_anchor_fee,
+            billingCurrency,
+            billingAmount,
+            customerEmail,
+            session.id
+          ),
         ]);
 
         return jsonResponse({
           reference,
+          amount: billingAmount,
           amountNgn,
-          currency: 'NGN',
+          currency: billingCurrency,
+          fallbackNgnAmount: amountNgn,
           customerName,
           customerEmail,
           korapayPublicKey: publicConfig.korapayPublicKey,
@@ -641,6 +705,7 @@ export default {
           metadata: {
             sessionId: session.id,
             refCode: session.reference_code,
+            currency: billingCurrency,
           },
         });
       }
@@ -702,11 +767,67 @@ export default {
           });
         }
 
-        const check = await verifyKorapayChargeServerSide(
-          body.reference,
-          secretKey,
-          config.commitment_fee
+        const tx = await env.DB.prepare(
+          'SELECT * FROM payment_transactions WHERE reference = ? LIMIT 1'
+        )
+          .bind(body.reference)
+          .first<PaymentTransactionRow>();
+        const expectedCurrency = (tx?.currency || session.payment_currency || 'NGN').toUpperCase();
+        const expectedAmount =
+          tx && tx.amount_ngn > 0
+            ? tx.amount_ngn
+            : session.payment_amount && session.payment_amount > 0
+            ? session.payment_amount
+            : config.commitment_fee;
+
+        const verifyUrl = `https://api.korapay.com/merchant/api/v1/charges/${encodeURIComponent(
+          body.reference
+        )}`;
+        const verifyRes = await fetch(verifyUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+            Accept: 'application/json',
+          },
+        });
+        const verifyPayload = (await verifyRes.json().catch(() => ({}))) as Record<
+          string,
+          unknown
+        >;
+        const verifyData = (verifyPayload.data || {}) as Record<string, unknown>;
+        const verifyStatus = String(verifyData.status || '').toLowerCase();
+        const verifyTxStatus = String(
+          verifyData.transaction_status || verifyData.status || ''
+        ).toLowerCase();
+        const paidCurrency = String(verifyData.currency || '').toUpperCase();
+        const paidAmount = Number(verifyData.amount || verifyData.amount_paid || 0);
+        const paidChannel = String(
+          verifyData.payment_method || verifyData.channel || 'bank_transfer'
         );
+
+        const matchesExpected =
+          (paidCurrency === expectedCurrency && paidAmount >= expectedAmount) ||
+          (paidCurrency === 'NGN' && paidAmount >= config.commitment_fee);
+
+        const check = {
+          verified:
+            verifyRes.ok &&
+            verifyPayload.status === true &&
+            verifyStatus === 'success' &&
+            verifyTxStatus !== 'underpaid' &&
+            matchesExpected,
+          status: verifyStatus || (verifyRes.ok ? 'unknown' : 'failed'),
+          amount: paidAmount,
+          currency: paidCurrency || expectedCurrency,
+          channel: paidChannel,
+          rawPayload: verifyPayload,
+          error: undefined as string | undefined,
+        };
+        if (!check.verified) {
+          check.error = String(
+            verifyPayload.message || 'Transaction not confirmed successful yet'
+          );
+        }
 
         if (!check.verified) {
           await env.DB.prepare(
@@ -735,23 +856,33 @@ export default {
             `UPDATE project_sessions
              SET payment_status = 'paid',
                  payment_channel = ?,
+                 payment_currency = ?,
+                 payment_amount = ?,
                  korapay_reference = ?,
                  funnel_step = 'paid_kickoff',
                  paid_at = COALESCE(paid_at, datetime('now')),
                  updated_at = datetime('now')
              WHERE id = ?`
-          ).bind(check.channel, body.reference, session.id),
+          ).bind(
+            check.channel,
+            check.currency,
+            Math.round(check.amount || expectedAmount),
+            body.reference,
+            session.id
+          ),
         ]);
 
         const updated = await findSessionByIdOrSlug(env.DB, session.id);
         if (updated && !wasAlreadyPaid) {
+          const paidLabel = formatMoney(check.amount || expectedAmount, check.currency);
           ctx.waitUntil(
-            sendTelegramAlert(config, env, `₦${config.commitment_fee.toLocaleString()} Korapay Payment Confirmed!`, [
+            sendTelegramAlert(config, env, `${paidLabel} Korapay Payment Confirmed!`, [
               `Ref: #${updated.reference_code}`,
               `Owner: ${updated.owner_name}`,
               `Project: ${updated.project_title}`,
               `Contact: ${updated.notif_display || updated.notif_contact}`,
               `Channel: ${check.channel}`,
+              `Currency: ${check.currency}`,
             ])
           );
         }
@@ -875,7 +1006,14 @@ export default {
             .bind(paymentRef)
             .first<PaymentTransactionRow>();
 
-          if (tx && txStatus !== 'underpaid' && currency === 'NGN' && amountPaid >= tx.amount_ngn) {
+          const config = await getPlatformConfig(env.DB);
+          const txCurrency = (tx?.currency || 'NGN').toUpperCase();
+          const validCurrencyAndAmount =
+            tx &&
+            ((currency === txCurrency && amountPaid >= tx.amount_ngn) ||
+              (currency === 'NGN' && amountPaid >= config.commitment_fee));
+
+          if (tx && txStatus !== 'underpaid' && validCurrencyAndAmount) {
             const wasAlreadyPaid = tx.status === 'success';
             await env.DB.batch([
               env.DB.prepare(
@@ -887,19 +1025,21 @@ export default {
                 `UPDATE project_sessions
                  SET payment_status = 'paid',
                      payment_channel = ?,
+                     payment_currency = ?,
+                     payment_amount = ?,
                      korapay_reference = ?,
                      funnel_step = 'paid_kickoff',
                      paid_at = COALESCE(paid_at, datetime('now')),
                      updated_at = datetime('now')
                  WHERE id = ?`
-              ).bind(channel, paymentRef, tx.session_id),
+              ).bind(channel, currency, Math.round(amountPaid), paymentRef, tx.session_id),
             ]);
 
-            const config = await getPlatformConfig(env.DB);
             const session = await findSessionByIdOrSlug(env.DB, tx.session_id);
             if (session && !wasAlreadyPaid) {
+              const paidLabel = formatMoney(amountPaid, currency);
               ctx.waitUntil(
-                sendTelegramAlert(config, env, `Korapay Webhook Confirmed (₦${amountPaid.toLocaleString()})`, [
+                sendTelegramAlert(config, env, `Korapay Webhook Confirmed (${paidLabel})`, [
                   `Ref: #${session.reference_code}`,
                   `Owner: ${session.owner_name}`,
                   `Project: ${session.project_title}`,
