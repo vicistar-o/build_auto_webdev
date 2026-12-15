@@ -231,7 +231,7 @@ Rules:
 - Turn plan (see T in user msg):
   T=1: ack idea + ask devices (phones/laptops/both). p=45, ok=false.
   T=2: if mkt needs clarification (non-NG visitor who didn't name a country), ask who will mainly use and pay on it (Local/Nigeria/International). Otherwise optional 1-sentence local tip + ask payment/access. p=72, ok=false.
-  T=3: if brand name empty, ask "What name should we put on this project?" with q=["I don't have a name yet"], p=88, ok=false. If name known, confirm ready (p=100, ok=true, q=[]).
+  T=3: if brand name empty, ask "Your blueprint is almost ready. What name should appear on your <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, confirm ready (p=100, ok=true, q=[]).
   T>=4: force ok=true, p=100, q=[]. If no name, invent a realistic name in "n". Tell them to tap View System Blueprint.`;
 
 export async function runScopingTurn(params: {
@@ -264,7 +264,7 @@ export async function runScopingTurn(params: {
       ? history[history.length - 1].content
       : '';
   const isAnsweringNamePrompt =
-    /\bwhat name\b|\bproject name\b|\bput on this project\b|\bshort project or brand name\b/i.test(
+    /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
       prevAssistantContent
     );
 

@@ -71,7 +71,9 @@ function getContextualPlaceholder(
     return 'e.g. Users open the mobile app on their phone while everything is tracked on the website...';
   }
   if (isNameQuestion) {
-    return 'Enter your project or brand name...';
+    if (projectType === 'mobile_app') return 'Type the name for your mobile app...';
+    if (projectType === 'website') return 'Type the name for your website...';
+    return 'Type the name for your website and app...';
   }
   const lower = question.toLowerCase();
   if (lower.includes('phone') || lower.includes('laptop') || lower.includes('device')) {
@@ -585,7 +587,11 @@ export function ScopingArchitectChat({
                   <div className="brief-composer-header">
                     <span className="brief-composer-label">
                       {isNameQuestion
-                        ? 'PROJECT OR BRAND NAME'
+                        ? session.projectType === 'mobile_app'
+                          ? 'NAME ON YOUR APP'
+                          : session.projectType === 'website'
+                          ? 'NAME ON YOUR WEBSITE'
+                          : 'NAME ON YOUR APP & SITE'
                         : isTurnZero
                         ? 'YOUR IDEA'
                         : 'YOUR ANSWER'}

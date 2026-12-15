@@ -1140,7 +1140,7 @@ export function extractClientSignals(
     const prevAssistant =
       i > 0 && allMessages[i - 1].role === 'assistant' ? allMessages[i - 1].content : '';
     const askedForName =
-      /\bwhat name\b|\bproject name\b|\bput on this project\b|\bshort project or brand name\b/i.test(
+      /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
         prevAssistant
       );
     const askedForClarification = /\btell me in 1 short sentence\b/i.test(prevAssistant);
@@ -1862,11 +1862,17 @@ export function runInstantScopingTurn(params: {
 
   // Ask for brand/project name if still unknown and user hasn't declined
   if (!signals.brandName && !signals.userDeclinedName && userTurnNumber <= 3) {
+    const productLabel =
+      projectType === 'mobile_app'
+        ? 'mobile app'
+        : projectType === 'website'
+        ? 'website'
+        : 'website and app';
     const replies = signals.invalidNameAttempt
       ? [
-          'Please type a short project or brand name (2 to 4 words), or tap "I don\'t have a name yet" below.',
+          `Please type a short name (2 to 4 words) to show on your ${productLabel}, or tap "I don't have a name yet" below.`,
         ]
-      : ['What name should we put on this project?'];
+      : [`Your blueprint is almost ready. What name should appear on your ${productLabel}?`];
     return {
       reply: replies[0],
       replies,
