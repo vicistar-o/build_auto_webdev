@@ -6,10 +6,12 @@ import type {
   ProjectSessionDTO,
   ProjectType,
   PublicPlatformConfig,
+  SavedPaidProject,
   SavedStep4Progress,
   ScopingMessageDTO,
 } from '../types';
 import {
+  clearLocalFunnelState,
   clearStep4Progress,
   createScopingSession,
   fetchPublicConfig,
@@ -18,11 +20,16 @@ import {
   logFunnelTelemetry,
   readActiveModalSnapshot,
   readCurrentSessionId,
+  readLocalFunnelState,
+  readPaidProjects,
   readStep4Progress,
   saveCurrentSessionId,
+  savePaidProject,
   sendScopingMessage,
   writeActiveModalSnapshot,
+  writeLocalFunnelState,
 } from '../lib/api';
+import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flowHistoryLadder';
 import { PresetEntryStage } from '../components/PresetEntryStage';
 import { ScopingArchitectChat } from '../components/ScopingArchitectChat';
 import { BuildTheatreAndPreview } from '../components/BuildTheatreAndPreview';
@@ -35,7 +42,7 @@ const DEFAULT_CONFIG: PublicPlatformConfig = {
   audioEnabled: true,
   simulatedFailureEnabled: false,
   audioUrl: '/audio/final-cta.mp3',
-  adminWhatsapp: '2349037430356',
+  adminWhatsapp: '2347081912104',
   leadEngineerName: 'Victor Ogazie',
   companyName: 'Aliax Services',
   cacNumber: 'BN 9763151',
@@ -47,6 +54,116 @@ const DEFAULT_CONFIG: PublicPlatformConfig = {
 };
 
 type Stage = 'entry' | 'scoping' | 'building_preview' | 'preview_ready';
+
+interface InitialFunnelBoot {
+  isReset: boolean;
+  hydratedFromLocal: boolean;
+  paidProjects: SavedPaidProject[];
+  savedStep4: SavedStep4Progress | null;
+  stage: Stage;
+  session: ProjectSessionDTO | null;
+  messages: ScopingMessageDTO[];
+  modalOpen: boolean;
+  modalInitialStep: CommitmentStep;
+  modalMaxStep: CommitmentStep;
+  triggeredFeature: string;
+  animateBlueprintWiring: boolean;
+}
+
+function computeInitialFunnelBoot(): InitialFunnelBoot {
+  const defaultBoot: InitialFunnelBoot = {
+    isReset: false,
+    hydratedFromLocal: false,
+    paidProjects: [],
+    savedStep4: null,
+    stage: 'entry',
+    session: null,
+    messages: [],
+    modalOpen: false,
+    modalInitialStep: 'ownership_setup',
+    modalMaxStep: 'ownership_setup',
+    triggeredFeature: 'Main Working System',
+    animateBlueprintWiring: true,
+  };
+
+  if (typeof window === 'undefined') {
+    return defaultBoot;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('new') === '1' || params.get('reset') === '1') {
+    saveCurrentSessionId(null);
+    clearStep4Progress();
+    writeActiveModalSnapshot(null);
+    clearLocalFunnelState();
+    window.history.replaceState(null, '', '/');
+    return {
+      ...defaultBoot,
+      isReset: true,
+      paidProjects: readPaidProjects(),
+    };
+  }
+
+  const localState = readLocalFunnelState();
+  if (localState) {
+    const isPaid =
+      localState.session.paymentStatus === 'paid' ||
+      localState.session.paymentStatus === 'proof_uploaded';
+
+    if (isPaid) {
+      const updatedPaid = savePaidProject(localState.session);
+      clearLocalFunnelState();
+      saveCurrentSessionId(null);
+      clearStep4Progress();
+      writeActiveModalSnapshot(null);
+      return {
+        ...defaultBoot,
+        paidProjects: updatedPaid,
+      };
+    }
+
+    const peakStep = resolvePeakCommitmentStep(localState.session, localState.maxVisitedStep);
+    const hasBlueprint = Boolean(
+      localState.session.previewBlueprint || localState.session.previewHtml
+    );
+    const peakStage: Stage = hasBlueprint
+      ? 'preview_ready'
+      : localState.session.turnCount > 0
+      ? 'scoping'
+      : localState.stage === 'building_preview'
+      ? 'scoping'
+      : localState.stage || 'scoping';
+
+    const initialStep: CommitmentStep = peakStep || localState.currentStep || 'ownership_setup';
+    const maxStep: CommitmentStep =
+      pickHighestCommitmentStep(localState.maxVisitedStep, peakStep, initialStep) || initialStep;
+    const shouldResumeModalAtPeak = Boolean(peakStep || localState.modalOpen);
+
+    return {
+      isReset: false,
+      hydratedFromLocal: true,
+      paidProjects: readPaidProjects(),
+      savedStep4: null,
+      stage: peakStage,
+      session: localState.session,
+      messages: localState.messages,
+      modalOpen: shouldResumeModalAtPeak,
+      modalInitialStep: initialStep,
+      modalMaxStep: maxStep,
+      triggeredFeature:
+        localState.triggeredFeature ||
+        localState.session.triggeredFeature ||
+        'Proceed to Development',
+      animateBlueprintWiring: peakStage !== 'preview_ready',
+    };
+  }
+
+  return {
+    ...defaultBoot,
+    paidProjects: readPaidProjects(),
+    savedStep4: readStep4Progress(),
+  };
+}
 
 function buildOptimisticOpening(projectType: ProjectType): {
   session: ProjectSessionDTO;
@@ -138,83 +255,149 @@ function buildOptimisticOpening(projectType: ProjectType): {
 
 export function FunnelHomePage() {
   const navigate = useNavigate();
+  const [initialBoot] = useState<InitialFunnelBoot>(() => computeInitialFunnelBoot());
 
   const [config, setConfig] = useState<PublicPlatformConfig>(DEFAULT_CONFIG);
-  const [stage, setStage] = useState<Stage>('entry');
-  const [session, setSession] = useState<ProjectSessionDTO | null>(null);
-  const [messages, setMessages] = useState<ScopingMessageDTO[]>([]);
+  const [stage, setStage] = useState<Stage>(initialBoot.stage);
+  const [session, setSession] = useState<ProjectSessionDTO | null>(initialBoot.session);
+  const [messages, setMessages] = useState<ScopingMessageDTO[]>(initialBoot.messages);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [buildingPreview, setBuildingPreview] = useState(false);
-  const [animateBlueprintWiring, setAnimateBlueprintWiring] = useState(true);
+  const [animateBlueprintWiring, setAnimateBlueprintWiring] = useState(
+    initialBoot.animateBlueprintWiring
+  );
   const [cameBackFromBlueprint, setCameBackFromBlueprint] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
-  const [savedStep4, setSavedStep4] = useState<SavedStep4Progress | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalInitialStep, setModalInitialStep] = useState<CommitmentStep>('ownership_setup');
+  const [savedStep4, setSavedStep4] = useState<SavedStep4Progress | null>(initialBoot.savedStep4);
+  const [paidProjects, setPaidProjects] = useState<SavedPaidProject[]>(initialBoot.paidProjects);
+  const [modalOpen, setModalOpen] = useState(initialBoot.modalOpen);
+  const [modalInitialStep, setModalInitialStep] = useState<CommitmentStep>(
+    initialBoot.modalInitialStep
+  );
+  const [modalCurrentStep, setModalCurrentStep] = useState<CommitmentStep>(
+    initialBoot.modalInitialStep
+  );
+  const [modalMaxStep, setModalMaxStep] = useState<CommitmentStep>(initialBoot.modalMaxStep);
   const [modalInitialExitView, setModalInitialExitView] = useState<ExitView>('none');
-  const [triggeredFeature, setTriggeredFeature] = useState('Main Working System');
+  const [triggeredFeature, setTriggeredFeature] = useState(initialBoot.triggeredFeature);
 
   // Stores in-flight fire-and-forget session creation promise so zero UI stall occurs on click
   const pendingSessionPromiseRef = useRef<Promise<ProjectSessionDTO> | null>(null);
   const activeFlowTokenRef = useRef(0);
   const optimisticMsgIdRef = useRef(-100);
+  const userInteractionVersionRef = useRef(0);
 
-  // Refs for clean Android/iOS hardware Back button (popstate) handling
+  // Refs for unified Hardware Back guard + localStorage sync
   const stageRef = useRef<Stage>(stage);
   const modalOpenRef = useRef<boolean>(modalOpen);
   const sessionRef = useRef<ProjectSessionDTO | null>(session);
-  const handlingPopStateRef = useRef(false);
+  const messagesRef = useRef<ScopingMessageDTO[]>(messages);
+  const modalMaxStepRef = useRef<CommitmentStep>(modalMaxStep);
+  const triggeredFeatureRef = useRef<string>(triggeredFeature);
+  const modalBackHandlerRef = useRef<(() => void) | null>(null);
+  const backGuardArmedRef = useRef(false);
+  const needsGestureRearmRef = useRef(true);
 
   useEffect(() => {
     stageRef.current = stage;
-  }, [stage]);
-
-  useEffect(() => {
     modalOpenRef.current = modalOpen;
-  }, [modalOpen]);
-
-  useEffect(() => {
     sessionRef.current = session;
-  }, [session]);
+    messagesRef.current = messages;
+    modalMaxStepRef.current = modalMaxStep;
+    triggeredFeatureRef.current = triggeredFeature;
+  }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature]);
 
-  const pushHistoryStep = useCallback((step: 'entry' | 'scoping' | 'preview_ready' | 'modal') => {
-    if (typeof window === 'undefined' || handlingPopStateRef.current) return;
-    const current = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
-    if (current === step) return;
-    window.history.pushState({ aliaxStage: step }, '');
-  }, []);
+  const shouldArmBackGuard = stage !== 'entry' || modalOpen;
 
-  const seedHistoryStackForStage = useCallback((target: 'entry' | 'scoping' | 'preview_ready', withModal = false) => {
+  const armHistoryGuard = useCallback((force = false) => {
     if (typeof window === 'undefined') return;
-    window.history.replaceState({ aliaxStage: 'entry' }, '');
-    if (target === 'scoping' || target === 'preview_ready') {
-      window.history.pushState({ aliaxStage: 'scoping' }, '');
-    }
-    if (target === 'preview_ready') {
-      window.history.pushState({ aliaxStage: 'preview_ready' }, '');
-    }
-    if (withModal) {
-      window.history.pushState({ aliaxStage: 'modal' }, '');
+    if (stageRef.current === 'entry' && !modalOpenRef.current) return;
+    const navState = (window.history.state as { aliaxNav?: string } | null)?.aliaxNav;
+    if (force || navState !== 'active') {
+      if (navState !== 'guard') {
+        window.history.replaceState({ aliaxNav: 'guard' }, '');
+      }
+      window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
+      backGuardArmedRef.current = true;
     }
   }, []);
 
-  // Unified Android/iOS/Desktop hardware Back button handler
+  // Arm history guard whenever entering non-entry stage or opening modal
+  useEffect(() => {
+    if (shouldArmBackGuard) {
+      armHistoryGuard(false);
+    }
+  }, [shouldArmBackGuard, armHistoryGuard]);
+
+  // Chrome History Manipulation Intervention fix after page reload:
+  // Re-arm with a genuine gesture-backed pushState on the very first user interaction.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!(window.history.state as { aliaxStage?: string } | null)?.aliaxStage) {
-      window.history.replaceState({ aliaxStage: 'entry' }, '');
+    const onFirstGesture = () => {
+      if (
+        needsGestureRearmRef.current &&
+        (stageRef.current !== 'entry' || modalOpenRef.current)
+      ) {
+        armHistoryGuard(true);
+        needsGestureRearmRef.current = false;
+      }
+    };
+
+    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture, { capture: true });
+      window.removeEventListener('touchstart', onFirstGesture, { capture: true });
+      window.removeEventListener('keydown', onFirstGesture, { capture: true });
+    };
+  }, [armHistoryGuard]);
+
+  // Continuous synchronous localStorage persistence of active funnel state
+  useEffect(() => {
+    if (!session) {
+      clearLocalFunnelState();
+      return;
     }
+    if (session.paymentStatus === 'paid' || session.paymentStatus === 'proof_uploaded') {
+      clearLocalFunnelState();
+      return;
+    }
+    if (session.id.startsWith('pending_')) {
+      return;
+    }
+    writeLocalFunnelState({
+      session,
+      messages,
+      stage,
+      modalOpen,
+      currentStep: modalCurrentStep,
+      maxVisitedStep: modalMaxStep,
+      triggeredFeature,
+      updatedAt: Date.now(),
+    });
+  }, [session, messages, stage, modalOpen, modalCurrentStep, modalMaxStep, triggeredFeature]);
+
+  // Single Unified Hardware Back (popstate) Handler
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
 
     const onPopState = () => {
-      handlingPopStateRef.current = true;
-      window.setTimeout(() => {
-        handlingPopStateRef.current = false;
-      }, 0);
+      userInteractionVersionRef.current += 1;
+
+      if (modalOpenRef.current && modalBackHandlerRef.current) {
+        modalBackHandlerRef.current();
+        window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
+        backGuardArmedRef.current = true;
+        return;
+      }
 
       if (modalOpenRef.current) {
         writeActiveModalSnapshot(null);
         setModalOpen(false);
+        window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
+        backGuardArmedRef.current = true;
         return;
       }
 
@@ -222,6 +405,8 @@ export function FunnelHomePage() {
         setBuildingPreview(false);
         setCameBackFromBlueprint(true);
         setStage('scoping');
+        window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
+        backGuardArmedRef.current = true;
         return;
       }
 
@@ -232,10 +417,12 @@ export function FunnelHomePage() {
           activeFlowTokenRef.current += 1;
           pendingSessionPromiseRef.current = null;
           saveCurrentSessionId(null);
+          clearLocalFunnelState();
           setSession(null);
           setMessages([]);
         }
         setStage('entry');
+        backGuardArmedRef.current = false;
       }
     };
 
@@ -243,43 +430,105 @@ export function FunnelHomePage() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Hydrate config + active session / modal snapshot on mount or reload
+  // Background config + paid projects + legacy fallback sync (NEVER overrides local navigation/progress)
   useEffect(() => {
     let active = true;
+    const mountFlowToken = activeFlowTokenRef.current;
+
     const init = async () => {
-      try {
-        const { config: remoteCfg } = await fetchPublicConfig();
-        if (active) setConfig(remoteCfg);
-      } catch {
-        // Keep safe defaults
+      const initialPaid = readPaidProjects();
+      if (initialPaid.length > 0) {
+        void Promise.all(
+          initialPaid.map(async (paidItem) => {
+            try {
+              const res = await fetchSession(paidItem.id);
+              if (
+                res.session.paymentStatus === 'paid' ||
+                res.session.paymentStatus === 'proof_uploaded'
+              ) {
+                savePaidProject(res.session);
+              }
+            } catch {
+              // Keep cached paid project entry if background refresh fails
+            }
+          })
+        ).then(() => {
+          if (active) {
+            setPaidProjects(readPaidProjects());
+          }
+        });
       }
 
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('new') === '1' || params.get('reset') === '1') {
-        saveCurrentSessionId(null);
-        clearStep4Progress();
-        writeActiveModalSnapshot(null);
-        window.history.replaceState(null, '', '/');
-        if (active) {
-          setSavedStep4(null);
-          setSession(null);
-          setMessages([]);
-          setStage('entry');
+      void fetchPublicConfig()
+        .then(({ config: remoteCfg }) => {
+          if (active) setConfig(remoteCfg);
+        })
+        .catch(() => {
+          // Keep safe defaults
+        });
+
+      if (initialBoot.isReset) {
+        return;
+      }
+
+      // If already hydrated from localStorage, NEVER override stage/modal/step/messages.
+      // Only silently check if server-side paymentStatus settled to paid/proof_uploaded.
+      if (initialBoot.hydratedFromLocal) {
+        const localSessionId = initialBoot.session?.id;
+        if (localSessionId && !localSessionId.startsWith('pending_')) {
+          try {
+            const data = await fetchSession(localSessionId);
+            if (!active || activeFlowTokenRef.current !== mountFlowToken) return;
+            if (
+              data.session.paymentStatus === 'paid' ||
+              data.session.paymentStatus === 'proof_uploaded'
+            ) {
+              const updatedPaid = savePaidProject(data.session);
+              saveCurrentSessionId(null);
+              clearStep4Progress();
+              writeActiveModalSnapshot(null);
+              clearLocalFunnelState();
+              setPaidProjects(updatedPaid);
+              setSavedStep4(null);
+              setSession(null);
+              setMessages([]);
+              setModalOpen(false);
+              setStage('entry');
+            }
+          } catch {
+            // Keep local state intact on network error
+          }
         }
         return;
       }
 
+      // Legacy fallback: only if localState was empty and storedSessionId exists
       const activeSnapshot = readActiveModalSnapshot();
       const storedSessionId = activeSnapshot?.sessionId || readCurrentSessionId();
 
       if (storedSessionId) {
         try {
           const data = await fetchSession(storedSessionId);
-          if (!active) return;
+          if (
+            !active ||
+            userInteractionVersionRef.current > 0 ||
+            activeFlowTokenRef.current !== mountFlowToken
+          ) {
+            return;
+          }
 
           if (data.session.paymentStatus === 'paid' || data.session.paymentStatus === 'proof_uploaded') {
+            const updatedPaid = savePaidProject(data.session);
+            saveCurrentSessionId(null);
             clearStep4Progress();
-            navigate(`/project/${data.session.slug}`, { replace: true });
+            writeActiveModalSnapshot(null);
+            clearLocalFunnelState();
+            setPaidProjects(updatedPaid);
+            setSavedStep4(null);
+            setSession(null);
+            setMessages([]);
+            setModalOpen(false);
+            setStage('entry');
             return;
           }
 
@@ -291,13 +540,17 @@ export function FunnelHomePage() {
             data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping';
           setStage(restoredStage);
 
-          const shouldOpenModal = Boolean(activeSnapshot && activeSnapshot.modalOpen);
-          seedHistoryStackForStage(restoredStage, shouldOpenModal);
-
-          if (shouldOpenModal && activeSnapshot) {
-            setModalInitialStep(activeSnapshot.currentStep);
-            setModalInitialExitView(activeSnapshot.exitView || 'none');
-            setTriggeredFeature(activeSnapshot.triggeredFeature || 'Main Working System');
+          const peakStep = resolvePeakCommitmentStep(data.session, activeSnapshot?.maxVisitedStep);
+          if (peakStep) {
+            setModalInitialStep(peakStep);
+            setModalCurrentStep(peakStep);
+            setModalMaxStep(
+              pickHighestCommitmentStep(activeSnapshot?.maxVisitedStep, peakStep) || peakStep
+            );
+            setModalInitialExitView('none');
+            setTriggeredFeature(
+              data.session.triggeredFeature || activeSnapshot?.triggeredFeature || 'Proceed to Development'
+            );
             setModalOpen(true);
           }
           return;
@@ -305,20 +558,18 @@ export function FunnelHomePage() {
           saveCurrentSessionId(null);
         }
       }
-
-      if (active) {
-        setSavedStep4(readStep4Progress());
-      }
     };
 
     void init();
     return () => {
       active = false;
     };
-  }, [navigate, seedHistoryStackForStage]);
+  }, [initialBoot]);
 
   // Synchronous 0-lag entry tap: transition immediately and create D1 session fire-and-forget
   const handleSelectPreset = (projectType: ProjectType) => {
+    userInteractionVersionRef.current += 1;
+    needsGestureRearmRef.current = false;
     setErrorBanner('');
     setCameBackFromBlueprint(false);
     const flowToken = ++activeFlowTokenRef.current;
@@ -326,8 +577,11 @@ export function FunnelHomePage() {
 
     setSession(optimistic.session);
     setMessages(optimistic.messages);
-    pushHistoryStep('scoping');
+    setModalCurrentStep('ownership_setup');
+    setModalMaxStep('ownership_setup');
+    stageRef.current = 'scoping';
     setStage('scoping');
+    armHistoryGuard(false);
 
     const createPromise = createScopingSession(projectType).then((data) => {
       if (activeFlowTokenRef.current === flowToken) {
@@ -357,23 +611,41 @@ export function FunnelHomePage() {
 
   const handleResumeSavedStep4 = async () => {
     if (!savedStep4) return;
+    userInteractionVersionRef.current += 1;
+    needsGestureRearmRef.current = false;
     setErrorBanner('');
     try {
       const data = await fetchSession(savedStep4.sessionId);
       if (data.session.paymentStatus === 'paid' || data.session.paymentStatus === 'proof_uploaded') {
+        const updatedPaid = savePaidProject(data.session);
+        setPaidProjects(updatedPaid);
         clearStep4Progress();
+        clearLocalFunnelState();
+        setSavedStep4(null);
         navigate(`/project/${data.session.slug}`);
         return;
       }
+      const peakStep =
+        resolvePeakCommitmentStep(data.session, savedStep4.maxVisitedStep || savedStep4.step) ||
+        'ownership_setup';
+      const restoredStage: 'scoping' | 'preview_ready' =
+        data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping';
       saveCurrentSessionId(data.session.id);
       setSession(data.session);
       setMessages(data.messages);
       setConfig(data.config);
-      setStage(data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping');
-      setModalInitialStep('final_commitment');
+      stageRef.current = restoredStage;
+      modalOpenRef.current = true;
+      setStage(restoredStage);
+      setModalInitialStep(peakStep);
+      setModalCurrentStep(peakStep);
+      setModalMaxStep(
+        pickHighestCommitmentStep(savedStep4.maxVisitedStep, savedStep4.step, peakStep) || peakStep
+      );
       setModalInitialExitView('none');
-      setTriggeredFeature('Resume Stage-1 Setup');
+      setTriggeredFeature(data.session.triggeredFeature || 'Resume Stage-1 Setup');
       setModalOpen(true);
+      armHistoryGuard(false);
     } catch {
       clearStep4Progress();
       setSavedStep4(null);
@@ -381,6 +653,7 @@ export function FunnelHomePage() {
   };
 
   const handleDismissSavedStep4 = () => {
+    userInteractionVersionRef.current += 1;
     clearStep4Progress();
     saveCurrentSessionId(null);
     setSavedStep4(null);
@@ -399,6 +672,7 @@ export function FunnelHomePage() {
 
   const handleSendMessage = async (content: string) => {
     if (!session) return;
+    userInteractionVersionRef.current += 1;
     setErrorBanner('');
     const flowToken = activeFlowTokenRef.current;
     const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -441,25 +715,40 @@ export function FunnelHomePage() {
 
   const handleContinueActiveProject = () => {
     if (!session) return;
+    userInteractionVersionRef.current += 1;
+    needsGestureRearmRef.current = false;
     setErrorBanner('');
     setCameBackFromBlueprint(false);
-    if (session.hasPreview && (session.previewBlueprint || session.previewHtml)) {
+    const hasPreview = Boolean(session.hasPreview && (session.previewBlueprint || session.previewHtml));
+    const peakStep = resolvePeakCommitmentStep(session, modalMaxStep);
+
+    const targetStage: Stage = hasPreview ? 'preview_ready' : 'scoping';
+    if (hasPreview) {
       setAnimateBlueprintWiring(false);
-      pushHistoryStep('scoping');
-      pushHistoryStep('preview_ready');
-      setStage('preview_ready');
-    } else {
-      pushHistoryStep('scoping');
-      setStage('scoping');
     }
+    stageRef.current = targetStage;
+    setStage(targetStage);
+
+    if (peakStep) {
+      modalOpenRef.current = true;
+      setModalInitialStep(peakStep);
+      setModalCurrentStep(peakStep);
+      setModalMaxStep((prev) => pickHighestCommitmentStep(prev, peakStep) || peakStep);
+      setModalInitialExitView('none');
+      setTriggeredFeature(session.triggeredFeature || 'Proceed to Development');
+      setModalOpen(true);
+    }
+    armHistoryGuard(false);
   };
 
   const handleClearAndStartFresh = (projectType: ProjectType) => {
+    userInteractionVersionRef.current += 1;
     activeFlowTokenRef.current += 1;
     pendingSessionPromiseRef.current = null;
     saveCurrentSessionId(null);
     clearStep4Progress();
     writeActiveModalSnapshot(null);
+    clearLocalFunnelState();
     setSavedStep4(null);
     setModalOpen(false);
     setCameBackFromBlueprint(false);
@@ -469,14 +758,17 @@ export function FunnelHomePage() {
   };
 
   const runPreviewGeneration = async (forceRegenerate = false, overrideSessionId?: string) => {
+    userInteractionVersionRef.current += 1;
+    needsGestureRearmRef.current = false;
     setErrorBanner('');
     setCameBackFromBlueprint(false);
 
     // Credit-smart return: if blueprint already exists and not forced, return straight to it
     if (!forceRegenerate && session?.hasPreview && (session.previewBlueprint || session.previewHtml)) {
       setAnimateBlueprintWiring(false);
-      pushHistoryStep('preview_ready');
+      stageRef.current = 'preview_ready';
       setStage('preview_ready');
+      armHistoryGuard(false);
       return;
     }
 
@@ -484,8 +776,9 @@ export function FunnelHomePage() {
     if (!targetId) return;
 
     setAnimateBlueprintWiring(true);
-    pushHistoryStep('preview_ready');
+    stageRef.current = 'building_preview';
     setStage('building_preview');
+    armHistoryGuard(false);
     setBuildingPreview(true);
     logFunnelTelemetry(targetId, 'started_preview_generation', 'preview', 'building_preview');
 
@@ -511,6 +804,7 @@ export function FunnelHomePage() {
 
   const handleUpdateBlueprintWithMessage = async (changeNote: string) => {
     if (!session) return;
+    userInteractionVersionRef.current += 1;
     setErrorBanner('');
     const flowToken = activeFlowTokenRef.current;
     optimisticMsgIdRef.current -= 1;
@@ -545,36 +839,39 @@ export function FunnelHomePage() {
 
   const handleEnterMainSystem = useCallback(
     (featureLabel: string) => {
+      userInteractionVersionRef.current += 1;
+      needsGestureRearmRef.current = false;
+      const peakStep = session
+        ? resolvePeakCommitmentStep(session, modalMaxStepRef.current)
+        : null;
+      const targetStep: CommitmentStep = peakStep || 'ownership_setup';
       setTriggeredFeature(featureLabel);
-      setModalInitialStep('ownership_setup');
+      setModalInitialStep(targetStep);
+      setModalCurrentStep(targetStep);
+      setModalMaxStep((prev) => pickHighestCommitmentStep(prev, targetStep) || targetStep);
       setModalInitialExitView('none');
-      pushHistoryStep('modal');
+      modalOpenRef.current = true;
       setModalOpen(true);
+      armHistoryGuard(false);
     },
-    [pushHistoryStep]
+    [armHistoryGuard, session]
   );
 
   const handleUiBackFromBlueprint = () => {
-    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
-    if (curState === 'preview_ready') {
-      window.history.back();
-      return;
-    }
+    userInteractionVersionRef.current += 1;
+    setBuildingPreview(false);
     setCameBackFromBlueprint(true);
     setStage('scoping');
   };
 
   const handleUiBackFromScoping = () => {
-    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
-    if (curState === 'scoping') {
-      window.history.back();
-      return;
-    }
+    userInteractionVersionRef.current += 1;
     setCameBackFromBlueprint(false);
     if (!session || (session.turnCount === 0 && !session.hasPreview)) {
       activeFlowTokenRef.current += 1;
       pendingSessionPromiseRef.current = null;
       saveCurrentSessionId(null);
+      clearLocalFunnelState();
       setSession(null);
       setMessages([]);
     }
@@ -582,14 +879,45 @@ export function FunnelHomePage() {
   };
 
   const handleUiCloseModal = () => {
-    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
-    if (curState === 'modal') {
-      window.history.back();
-      return;
-    }
+    userInteractionVersionRef.current += 1;
     writeActiveModalSnapshot(null);
     setModalOpen(false);
   };
+
+  const registerModalBackHandler = useCallback((fn: (() => void) | null) => {
+    modalBackHandlerRef.current = fn;
+  }, []);
+
+  const handleModalStepChange = useCallback(
+    (step: CommitmentStep, maxStep: CommitmentStep) => {
+      userInteractionVersionRef.current += 1;
+      const nextMax =
+        pickHighestCommitmentStep(modalMaxStepRef.current, maxStep) || maxStep;
+      modalMaxStepRef.current = nextMax;
+      setModalCurrentStep(step);
+      setModalMaxStep(nextMax);
+
+      const curSession = sessionRef.current;
+      if (
+        curSession &&
+        !curSession.id.startsWith('pending_') &&
+        curSession.paymentStatus !== 'paid' &&
+        curSession.paymentStatus !== 'proof_uploaded'
+      ) {
+        writeLocalFunnelState({
+          session: curSession,
+          messages: messagesRef.current,
+          stage: stageRef.current,
+          modalOpen: modalOpenRef.current,
+          currentStep: step,
+          maxVisitedStep: nextMax,
+          triggeredFeature: triggeredFeatureRef.current,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+    []
+  );
 
   return (
     <div
@@ -609,6 +937,7 @@ export function FunnelHomePage() {
         <PresetEntryStage
           config={config}
           savedStep4={savedStep4}
+          paidProjects={paidProjects}
           activeSession={session && (session.turnCount > 0 || session.hasPreview) ? session : null}
           onSelectPreset={handleSelectPreset}
           onContinueActiveProject={handleContinueActiveProject}
@@ -650,6 +979,8 @@ export function FunnelHomePage() {
           initialStep={modalInitialStep}
           initialExitView={modalInitialExitView}
           triggeredFeature={triggeredFeature}
+          registerBackHandler={registerModalBackHandler}
+          onStepChange={handleModalStepChange}
           onClose={handleUiCloseModal}
           onSessionUpdated={(updated) =>
             setSession((prev) =>

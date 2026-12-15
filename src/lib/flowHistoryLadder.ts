@@ -1,10 +1,4 @@
-export interface FlowLadderState {
-  enterLineFlow: true;
-  step: string;
-  depth: number;
-  exitPromptLock?: boolean;
-  totalLadderDepth?: number;
-}
+import type { CommitmentStep, ProjectSessionDTO } from '../types';
 
 export const STAGE4_STEP_DEPTH_MAP: Record<string, number> = {
   ownership_setup: 1,
@@ -31,131 +25,70 @@ export const STAGE4_ORDERED_STEPS = [
   'final_commitment',
 ] as const;
 
-export interface FlowLadderEntry {
-  state: FlowLadderState;
+export function getCommitmentStepRank(step?: string | null): number {
+  if (!step) return 0;
+  return STAGE4_STEP_DEPTH_MAP[step] ?? 0;
 }
 
-function getBasePathname(): string {
-  if (typeof window === 'undefined') return '/';
-  return `${window.location.pathname}${window.location.search}`;
-}
+export function pickHighestCommitmentStep(
+  ...steps: Array<string | null | undefined>
+): CommitmentStep | null {
+  let bestStep: CommitmentStep | null = null;
+  let bestRank = 0;
 
-export function seedFlowHistoryLadder(entries: FlowLadderEntry[]): void {
-  if (typeof window === 'undefined' || !window.history || entries.length === 0) return;
-  try {
-    const baseUrl = getBasePathname();
-    const total = entries.length;
-    entries.forEach((entry, index) => {
-      const stateWithMeta: FlowLadderState = {
-        ...entry.state,
-        totalLadderDepth: index + 1,
-      };
-      if (index === 0 && window.history.state?.enterLineFlow) {
-        window.history.replaceState(stateWithMeta, '', baseUrl);
-      } else {
-        window.history.pushState(stateWithMeta, '', baseUrl);
-      }
-    });
-    // Ensure top entry carries accurate totalLadderDepth
-    const last = entries[entries.length - 1];
-    window.history.replaceState(
-      {
-        ...last.state,
-        totalLadderDepth: total,
-      },
-      '',
-      baseUrl
-    );
-  } catch {
-    // Ignore history API restrictions
-  }
-}
-
-export function pushFlowHistoryStep(state: Omit<FlowLadderState, 'totalLadderDepth'>): void {
-  if (typeof window === 'undefined' || !window.history) return;
-  try {
-    const prevDepth = Number(window.history.state?.totalLadderDepth) || 0;
-    window.history.pushState(
-      {
-        ...state,
-        totalLadderDepth: prevDepth + 1,
-      },
-      '',
-      getBasePathname()
-    );
-  } catch {
-    // Ignore
-  }
-}
-
-export function popFlowHistorySilently(steps: number = 1): void {
-  if (typeof window === 'undefined' || !window.history || steps <= 0) return;
-  try {
-    window.history.go(-steps);
-  } catch {
-    // Ignore
-  }
-}
-
-export function ensureCushionAtBase(
-  fallbackState: Omit<FlowLadderState, 'totalLadderDepth'>,
-  _unused?: unknown,
-  ladder?: FlowLadderEntry[]
-): void {
-  if (typeof window === 'undefined' || !window.history) return;
-  try {
-    if (!window.history.state?.enterLineFlow) {
-      if (ladder && ladder.length > 0) {
-        seedFlowHistoryLadder(ladder);
-      } else {
-        window.history.pushState(
-          {
-            ...fallbackState,
-            totalLadderDepth: 1,
-          },
-          '',
-          getBasePathname()
-        );
-      }
+  for (const rawStep of steps) {
+    if (!rawStep) continue;
+    const rank = getCommitmentStepRank(rawStep);
+    if (rank <= 0) continue;
+    const normalized: CommitmentStep =
+      rawStep === 'workspace_verifying'
+        ? 'workspace_confirm'
+        : (rawStep as CommitmentStep);
+    const effectiveRank = getCommitmentStepRank(normalized);
+    if (effectiveRank >= bestRank) {
+      bestRank = effectiveRank;
+      bestStep = normalized;
     }
-  } catch {
-    // Ignore
   }
+
+  return bestStep;
 }
 
-export function unwindFlowHistoryToBase(): void {
-  if (typeof window === 'undefined' || !window.history) return;
-  try {
-    const depth = Number(window.history.state?.totalLadderDepth) || 0;
-    if (depth > 0) {
-      window.history.go(-depth);
-    }
-  } catch {
-    // Ignore
-  }
-}
+export function resolvePeakCommitmentStep(
+  session: Pick<
+    ProjectSessionDTO,
+    | 'funnelStep'
+    | 'maxVisitedStep'
+    | 'ownershipMode'
+    | 'ownerName'
+    | 'notifContact'
+    | 'launchTimeline'
+    | 'budgetRange'
+  >,
+  snapshotMaxStep?: string | null
+): CommitmentStep | null {
+  const hasOwner = Boolean(session.ownerName?.trim());
+  const hasNotif = Boolean(session.notifContact?.trim());
+  const hasTimeline = Boolean(session.launchTimeline?.trim());
+  const hasBudget = Boolean(session.budgetRange?.trim());
 
-export function unwindFlowHistoryToBaseAsync(): Promise<void> {
-  if (typeof window === 'undefined' || !window.history) return Promise.resolve();
-  try {
-    const depth = Number(window.history.state?.totalLadderDepth) || 0;
-    if (depth <= 0) return Promise.resolve();
-
-    return new Promise((resolve) => {
-      let settled = false;
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        window.removeEventListener('popstate', done);
-        if (timer !== null) clearTimeout(timer);
-        resolve();
-      };
-      timer = setTimeout(done, 120);
-      window.addEventListener('popstate', done, { once: true });
-      window.history.go(-depth);
-    });
-  } catch {
-    return Promise.resolve();
+  let inferredStep: CommitmentStep | null = null;
+  if (hasOwner && hasNotif && hasTimeline && hasBudget) {
+    inferredStep = 'final_commitment';
+  } else if (hasOwner && hasNotif && hasTimeline) {
+    inferredStep = 'budget_select';
+  } else if (hasOwner && hasNotif) {
+    inferredStep = 'launch_timeline';
+  } else if (hasOwner) {
+    inferredStep = 'notif_select';
+  } else if (session.ownershipMode) {
+    inferredStep = 'workspace_entry';
   }
+
+  return pickHighestCommitmentStep(
+    session.maxVisitedStep,
+    session.funnelStep,
+    snapshotMaxStep,
+    inferredStep
+  );
 }

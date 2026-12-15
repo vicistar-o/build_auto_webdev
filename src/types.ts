@@ -231,6 +231,25 @@ export interface SavedStep4Progress {
   notifDisplay: string;
   launchTimeline?: string;
   budgetRange?: string;
-  step: 'final_commitment';
+  step: CommitmentStep;
+  maxVisitedStep?: CommitmentStep;
   timestamp: number;
+}
+
+export interface SavedPaidProject {
+  id: string;
+  slug: string;
+  referenceCode: string;
+  projectTitle: string;
+  ownerName: string;
+  projectType: ProjectType;
+  paymentStatus: 'paid' | 'proof_uploaded';
+  paymentCurrency: string;
+  paymentAmount: number;
+  amountNgn: number;
+  budgetRange: string;
+  launchTimeline: string;
+  stage1Published: boolean;
+  paidAt: string | null;
+  updatedAt: string;
 }

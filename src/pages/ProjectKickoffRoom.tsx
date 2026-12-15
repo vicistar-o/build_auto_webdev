@@ -1,17 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   FileCheck2,
   MessageSquare,
+  Receipt,
   ShieldCheck,
 } from 'lucide-react';
 import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
-import { fetchSession } from '../lib/api';
+import { fetchSession, savePaidProject } from '../lib/api';
 import { formatMoney } from '../lib/stage4Pricing';
+import {
+  buildPaidWhatsAppUrl,
+  generateReceiptPng,
+  shareOrDownloadReceiptToWhatsApp,
+  triggerReceiptDownload,
+} from '../lib/receiptCard';
 import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas';
 
 export function ProjectKickoffRoom() {
@@ -20,6 +29,12 @@ export function ProjectKickoffRoom() {
   const [config, setConfig] = useState<PublicPlatformConfig | null>(null);
   const [activeTab, setActiveTab] = useState<'spec' | 'preview'>('spec');
   const [error, setError] = useState('');
+  const [receiptPreview, setReceiptPreview] = useState<{
+    dataUrl: string;
+    filename: string;
+  } | null>(null);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
 
   useEffect(() => {
     if (!slug) return;
@@ -29,6 +44,12 @@ export function ProjectKickoffRoom() {
         if (!active) return;
         setSession(res.session);
         setConfig(res.config);
+        if (
+          res.session.paymentStatus === 'paid' ||
+          res.session.paymentStatus === 'proof_uploaded'
+        ) {
+          savePaidProject(res.session);
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Project not found');
@@ -37,6 +58,22 @@ export function ProjectKickoffRoom() {
       active = false;
     };
   }, [slug]);
+
+  useEffect(() => {
+    if (!session || !config) return;
+    let active = true;
+    generateReceiptPng(session, config)
+      .then((res) => {
+        if (!active) return;
+        setReceiptPreview({ dataUrl: res.dataUrl, filename: res.filename });
+      })
+      .catch(() => {
+        // Non-fatal: buttons still generate/open WhatsApp cleanly
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, config]);
 
   const lightCanvasStyle: React.CSSProperties = {
     minHeight: '100dvh',
@@ -91,14 +128,42 @@ export function ProjectKickoffRoom() {
     session.paymentAmount > 0 ? session.paymentAmount : session.amountNgn || config.commitmentFee;
   const formattedFee = formatMoney(displayAmount, displayCurrency);
   const projectTitle = session.projectTitle || session.extractedSpec.businessName || 'Your System';
-  const waMsg = `Hello ${config.leadEngineerName.split(' ')[0]}, I completed the ${formattedFee} Stage-1 setup for ${projectTitle} (Ref: #${session.referenceCode}). Ready to align on my working Stage-1 build.`;
-  const waUrl = `https://wa.me/${config.adminWhatsapp}?text=${encodeURIComponent(waMsg)}`;
+  const waUrl = buildPaidWhatsAppUrl(session, config);
+
+  async function handleShareReceiptToWhatsApp() {
+    if (!session || !config || sharingBusy) return;
+    setSharingBusy(true);
+    setShareFeedback('');
+    try {
+      const outcome = await shareOrDownloadReceiptToWhatsApp(session, config);
+      if (outcome === 'downloaded_and_opened') {
+        setShareFeedback('Official Receipt PNG downloaded and WhatsApp opened.');
+      } else {
+        setShareFeedback('Receipt ready to send.');
+      }
+    } catch {
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setSharingBusy(false);
+    }
+  }
+
+  async function handleDownloadReceipt() {
+    if (!session || !config) return;
+    if (receiptPreview) {
+      triggerReceiptDownload(receiptPreview.dataUrl, receiptPreview.filename);
+      return;
+    }
+    const generated = await generateReceiptPng(session, config);
+    setReceiptPreview({ dataUrl: generated.dataUrl, filename: generated.filename });
+    triggerReceiptDownload(generated.dataUrl, generated.filename);
+  }
 
   return (
     <div style={lightCanvasStyle}>
-      <div className="main-container" style={{ paddingTop: 16 }}>
+      <div className="main-container" style={{ paddingTop: 16, paddingBottom: 36 }}>
         {/* Aliax Light Studio Floating Pill Header */}
-        <header className="entry-topbar-pill" style={{ marginBottom: 18 }}>
+        <header className="entry-topbar-pill" style={{ marginBottom: 14 }}>
           <Link to="/" className="entry-brand-lockup" style={{ textDecoration: 'none', color: 'inherit' }}>
             <div className="entry-logo-slot">
               <img
@@ -135,6 +200,39 @@ export function ProjectKickoffRoom() {
             <span>CAC {config.cacNumber}</span>
           </span>
         </header>
+
+        {/* Top Navigation Back to Home / New Project */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 12,
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <Link
+            id="back-to-home-link"
+            to="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 13,
+              fontWeight: 700,
+              color: '#052617',
+              textDecoration: 'none',
+              padding: '7px 12px',
+              borderRadius: 999,
+              background: '#ffffff',
+              border: '1px solid rgba(5, 38, 23, 0.14)',
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Back to Home / New Project</span>
+          </Link>
+        </div>
 
         {/* Primary Light Studio Kickoff Card with #052617 Forest Header Accent */}
         <div
@@ -176,7 +274,7 @@ export function ProjectKickoffRoom() {
               <CheckCircle2 size={14} />
               <span>
                 {session.paymentStatus === 'paid'
-                  ? `${formattedFee} Stage-1 Setup Confirmed`
+                  ? `${formattedFee} Setup Deposit Confirmed`
                   : `${formattedFee} Transfer Receipt Received`}
               </span>
             </span>
@@ -198,8 +296,128 @@ export function ProjectKickoffRoom() {
               {projectTitle} · Engineering Kickoff Room
             </h1>
             <p style={{ margin: 0, fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
-              100% of your <strong>{formattedFee}</strong> Stage-1 setup fee is credited toward full project deployment.
+              100% of your <strong>{formattedFee}</strong> setup deposit is credited toward your main project fee.
             </p>
+
+            {/* Immediate Direct WhatsApp Action Block */}
+            <div
+              style={{
+                marginTop: 16,
+                padding: 14,
+                borderRadius: 14,
+                background: '#ecfdf5',
+                border: '1px solid rgba(5, 150, 105, 0.26)',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  id="share-receipt-whatsapp-btn"
+                  type="button"
+                  onClick={handleShareReceiptToWhatsApp}
+                  disabled={sharingBusy}
+                  className="btn"
+                  style={{
+                    width: '100%',
+                    background: '#00c46a',
+                    color: '#052617',
+                    fontWeight: 800,
+                    boxShadow: '0 8px 20px rgba(0, 196, 106, 0.24)',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <MessageSquare size={18} />
+                  <span>
+                    {sharingBusy
+                      ? 'Preparing Official Receipt...'
+                      : 'Send Receipt & Message Engineer on WhatsApp'}
+                  </span>
+                  <ArrowRight size={17} />
+                </button>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <a
+                    id="priority-whatsapp-btn"
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-outline"
+                    style={{
+                      flex: '1 1 200px',
+                      background: '#ffffff',
+                      color: '#052617',
+                      borderColor: 'rgba(5, 38, 23, 0.18)',
+                      fontWeight: 700,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <MessageSquare size={16} />
+                    <span>Open WhatsApp Chat Directly</span>
+                  </a>
+
+                  <button
+                    id="download-receipt-png-btn"
+                    type="button"
+                    onClick={handleDownloadReceipt}
+                    className="btn btn-outline"
+                    style={{
+                      flex: '1 1 200px',
+                      background: '#ffffff',
+                      color: '#052617',
+                      borderColor: 'rgba(5, 38, 23, 0.18)',
+                      fontWeight: 700,
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Download size={16} />
+                    <span>Download Official Receipt (PNG)</span>
+                  </button>
+                </div>
+
+                {shareFeedback && (
+                  <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#047857' }}>
+                    {shareFeedback}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Live Clickable Sample Preview Block */}
+            {session.stage1Published && (
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: 14,
+                  borderRadius: 14,
+                  background: '#f5faf7',
+                  border: '1px solid rgba(5, 38, 23, 0.12)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                }}
+              >
+                <div style={{ fontSize: 13, color: '#052617' }}>
+                  <strong style={{ display: 'block' }}>Your Clickable Sample Preview Is Ready</strong>
+                  <span style={{ color: '#475569', fontSize: 12 }}>
+                    Test the live interactive build prepared by your Senior Engineer.
+                  </span>
+                </div>
+                <Link
+                  id="open-sample-preview-btn"
+                  to={`/stage1/${session.slug}`}
+                  className="btn"
+                  style={{
+                    background: '#00c46a',
+                    color: '#052617',
+                    fontWeight: 800,
+                  }}
+                >
+                  <ExternalLink size={16} />
+                  <span>Open Your Sample Preview</span>
+                </Link>
+              </div>
+            )}
 
             {/* Client Project Dossier Grid */}
             <div
@@ -220,7 +438,7 @@ export function ProjectKickoffRoom() {
                 <strong style={{ color: '#052617' }}>{session.ownerName || 'Confirmed Client'}</strong>
               </div>
               <div>
-                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Assigned Senior Expert</span>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Assigned Senior Engineer</span>
                 <strong style={{ color: '#052617' }}>{config.leadEngineerName}</strong>
               </div>
               <div>
@@ -230,12 +448,12 @@ export function ProjectKickoffRoom() {
                 </strong>
               </div>
               <div>
-                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Paid Setup Credit</span>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Paid Setup Deposit</span>
                 <strong className="mono" style={{ color: '#059669' }}>{formattedFee}</strong>
               </div>
               {session.budgetRange && (
                 <div>
-                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Target Budget Range</span>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Project Budget</span>
                   <strong style={{ color: '#052617' }}>{session.budgetRange}</strong>
                 </div>
               )}
@@ -246,58 +464,69 @@ export function ProjectKickoffRoom() {
                 </div>
               )}
             </div>
-
-            <div style={{ marginTop: 18, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              <a
-                id="priority-whatsapp-btn"
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn"
-                style={{
-                  flex: '1 1 250px',
-                  background: '#00c46a',
-                  color: '#052617',
-                  fontWeight: 800,
-                  boxShadow: '0 8px 20px rgba(0, 196, 106, 0.22)',
-                }}
-              >
-                <MessageSquare size={18} />
-                <span>Open Priority WhatsApp With {config.leadEngineerName.split(' ')[0]}</span>
-                <ArrowRight size={17} />
-              </a>
-
-              {session.stage1Published && (
-                <Link
-                  id="open-stage1-prototype-btn"
-                  to={`/stage1/${session.slug}`}
-                  className="btn"
-                  style={{
-                    background: '#052617',
-                    color: '#ffffff',
-                    fontWeight: 700,
-                  }}
-                >
-                  <ExternalLink size={17} />
-                  <span>Open Live Stage-1 Working Build</span>
-                </Link>
-              )}
-
-              <Link
-                id="start-new-project-btn"
-                to="/?new=1"
-                className="btn btn-outline"
-                style={{
-                  background: '#ffffff',
-                  color: '#052617',
-                  borderColor: 'rgba(5, 38, 23, 0.2)',
-                }}
-              >
-                <span>Scope Another Project</span>
-              </Link>
-            </div>
           </div>
         </div>
+
+        {/* Official Receipt Preview Card */}
+        {receiptPreview && (
+          <div style={{ ...lightCardStyle, marginBottom: 16 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Receipt size={18} color="#059669" />
+                <strong style={{ fontSize: 15, color: '#052617' }}>
+                  Official Payment Receipt Preview
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadReceipt}
+                className="btn btn-outline"
+                style={{
+                  padding: '6px 12px',
+                  fontSize: 12,
+                  background: '#ffffff',
+                  color: '#052617',
+                  borderColor: 'rgba(5, 38, 23, 0.18)',
+                }}
+              >
+                <Download size={14} />
+                <span>Save PNG</span>
+              </button>
+            </div>
+            <div
+              style={{
+                borderRadius: 14,
+                overflow: 'hidden',
+                border: '1px solid rgba(5, 38, 23, 0.10)',
+                background: '#f5faf7',
+                display: 'flex',
+                justifyContent: 'center',
+                padding: 10,
+              }}
+            >
+              <img
+                src={receiptPreview.dataUrl}
+                alt={`Official Payment Receipt for ${projectTitle}`}
+                style={{
+                  width: '100%',
+                  maxWidth: 420,
+                  height: 'auto',
+                  borderRadius: 10,
+                  display: 'block',
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         <div style={{ ...lightCardStyle, marginBottom: 16, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
           <Clock size={20} color="#059669" style={{ flexShrink: 0, marginTop: 2 }} />
@@ -305,7 +534,7 @@ export function ProjectKickoffRoom() {
             <strong style={{ color: '#052617', display: 'block', marginBottom: 2 }}>
               What happens in the next 24 hours:
             </strong>
-            Your Senior Expert already has your complete requirements and front preview below, so you do not need to type any specification yourself. Your testable Stage-1 working system link will be sent directly to{' '}
+            Your Senior Engineer already has your complete requirements and interactive blueprint below, so you do not need to type any specification yourself. Your clickable sample preview link will be sent directly to{' '}
             <strong className="mono" style={{ color: '#052617' }}>
               {session.notifDisplay || session.notifContact}
             </strong>
@@ -329,7 +558,7 @@ export function ProjectKickoffRoom() {
             className={`tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
             onClick={() => setActiveTab('preview')}
           >
-            Saved Front Preview
+            Interactive Blueprint
           </button>
         </div>
 
@@ -411,14 +640,14 @@ export function ProjectKickoffRoom() {
             ) : session.previewHtml ? (
               <iframe
                 id="kickoff-saved-preview-iframe"
-                title="Saved Front Preview"
+                title="Saved Interactive Blueprint"
                 sandbox="allow-scripts"
                 srcDoc={session.previewHtml}
                 style={{ width: '100%', height: 520, border: 'none', borderRadius: 12 }}
               />
             ) : (
               <p style={{ padding: 20, textAlign: 'center', color: '#475569' }}>
-                Front preview snapshot unavailable.
+                Interactive blueprint snapshot unavailable.
               </p>
             )}
           </div>

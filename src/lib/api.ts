@@ -6,13 +6,28 @@ import type {
   ProjectSessionDTO,
   ProjectType,
   PublicPlatformConfig,
+  SavedPaidProject,
   SavedStep4Progress,
   ScopingMessageDTO,
 } from '../types';
+import { getCommitmentStepRank } from './flowHistoryLadder';
 
 const STORAGE_CURRENT_SESSION_KEY = 'aliax_funnel_current_session_id';
 const STORAGE_STEP4_PROGRESS_KEY = 'aliax_funnel_step4_progress';
 const STORAGE_ACTIVE_MODAL_KEY = 'aliax_funnel_active_modal';
+export const STORAGE_LOCAL_FUNNEL_STATE_KEY = 'aliax_funnel_local_state';
+export const STORAGE_PAID_PROJECTS_KEY = 'aliax_funnel_paid_projects';
+
+export interface LocalFunnelSnapshot {
+  session: ProjectSessionDTO;
+  messages: ScopingMessageDTO[];
+  stage: 'entry' | 'scoping' | 'building_preview' | 'preview_ready';
+  modalOpen: boolean;
+  currentStep: CommitmentStep;
+  maxVisitedStep: CommitmentStep;
+  triggeredFeature: string;
+  updatedAt: number;
+}
 
 export interface ActiveModalSessionSnapshot {
   sessionId: string;
@@ -63,7 +78,7 @@ export function readStep4Progress(): SavedStep4Progress | null {
     const raw = window.localStorage.getItem(STORAGE_STEP4_PROGRESS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedStep4Progress;
-    if (parsed && parsed.sessionId && parsed.step === 'final_commitment') {
+    if (parsed && parsed.sessionId && getCommitmentStepRank(parsed.step) > 0) {
       return parsed;
     }
     return null;
@@ -80,12 +95,65 @@ export function clearStep4Progress(): void {
   }
 }
 
+export function readPaidProjects(): SavedPaidProject[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PAID_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedPaidProject =>
+        Boolean(item && typeof item === 'object' && typeof item.id === 'string' && item.id)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function savePaidProject(session: ProjectSessionDTO): SavedPaidProject[] {
+  const entry: SavedPaidProject = {
+    id: session.id,
+    slug: session.slug,
+    referenceCode: session.referenceCode,
+    projectTitle: session.projectTitle,
+    ownerName: session.ownerName,
+    projectType: session.projectType,
+    paymentStatus: session.paymentStatus === 'proof_uploaded' ? 'proof_uploaded' : 'paid',
+    paymentCurrency: session.paymentCurrency,
+    paymentAmount: session.paymentAmount,
+    amountNgn: session.amountNgn,
+    budgetRange: session.budgetRange,
+    launchTimeline: session.launchTimeline,
+    stage1Published: session.stage1Published,
+    paidAt: session.paidAt,
+    updatedAt: session.updatedAt,
+  };
+  const existing = readPaidProjects().filter((item) => item.id !== session.id);
+  const next = [entry, ...existing].slice(0, 10);
+  try {
+    window.localStorage.setItem(STORAGE_PAID_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+export function removePaidProject(sessionId: string): SavedPaidProject[] {
+  const next = readPaidProjects().filter((item) => item.id !== sessionId);
+  try {
+    window.localStorage.setItem(STORAGE_PAID_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
 export function writeActiveModalSnapshot(snapshot: ActiveModalSessionSnapshot | null): void {
   try {
     if (!snapshot || !snapshot.modalOpen) {
-      window.sessionStorage.removeItem(STORAGE_ACTIVE_MODAL_KEY);
+      window.localStorage.removeItem(STORAGE_ACTIVE_MODAL_KEY);
     } else {
-      window.sessionStorage.setItem(STORAGE_ACTIVE_MODAL_KEY, JSON.stringify(snapshot));
+      window.localStorage.setItem(STORAGE_ACTIVE_MODAL_KEY, JSON.stringify(snapshot));
     }
   } catch {
     // Ignore
@@ -94,7 +162,7 @@ export function writeActiveModalSnapshot(snapshot: ActiveModalSessionSnapshot | 
 
 export function readActiveModalSnapshot(): ActiveModalSessionSnapshot | null {
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_ACTIVE_MODAL_KEY);
+    const raw = window.localStorage.getItem(STORAGE_ACTIVE_MODAL_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveModalSessionSnapshot;
     if (!parsed || typeof parsed !== 'object' || !parsed.sessionId) return null;
@@ -105,6 +173,51 @@ export function readActiveModalSnapshot(): ActiveModalSessionSnapshot | null {
   } catch {
     return null;
   }
+}
+
+export function readLocalFunnelState(): LocalFunnelSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_LOCAL_FUNNEL_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalFunnelSnapshot;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.session ||
+      typeof parsed.session.id !== 'string' ||
+      !parsed.session.id
+    ) {
+      return null;
+    }
+    if (parsed.currentStep === 'workspace_verifying') {
+      parsed.currentStep = parsed.session.ownerName ? 'workspace_confirm' : 'workspace_entry';
+    }
+    if (parsed.maxVisitedStep === 'workspace_verifying') {
+      parsed.maxVisitedStep = 'workspace_confirm';
+    }
+    if (!Array.isArray(parsed.messages)) {
+      parsed.messages = [];
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLocalFunnelState(snapshot: LocalFunnelSnapshot | null): void {
+  try {
+    if (!snapshot) {
+      window.localStorage.removeItem(STORAGE_LOCAL_FUNNEL_STATE_KEY);
+    } else {
+      window.localStorage.setItem(STORAGE_LOCAL_FUNNEL_STATE_KEY, JSON.stringify(snapshot));
+    }
+  } catch {
+    // Ignore storage quota / privacy blocks
+  }
+}
+
+export function clearLocalFunnelState(): void {
+  writeLocalFunnelState(null);
 }
 
 async function apiFetch<T>(url: string, init?: Parameters<typeof fetch>[1]): Promise<T> {

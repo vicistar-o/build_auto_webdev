@@ -1432,4 +1432,54 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(ngnFallback.currency).toBe('NGN');
     expect(ngnFallback.amount).toBe(5000);
   });
+
+  it('never downgrades maxVisitedStep when an earlier funnelStep is sent after final_commitment, and returns official adminWhatsapp in /api/config', async () => {
+    const configRes = await callWorker('/api/config');
+    expect(configRes.status).toBe(200);
+    const { config } = (await configRes.json()) as { config: { adminWhatsapp: string } };
+    expect(config.adminWhatsapp).toBe('2347081912104');
+
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Peak Monotonicity Test' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    const peakRes = await callWorker(`/api/sessions/${session.id}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownershipMode: 'managed_business_ownership',
+        ownerName: 'Chidi Nwosu',
+        notifMethod: 'whatsapp',
+        notifContact: '+234 803 111 2222',
+        launchTimeline: 'Within 2 weeks',
+        budgetRange: '₦250k – ₦450k',
+        funnelStep: 'final_commitment',
+        maxVisitedStep: 'final_commitment',
+      }),
+    });
+    expect(peakRes.status).toBe(200);
+    const peakData = (await peakRes.json()) as {
+      session: { funnelStep: string; maxVisitedStep: string };
+    };
+    expect(peakData.session.maxVisitedStep).toBe('final_commitment');
+
+    const downgradeRes = await callWorker(`/api/sessions/${session.id}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        funnelStep: 'ownership_setup',
+        maxVisitedStep: 'workspace_entry',
+      }),
+    });
+    expect(downgradeRes.status).toBe(200);
+    const downgradedData = (await downgradeRes.json()) as {
+      session: { funnelStep: string; maxVisitedStep: string };
+    };
+    expect(downgradedData.session.funnelStep).toBe('ownership_setup');
+    expect(downgradedData.session.maxVisitedStep).toBe('final_commitment');
+  });
 });

@@ -480,6 +480,35 @@ export default {
           .trim()
           .slice(0, 120);
 
+        const FUNNEL_STEP_RANK: Record<string, number> = {
+          entry: 1,
+          scoping: 2,
+          preview_ready: 3,
+          ownership_setup: 4,
+          workspace_entry: 5,
+          workspace_verifying: 6,
+          workspace_confirm: 7,
+          notif_select: 8,
+          notif_input: 9,
+          notif_confirm: 10,
+          launch_timeline: 11,
+          budget_select: 12,
+          final_commitment: 13,
+          paid: 14,
+          paid_kickoff: 14,
+        };
+
+        let nextMaxVisitedStep = session.max_visited_step || 'entry';
+        let bestMaxRank = FUNNEL_STEP_RANK[nextMaxVisitedStep] ?? 0;
+        for (const candidate of [session.max_visited_step, body.maxVisitedStep, body.funnelStep]) {
+          if (!candidate) continue;
+          const candidateRank = FUNNEL_STEP_RANK[candidate] ?? 0;
+          if (candidateRank > bestMaxRank) {
+            bestMaxRank = candidateRank;
+            nextMaxVisitedStep = candidate;
+          }
+        }
+
         await env.DB.prepare(
           `UPDATE project_sessions
            SET triggered_feature = ?,
@@ -512,7 +541,7 @@ export default {
             nextDerivedEmail,
             body.contactCaptured || session.contact_captured ? 1 : 0,
             body.funnelStep ?? session.funnel_step,
-            body.maxVisitedStep ?? session.max_visited_step,
+            nextMaxVisitedStep,
             nextLaunchTimeline,
             nextBudgetRange,
             body.audioQualified || session.audio_qualified ? 1 : 0,
@@ -1283,7 +1312,7 @@ export default {
                   : 0
                 : current.simulated_failure_enabled,
               (body.audio_url ?? current.audio_url).trim() || '/audio/final-cta.mp3',
-              normalizeWaPhone(body.admin_whatsapp ?? current.admin_whatsapp) || '2349037430356',
+              normalizeWaPhone(body.admin_whatsapp ?? current.admin_whatsapp) || '2347081912104',
               (body.lead_engineer_name ?? current.lead_engineer_name).trim(),
               (body.company_name ?? current.company_name).trim(),
               (body.cac_number ?? current.cac_number).trim(),

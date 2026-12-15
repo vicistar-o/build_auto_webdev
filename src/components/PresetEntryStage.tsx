@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowRight,
@@ -7,6 +8,7 @@ import {
   FileCheck2,
   Globe,
   Layers,
+  MessageCircle,
   RotateCcw,
   ShieldCheck,
   Smartphone,
@@ -16,13 +18,16 @@ import type {
   ProjectSessionDTO,
   ProjectType,
   PublicPlatformConfig,
+  SavedPaidProject,
   SavedStep4Progress,
 } from '../types';
+import { formatMoney } from '../lib/stage4Pricing';
 
 interface PresetEntryStageProps {
   config: PublicPlatformConfig;
   loading?: boolean;
   savedStep4: SavedStep4Progress | null;
+  paidProjects?: SavedPaidProject[];
   activeSession?: ProjectSessionDTO | null;
   onSelectPreset: (projectType: ProjectType) => void;
   onContinueActiveProject?: () => void;
@@ -37,6 +42,30 @@ function getFriendlyProjectType(projectType: ProjectType): string {
   return 'Website + Mobile App';
 }
 
+function buildPaidWhatsAppLink(project: SavedPaidProject, config: PublicPlatformConfig): string {
+  const digits = (config.adminWhatsapp || '2347081912104').replace(/\D/g, '') || '2347081912104';
+  const amountText = formatMoney(
+    project.paymentAmount || project.amountNgn || config.commitmentFee,
+    project.paymentCurrency || 'NGN'
+  );
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://build.aliax.xyz';
+  const kickoffUrl = `${origin}/project/${project.slug}`;
+  const statusLine =
+    project.paymentStatus === 'proof_uploaded'
+      ? 'Transfer Receipt Submitted'
+      : 'Paid';
+  const leadFirstName = (config.leadEngineerName || 'Victor').trim().split(/\s+/)[0] || 'Victor';
+  const message = [
+    `Hello ${leadFirstName},`,
+    `I am checking in on my active Aliax project.`,
+    `Ref: #${project.referenceCode}`,
+    `Project: ${project.projectTitle || getFriendlyProjectType(project.projectType)}`,
+    `Setup Deposit: ${amountText} (${statusLine})`,
+    `Project Link: ${kickoffUrl}`,
+  ].join('\n');
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
 const TYPEWRITER_PHRASES = [
   'business website',
   'mobile app',
@@ -49,6 +78,7 @@ export function PresetEntryStage({
   config,
   loading = false,
   savedStep4,
+  paidProjects = [],
   activeSession = null,
   onSelectPreset,
   onContinueActiveProject,
@@ -148,6 +178,14 @@ export function PresetEntryStage({
   const existingTypeLabel = activeSession ? getFriendlyProjectType(activeSession.projectType) : '';
   const requestedTypeLabel = pendingSwitchType ? getFriendlyProjectType(pendingSwitchType) : '';
   const isSameProjectType = Boolean(activeSession && pendingSwitchType === activeSession.projectType);
+  const primaryPaid = paidProjects[0] ?? null;
+  const extraPaid = paidProjects.slice(1);
+  const primaryPaidAmountText = primaryPaid
+    ? formatMoney(
+        primaryPaid.paymentAmount || primaryPaid.amountNgn || config.commitmentFee,
+        primaryPaid.paymentCurrency || 'NGN'
+      )
+    : '';
 
   return (
     <main className="entry-screen anim-stage-enter">
@@ -182,6 +220,75 @@ export function PresetEntryStage({
 
       {/* SECTION 1: Hero + Authority Seal + Typewriter Headline + 3 Selection Cards */}
       <section className="entry-hero-fold">
+        {primaryPaid && (
+          <div className="entry-paid-card anim-step-panel" role="region" aria-label="Active paid project">
+            <div className="entry-paid-header">
+              <div className="entry-paid-status">
+                <span className="entry-paid-dot" aria-hidden="true" />
+                <span>
+                  {primaryPaid.paymentStatus === 'proof_uploaded'
+                    ? 'RECEIPT RECEIVED · VERIFYING'
+                    : 'PAID · ACTIVE PROJECT'}
+                </span>
+              </div>
+              <span className="entry-paid-ref">#{primaryPaid.referenceCode}</span>
+            </div>
+
+            <div className="entry-paid-body">
+              <div className="entry-paid-top-row">
+                <div className="entry-paid-info">
+                  <div className="entry-paid-title">
+                    {primaryPaid.projectTitle || getFriendlyProjectType(primaryPaid.projectType)}
+                  </div>
+                  <div className="entry-paid-subtitle">
+                    {primaryPaid.stage1Published
+                      ? 'Sample preview ready to view'
+                      : 'Senior Engineer assigned · Sample preview in progress'}
+                  </div>
+                </div>
+                <span className="entry-paid-amount-pill">{primaryPaidAmountText} paid</span>
+              </div>
+
+              <div className="entry-paid-actions">
+                <Link
+                  id="inspect-paid-project-btn"
+                  to={`/project/${primaryPaid.slug}`}
+                  className="entry-paid-primary-btn anim-sheen"
+                >
+                  <span>Inspect Project &amp; Receipt</span>
+                  <ArrowRight size={15} strokeWidth={2.4} />
+                </Link>
+
+                <a
+                  id="whatsapp-paid-engineer-btn"
+                  href={buildPaidWhatsAppLink(primaryPaid, config)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="entry-paid-wa-btn"
+                >
+                  <MessageCircle size={15} strokeWidth={2.2} />
+                  <span>WhatsApp Engineer</span>
+                </a>
+              </div>
+
+              {extraPaid.length > 0 && (
+                <div className="entry-paid-extra-list" aria-label="Other paid projects">
+                  {extraPaid.map((project) => (
+                    <Link
+                      key={project.id}
+                      to={`/project/${project.slug}`}
+                      className="entry-paid-extra-pill"
+                    >
+                      #{project.referenceCode} ·{' '}
+                      {project.projectTitle || getFriendlyProjectType(project.projectType)} →
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {savedStep4 && (
           <div className="entry-resume-pill">
             <div className="entry-resume-title">
@@ -239,7 +346,9 @@ export function PresetEntryStage({
             </span>
           </h1>
           <p className="entry-subhead">
-            Tap below to select what you want to build.
+            {paidProjects.length > 0
+              ? 'Want to build another project? Tap below to start a new one.'
+              : 'Tap below to select what you want to build.'}
           </p>
         </div>
 

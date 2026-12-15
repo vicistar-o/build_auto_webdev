@@ -211,7 +211,7 @@ export function AdminDashboard() {
         standard_anchor_fee: Number(configState.standard_anchor_fee) || 25000,
         audio_enabled: Boolean(Number(configState.audio_enabled)),
         text_gate_enabled: Boolean(Number(configState.text_gate_enabled)),
-        admin_whatsapp: String(configState.admin_whatsapp || '2349037430356'),
+        admin_whatsapp: String(configState.admin_whatsapp || '2347081912104'),
         lead_engineer_name: String(configState.lead_engineer_name || 'Victor Ogazie'),
         scoping_model: String(configState.scoping_model || 'google/gemini-2.5-flash-lite'),
         preview_model: String(configState.preview_model || 'google/gemini-2.5-flash-lite'),
@@ -760,7 +760,7 @@ export function AdminDashboard() {
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Admin WhatsApp (234...)</label>
                   <input
                     className="admin-input mono"
-                    value={configState.admin_whatsapp ?? '2349037430356'}
+                    value={configState.admin_whatsapp ?? '2347081912104'}
                     onChange={(e) => setConfigState((p) => ({ ...p, admin_whatsapp: e.target.value }))}
                   />
                 </div>

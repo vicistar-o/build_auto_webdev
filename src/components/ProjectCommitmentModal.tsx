@@ -38,23 +38,15 @@ import {
   initPaymentTransaction,
   logFunnelTelemetry,
   patchFunnelState,
+  saveCurrentSessionId,
+  savePaidProject,
   saveStep4Progress,
   submitExitInquiry,
   uploadPaymentProofFile,
   verifyPaymentTransaction,
   writeActiveModalSnapshot,
 } from '../lib/api';
-import {
-  STAGE4_ORDERED_STEPS,
-  STAGE4_STEP_DEPTH_MAP,
-  ensureCushionAtBase,
-  popFlowHistorySilently,
-  pushFlowHistoryStep,
-  seedFlowHistoryLadder,
-  unwindFlowHistoryToBase,
-  unwindFlowHistoryToBaseAsync,
-  type FlowLadderEntry,
-} from '../lib/flowHistoryLadder';
+import { pickHighestCommitmentStep } from '../lib/flowHistoryLadder';
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
 import {
@@ -109,6 +101,8 @@ interface ProjectCommitmentModalProps {
   triggeredFeature: string;
   onClose: () => void;
   onSessionUpdated: (updated: ProjectSessionDTO) => void;
+  registerBackHandler?: (handler: (() => void) | null) => void;
+  onStepChange?: (step: CommitmentStep, maxVisitedStep: CommitmentStep) => void;
 }
 
 export function ProjectCommitmentModal(props: ProjectCommitmentModalProps) {
@@ -130,6 +124,8 @@ function ProjectCommitmentModalInner({
   triggeredFeature,
   onClose,
   onSessionUpdated,
+  registerBackHandler,
+  onStepChange,
 }: ProjectCommitmentModalProps) {
   const navigate = useNavigate();
 
@@ -148,12 +144,10 @@ function ProjectCommitmentModalInner({
 
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const isForward = navDirection === 'forward';
-  const stepDepthRef = useRef<number>(STAGE4_STEP_DEPTH_MAP[safeInitialStep] || 1);
   const maxVisitedStepRef = useRef<CommitmentStep>(
-    (session.maxVisitedStep as CommitmentStep) || safeInitialStep
+    pickHighestCommitmentStep(session.maxVisitedStep, session.funnelStep, safeInitialStep) ||
+      safeInitialStep
   );
-  const isForceClosingRef = useRef(false);
-  const modalOpenRef = useRef(open);
 
   const visitorCountry = (session.visitorCountry || 'NG').trim().toUpperCase() || 'NG';
   const isNgMarket = visitorCountry === 'NG';
@@ -218,14 +212,11 @@ function ProjectCommitmentModalInner({
   const [inquiryError, setInquiryError] = useState('');
 
   const audioUrl = config.audioUrl || '/audio/final-cta.mp3';
-  const ladderSnapRef = useRef({ ownerName, notifContact });
 
   useEffect(() => {
     currentStepRef.current = currentStep;
     exitViewRef.current = exitView;
-    modalOpenRef.current = open;
-    ladderSnapRef.current = { ownerName, notifContact };
-  }, [currentStep, exitView, open, ownerName, notifContact]);
+  }, [currentStep, exitView]);
 
   useEffect(() => {
     logFunnelTelemetry(session.id, 'opened_commitment_modal', 'engagement', safeInitialStep, {
@@ -295,7 +286,7 @@ function ProjectCommitmentModalInner({
   ]);
 
   useEffect(() => {
-    if (open && currentStep === 'final_commitment' && ownerName && notifContact) {
+    if (open) {
       saveStep4Progress({
         sessionId: session.id,
         slug: session.slug,
@@ -303,13 +294,15 @@ function ProjectCommitmentModalInner({
         ownerName,
         notifMethod,
         notifContact,
-        notifDisplay:
-          notifMethod === 'email'
+        notifDisplay: notifContact
+          ? notifMethod === 'email'
             ? notifContact
-            : formatPhoneDisplay(notifContact, visitorCountry),
+            : formatPhoneDisplay(notifContact, visitorCountry)
+          : '',
         launchTimeline,
         budgetRange,
-        step: 'final_commitment',
+        step: maxVisitedStepRef.current,
+        maxVisitedStep: maxVisitedStepRef.current,
         timestamp: Date.now(),
       });
     }
@@ -361,72 +354,24 @@ function ProjectCommitmentModalInner({
     };
   }, [safePauseAudio]);
 
-  const buildLadderEntries = useCallback((targetStep: NormalCommitmentStep): FlowLadderEntry[] => {
-    const snap = ladderSnapRef.current;
-    const hasWorkspace = Boolean(snap.ownerName.trim());
-    const hasContact = Boolean(snap.notifContact.trim().length >= 5);
-
-    const ordered = STAGE4_ORDERED_STEPS.filter((step) => {
-      if (step === 'workspace_confirm') {
-        return hasWorkspace || targetStep === 'workspace_confirm';
-      }
-      if (step === 'notif_confirm') {
-        return hasContact || targetStep === 'notif_confirm';
-      }
-      return true;
-    }) as NormalCommitmentStep[];
-
-    const effective: NormalCommitmentStep =
-      targetStep === 'workspace_verifying'
-        ? hasWorkspace
-          ? 'workspace_confirm'
-          : 'workspace_entry'
-        : targetStep;
-
-    const idx = ordered.indexOf(effective);
-    const slice = idx >= 0 ? ordered.slice(0, idx + 1) : ordered;
-
-    return [
-      {
-        state: {
-          enterLineFlow: true,
-          exitPromptLock: true,
-          step: 'exit_prompt',
-          depth: 0,
-        },
-      },
-      ...slice.map((s) => ({
-        state: {
-          enterLineFlow: true as const,
-          step: s,
-          depth: STAGE4_STEP_DEPTH_MAP[s] || 1,
-        },
-      })),
-    ];
-  }, []);
-
   useEffect(() => {
     if (!open) return;
-    seedFlowHistoryLadder(buildLadderEntries(safeInitialStep));
-  }, [open, safeInitialStep, buildLadderEntries]);
+    maxVisitedStepRef.current =
+      pickHighestCommitmentStep(maxVisitedStepRef.current, safeInitialStep) || safeInitialStep;
+    onStepChange?.(safeInitialStep, maxVisitedStepRef.current);
+  }, [open, safeInitialStep, onStepChange]);
 
   const advanceToStep = useCallback(
     (nextStep: NormalCommitmentStep) => {
-      const nextDepth = STAGE4_STEP_DEPTH_MAP[nextStep] || stepDepthRef.current + 1;
-      stepDepthRef.current = nextDepth;
-      if (
-        (STAGE4_STEP_DEPTH_MAP[nextStep] || 0) >
-        (STAGE4_STEP_DEPTH_MAP[maxVisitedStepRef.current] || 0)
-      ) {
-        maxVisitedStepRef.current = nextStep;
-      }
+      maxVisitedStepRef.current =
+        pickHighestCommitmentStep(maxVisitedStepRef.current, nextStep) || nextStep;
       setNavDirection('forward');
-      pushFlowHistoryStep({ enterLineFlow: true, step: nextStep, depth: nextDepth });
       currentStepRef.current = nextStep;
       setCurrentStep(nextStep);
+      onStepChange?.(nextStep, maxVisitedStepRef.current);
       logFunnelTelemetry(session.id, `viewed_step_${nextStep}`, 'funnel_step', nextStep);
     },
-    [session.id]
+    [onStepChange, session.id]
   );
 
   const getPreviousStep = useCallback(
@@ -463,13 +408,7 @@ function ProjectCommitmentModalInner({
     triggerHaptic('light');
     writeActiveModalSnapshot(null);
     safePauseAudio();
-    isForceClosingRef.current = true;
-    modalOpenRef.current = false;
-    unwindFlowHistoryToBase();
     onClose();
-    setTimeout(() => {
-      isForceClosingRef.current = false;
-    }, 500);
   }, [onClose, safePauseAudio]);
 
   const handleResumeToFurthestStep = useCallback(() => {
@@ -503,103 +442,53 @@ function ProjectCommitmentModalInner({
       target = ownerName.trim() ? 'workspace_confirm' : 'workspace_entry';
     }
 
-    stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[target] || 1;
     setNavDirection('forward');
-    seedFlowHistoryLadder(buildLadderEntries(target));
     currentStepRef.current = target;
     setCurrentStep(target);
     exitViewRef.current = 'none';
     setExitView('none');
+    onStepChange?.(target, maxVisitedStepRef.current);
   }, [
-    buildLadderEntries,
     budgetRange,
     launchTimeline,
     notifContact,
+    onStepChange,
     ownerName,
     ownershipMode,
     safePauseAudio,
   ]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPopState = () => {
-      safePauseAudio();
-      if (isForceClosingRef.current || !modalOpenRef.current) return;
-
-      if (exitViewRef.current === 'exit_prompt') {
-        handleForceClose();
-        return;
-      }
-      if (exitViewRef.current === 'need_help' || exitViewRef.current === 'inquiry_sent') {
-        handleResumeToFurthestStep();
-        return;
-      }
-
-      const prevStep = getPreviousStep(currentStepRef.current);
-      if (prevStep === 'exit') {
-        ensureCushionAtBase(
-          { enterLineFlow: true, exitPromptLock: true, step: 'exit_prompt', depth: 0 },
-          undefined,
-          [{ state: { enterLineFlow: true, exitPromptLock: true, step: 'exit_prompt', depth: 0 } }]
-        );
-        triggerHaptic('light');
-        exitViewRef.current = 'exit_prompt';
-        setExitView('exit_prompt');
-      } else {
-        setNavDirection('back');
-        stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[prevStep] || 1;
-        currentStepRef.current = prevStep;
-        setCurrentStep(prevStep);
-        ensureCushionAtBase(
-          { enterLineFlow: true, step: prevStep, depth: stepDepthRef.current },
-          undefined,
-          buildLadderEntries(prevStep)
-        );
-        triggerHaptic('light');
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [
-    open,
-    buildLadderEntries,
-    getPreviousStep,
-    handleForceClose,
-    handleResumeToFurthestStep,
-    safePauseAudio,
-  ]);
-
-  const handleGoBack = () => {
-    triggerHaptic('light');
+  const handleStepBack = useCallback(() => {
     safePauseAudio();
-    if (exitView === 'need_help' || exitView === 'inquiry_sent') {
+    triggerHaptic('light');
+
+    if (exitViewRef.current === 'need_help' || exitViewRef.current === 'inquiry_sent') {
       handleResumeToFurthestStep();
       return;
     }
-    const prevStep = getPreviousStep(currentStep);
-    if (prevStep === 'exit') {
-      if (Number(window.history.state?.totalLadderDepth) > 1) {
-        popFlowHistorySilently(1);
-      }
-      exitViewRef.current = 'exit_prompt';
-      setExitView('exit_prompt');
-      logFunnelTelemetry(session.id, 'viewed_exit_prompt', 'engagement', currentStep);
+
+    if (exitViewRef.current === 'exit_prompt') {
+      handleForceClose();
       return;
     }
+
+    const prevStep = getPreviousStep(currentStepRef.current);
+    if (prevStep === 'exit') {
+      handleForceClose();
+      return;
+    }
+
     setNavDirection('back');
-    stepDepthRef.current = STAGE4_STEP_DEPTH_MAP[prevStep] || 1;
     currentStepRef.current = prevStep;
     setCurrentStep(prevStep);
-    if (Number(window.history.state?.totalLadderDepth) > 1) {
-      popFlowHistorySilently(1);
-    } else {
-      ensureCushionAtBase(
-        { enterLineFlow: true, step: prevStep, depth: stepDepthRef.current },
-        undefined,
-        buildLadderEntries(prevStep)
-      );
-    }
-  };
+    onStepChange?.(prevStep, maxVisitedStepRef.current);
+  }, [getPreviousStep, handleForceClose, handleResumeToFurthestStep, onStepChange, safePauseAudio]);
+
+  useEffect(() => {
+    if (!open || !registerBackHandler) return;
+    registerBackHandler(handleStepBack);
+    return () => registerBackHandler(null);
+  }, [open, registerBackHandler, handleStepBack]);
 
   // Beat 1: Ownership Selection
   const handleSelectOwnership = (mode: OwnershipMode) => {
@@ -854,17 +743,18 @@ function ProjectCommitmentModalInner({
 
   // Complete Payment -> Navigate to Kickoff Room
   const finalizeToKickoffRoom = useCallback(
-    async (updated: ProjectSessionDTO) => {
+    (updated: ProjectSessionDTO) => {
+      safePauseAudio();
+      closeKorapayModal();
       onSessionUpdated(updated);
+      savePaidProject(updated);
+      saveCurrentSessionId(null);
       clearStep4Progress();
       writeActiveModalSnapshot(null);
-      isForceClosingRef.current = true;
-      modalOpenRef.current = false;
-      await unwindFlowHistoryToBaseAsync();
       onClose();
       navigate(`/project/${updated.slug}`, { replace: true });
     },
-    [navigate, onClose, onSessionUpdated]
+    [navigate, onClose, onSessionUpdated, safePauseAudio]
   );
 
   // Launch Korapay Checkout (with safe NGN fallback if localized currency fails)
@@ -1189,7 +1079,7 @@ function ProjectCommitmentModalInner({
                 id="modal-back-btn"
                 type="button"
                 className="modal-back-btn"
-                onClick={handleGoBack}
+                onClick={handleStepBack}
               >
                 <ArrowLeft size={14} strokeWidth={2.4} />
                 <span>Back</span>
@@ -1624,6 +1514,7 @@ function ProjectCommitmentModalInner({
                           setNavDirection('back');
                           currentStepRef.current = 'workspace_entry';
                           setCurrentStep('workspace_entry');
+                          onStepChange?.('workspace_entry', maxVisitedStepRef.current);
                         }}
                       >
                         Edit details
@@ -1829,6 +1720,7 @@ function ProjectCommitmentModalInner({
                           setNavDirection('back');
                           currentStepRef.current = 'notif_input';
                           setCurrentStep('notif_input');
+                          onStepChange?.('notif_input', maxVisitedStepRef.current);
                         }}
                       >
                         Edit line

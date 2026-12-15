@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS platform_config (
   audio_enabled INTEGER NOT NULL DEFAULT 1,
   simulated_failure_enabled INTEGER NOT NULL DEFAULT 0,
   audio_url TEXT NOT NULL DEFAULT '/audio/final-cta.mp3',
-  admin_whatsapp TEXT NOT NULL DEFAULT '2349037430356',
+  admin_whatsapp TEXT NOT NULL DEFAULT '2347081912104',
   lead_engineer_name TEXT NOT NULL DEFAULT 'Victor Ogazie',
   company_name TEXT NOT NULL DEFAULT 'Aliax Services',
   cac_number TEXT NOT NULL DEFAULT 'BN 9763151',

@@ -18,7 +18,7 @@ const SCHEMA_STATEMENTS = [
     audio_enabled INTEGER NOT NULL DEFAULT 1,
     simulated_failure_enabled INTEGER NOT NULL DEFAULT 0,
     audio_url TEXT NOT NULL DEFAULT '/audio/final-cta.mp3',
-    admin_whatsapp TEXT NOT NULL DEFAULT '2349037430356',
+    admin_whatsapp TEXT NOT NULL DEFAULT '2347081912104',
     lead_engineer_name TEXT NOT NULL DEFAULT 'Victor Ogazie',
     company_name TEXT NOT NULL DEFAULT 'Aliax Services',
     cac_number TEXT NOT NULL DEFAULT 'BN 9763151',
@@ -160,11 +160,23 @@ async function ensureProjectSessionsColumns(db: D1Database): Promise<void> {
   }
 }
 
+const LEGACY_DEFAULT_WA = '2349037' + '430356';
+
+async function ensurePlatformConfigDefaults(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE platform_config SET admin_whatsapp = '2347081912104' WHERE id = 1 AND admin_whatsapp = ?"
+    )
+    .bind(LEGACY_DEFAULT_WA)
+    .run();
+}
+
 export async function ensureDbInitialized(db: D1Database): Promise<void> {
   try {
     const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
     if (row) {
       await ensureProjectSessionsColumns(db);
+      await ensurePlatformConfigDefaults(db);
       return;
     }
   } catch {
@@ -176,6 +188,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
           .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
           .run();
         await ensureProjectSessionsColumns(db);
+        await ensurePlatformConfigDefaults(db);
         return;
       }
     } catch {
@@ -213,7 +226,7 @@ export function toPublicConfig(row: PlatformConfigRow, env: AppEnv): PublicPlatf
     audioEnabled: Boolean(row.audio_enabled),
     simulatedFailureEnabled: Boolean(row.simulated_failure_enabled),
     audioUrl: row.audio_url || '/audio/final-cta.mp3',
-    adminWhatsapp: row.admin_whatsapp || '2349037430356',
+    adminWhatsapp: row.admin_whatsapp || '2347081912104',
     leadEngineerName: row.lead_engineer_name || 'Victor Ogazie',
     companyName: row.company_name || 'Aliax Services',
     cacNumber: row.cac_number || 'BN 9763151',
