@@ -141,6 +141,7 @@ export function FunnelHomePage() {
   const [messages, setMessages] = useState<ScopingMessageDTO[]>([]);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [buildingPreview, setBuildingPreview] = useState(false);
+  const [animateBlueprintWiring, setAnimateBlueprintWiring] = useState(true);
   const [errorBanner, setErrorBanner] = useState('');
 
   const [savedStep4, setSavedStep4] = useState<SavedStep4Progress | null>(null);
@@ -348,15 +349,24 @@ export function FunnelHomePage() {
 
   const runPreviewGeneration = async (forceRegenerate = false) => {
     setErrorBanner('');
+
+    // Credit-smart return: if blueprint already exists and not forced, return straight to it
+    if (!forceRegenerate && session?.hasPreview && (session.previewBlueprint || session.previewHtml)) {
+      setAnimateBlueprintWiring(false);
+      setStage('preview_ready');
+      return;
+    }
+
     const targetId = await resolveActiveSessionId();
     if (!targetId) return;
 
+    setAnimateBlueprintWiring(true);
     setStage('building_preview');
     setBuildingPreview(true);
     logFunnelTelemetry(targetId, 'started_preview_generation', 'preview', 'building_preview');
 
-    // Compact JSON blueprint renders fast (~1.5s); crisp 4.5s build choreography avoids lag
-    const theatreMin = forceRegenerate ? 2600 : 4500;
+    // Brief 1.85s CAD sketch theatre before live line-by-line JSON blueprint wiring
+    const theatreMin = 1850;
     const minWait = new Promise<void>((resolve) => setTimeout(resolve, theatreMin));
 
     try {
@@ -385,7 +395,9 @@ export function FunnelHomePage() {
   return (
     <div
       className={`funnel-viewport ${
-        stage === 'entry' || stage === 'scoping' ? 'funnel-viewport-entry' : ''
+        stage === 'entry' || stage === 'scoping'
+          ? 'funnel-viewport-entry'
+          : 'funnel-viewport-blueprint'
       }`}
     >
       {errorBanner && (
@@ -427,9 +439,9 @@ export function FunnelHomePage() {
         <BuildTheatreAndPreview
           session={session}
           isBuilding={buildingPreview}
+          animateWiring={animateBlueprintWiring}
           onEnterMainSystem={handleEnterMainSystem}
           onBackToChat={() => setStage('scoping')}
-          onRegeneratePreview={() => void runPreviewGeneration(true)}
         />
       )}
 

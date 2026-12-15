@@ -1,7 +1,8 @@
 import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
-import type { AppEnv } from '../worker/types';
+import { buildFallbackPreviewBlueprint } from '../worker/services/openrouter';
+import type { AppEnv, ExtractedSpec } from '../worker/types';
 
 function makeTestEnv(overrides: Partial<AppEnv> = {}): AppEnv {
   return {
@@ -624,5 +625,53 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     };
     expect(stage1Json.session.stage1Published).toBe(true);
     expect(stage1Json.session.stage1Html).toContain('Interactive Working Stage-1 App');
+  });
+
+  it('builds distinct light architectural blueprints across all 4 project archetypes', () => {
+    const baseSpec: ExtractedSpec = {
+      businessName: '',
+      projectTitle: '',
+      industry: '',
+      coreSummary: '',
+      targetUsers: 'Customers & Admin',
+      platforms: 'Mobile & Web',
+      keyModules: [],
+      scopeAssuranceBadge: 'Full Custom Modules & Admin Controls Included',
+      nigerianOperationalNotes: [],
+    };
+
+    const cbt = buildFallbackPreviewBlueprint(
+      { ...baseSpec, businessName: 'Wrightsville CBT', industry: 'School CBT Exams' },
+      'both'
+    );
+    expect(cbt.surfaceTheme).toBe('light');
+    expect(cbt.architecture?.archetype).toBe('workspace_portal');
+    expect(cbt.architecture?.palette).toBe('navy_gold');
+    expect(cbt.architecture?.pillars).toHaveLength(3);
+    expect(cbt.architecture?.tiles).toHaveLength(4);
+    expect(cbt.architecture?.systemCards).toHaveLength(3);
+
+    const market = buildFallbackPreviewBlueprint(
+      { ...baseSpec, businessName: 'KanoMart', industry: 'Online Marketplace Store' },
+      'both'
+    );
+    expect(market.architecture?.archetype).toBe('marketplace_store');
+    expect(market.architecture?.palette).toBe('orange_charcoal');
+    expect(market.architecture?.systemCards.some((c) => c.kind === 'approve_reject')).toBe(true);
+
+    const dispatch = buildFallbackPreviewBlueprint(
+      { ...baseSpec, businessName: 'SwiftDrop Logistics', industry: 'Dispatch & Delivery App' },
+      'mobile_app'
+    );
+    expect(dispatch.architecture?.archetype).toBe('mobile_app_suite');
+    expect(dispatch.architecture?.palette).toBe('royal_amber');
+
+    const consult = buildFallbackPreviewBlueprint(
+      { ...baseSpec, businessName: 'Clarity Consult', industry: 'Consultation Booking' },
+      'website'
+    );
+    expect(consult.architecture?.archetype).toBe('service_booking');
+    expect(consult.architecture?.palette).toBe('forest_emerald');
+    expect(consult.primaryActionLabel).toBe('Proceed to Development');
   });
 });

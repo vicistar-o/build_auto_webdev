@@ -1,4 +1,11 @@
 import type {
+  BlueprintArchetype,
+  BlueprintArchitecture,
+  BlueprintIconKey,
+  BlueprintPaletteId,
+  BlueprintPillar,
+  BlueprintSystemCard,
+  BlueprintTile,
   ExtractedSpec,
   PlatformConfigRow,
   PreviewBlueprint,
@@ -549,21 +556,99 @@ function clampAccentColor(value: unknown): PreviewBlueprint['accentColor'] {
   return 'emerald';
 }
 
+const VALID_ARCHETYPES = new Set<BlueprintArchetype>([
+  'workspace_portal',
+  'marketplace_store',
+  'service_booking',
+  'mobile_app_suite',
+]);
+
+const VALID_PALETTES = new Set<BlueprintPaletteId>([
+  'navy_gold',
+  'orange_charcoal',
+  'forest_emerald',
+  'royal_amber',
+  'crimson_slate',
+]);
+
+const VALID_ICONS = new Set<BlueprintIconKey>([
+  'phone',
+  'bag',
+  'tv',
+  'shoe',
+  'book',
+  'calc',
+  'flask',
+  'chart',
+  'calendar',
+  'wallet',
+  'shield',
+  'truck',
+  'home',
+  'heart',
+  'users',
+  'file',
+  'cart',
+  'grid',
+  'check',
+  'bolt',
+  'building',
+  'globe',
+]);
+
+function clampArchetype(value: unknown, fallback: BlueprintArchetype): BlueprintArchetype {
+  if (typeof value === 'string' && VALID_ARCHETYPES.has(value as BlueprintArchetype)) {
+    return value as BlueprintArchetype;
+  }
+  return fallback;
+}
+
+function clampPalette(value: unknown, fallback: BlueprintPaletteId): BlueprintPaletteId {
+  if (typeof value === 'string' && VALID_PALETTES.has(value as BlueprintPaletteId)) {
+    return value as BlueprintPaletteId;
+  }
+  return fallback;
+}
+
+function clampIcon(value: unknown, fallback: BlueprintIconKey = 'grid'): BlueprintIconKey {
+  if (typeof value === 'string' && VALID_ICONS.has(value as BlueprintIconKey)) {
+    return value as BlueprintIconKey;
+  }
+  return fallback;
+}
+
+function makeDomainSlug(brand: string): string {
+  const cleaned = brand
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 18);
+  return `${cleaned || 'aliaxproject'}.com`;
+}
+
 export function buildFallbackPreviewBlueprint(
   spec: ExtractedSpec,
   projectType: ProjectType
 ): PreviewBlueprint {
-  const brand = (spec.businessName || spec.projectTitle || 'Custom Business System').trim();
+  const brand = (spec.businessName || spec.projectTitle || 'Custom System').trim();
+  const brandUpper = brand.toUpperCase().slice(0, 22);
+  const domain = makeDomainSlug(brand);
   const textContext = `${brand} ${spec.industry} ${spec.coreSummary} ${spec.keyModules.join(' ')}`.toLowerCase();
 
-  if (textContext.includes('school') || textContext.includes('cbt') || textContext.includes('waec') || textContext.includes('exam')) {
+  // 1. Education / School / CBT Blueprint (Wrightsville CBT style)
+  if (
+    textContext.includes('school') ||
+    textContext.includes('cbt') ||
+    textContext.includes('waec') ||
+    textContext.includes('exam') ||
+    textContext.includes('student')
+  ) {
     return {
       __type: 'aliax_preview_blueprint_v1',
       brandName: brand,
-      tagline: 'Offline School CBT & Past Questions Suite',
-      accentColor: 'emerald',
-      surfaceTheme: 'dark',
-      statusBadge: 'Offline Ready',
+      tagline: 'Offline Exam & Past Questions Suite',
+      accentColor: 'blue',
+      surfaceTheme: 'light',
+      statusBadge: 'Offline Mode Active',
       scopeGuarantee: spec.scopeAssuranceBadge || '15+ Subjects, Offline Lab Sync & Scratch PINs Included',
       heroMetric: { label: 'Question Bank Loaded', value: '12,400+', delta: 'WAEC · NECO · UTME' },
       quickStats: [
@@ -605,122 +690,680 @@ export function buildFallbackPreviewBlueprint(
           ],
         },
       ],
-      primaryActionLabel: `Unlock Full ${brand} System`,
+      primaryActionLabel: 'Proceed to Development',
+      architecture: {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        brandSubtitle: 'OFFLINE EXAM & PAST QUESTIONS SUITE',
+        blueprintTag: `${brandUpper} · CBT SYSTEM BLUEPRINT`,
+        domainOrWindowTitle: `${brand} Offline CBT Suite — v1.0`,
+        pillars: [
+          { title: '100% Offline Ready', subtitle: 'School Lab & Student Laptops', tone: 'primary' },
+          { title: 'WAEC, NECO & UTME', subtitle: 'Random, Yearly & Topic-Wise', tone: 'accent' },
+          { title: 'Dual Access', subtitle: 'Paystack Online & Offline PINs', tone: 'green' },
+        ],
+        sidebarItems: [
+          'Exam Hub',
+          'WAEC Past Questions',
+          'NECO Past Questions',
+          'UTME / JAMB Prep',
+          'School Internal CBT',
+          'Student Results',
+        ],
+        topActionLabel: 'Activate / Enter PIN',
+        heroHeadline: 'Offline CBT & Past Questions — Write Exams Without Internet',
+        heroTags: ['Pre-Loaded WAEC/NECO/UTME', 'School Exams', 'Instant Scoring'],
+        modeLabel: 'Select Exam & Practice Mode',
+        modeTabs: ['WAEC', 'NECO', 'UTME / JAMB', 'School Internal CBT'],
+        subFilters: ['Random Mode', 'Yearly Mode', 'Topic-Wise Mode'],
+        tiles: [
+          { title: 'Mathematics', subtitle: '40 Timed Questions', priceOrMeta: '1990–2025', icon: 'calc', actionLabel: 'Select' },
+          { title: 'English Language', subtitle: 'Comprehension & Lexis', priceOrMeta: '60 Mins', icon: 'book', actionLabel: 'Select' },
+          { title: 'Physics & Chem', subtitle: 'Formulas & Practicals', priceOrMeta: 'Calculator', icon: 'flask', actionLabel: 'Select' },
+          { title: 'Biology & Econs', subtitle: 'Instant Score Sheet', priceOrMeta: 'Auto Grade', icon: 'chart', actionLabel: 'Select' },
+        ],
+        primaryCtaLabel: 'Start Offline CBT Test',
+        mobileScreen: {
+          title: 'LIVE CBT EXAM SCREEN',
+          statusLeft: 'UTME · Yearly Mode',
+          statusRight: '01:45:00',
+          headline: 'Question 12 of 40',
+          rows: [
+            { label: '(A) Speed stays constant', value: 'Option A' },
+            { label: '(B) Velocity changes uniformly', value: 'Selected', active: true },
+            { label: '(C) Zero net force', value: 'Option C' },
+            { label: '(D) Energy decreases', value: 'Option D' },
+          ],
+          footerStatus: 'Saves offline & syncs score straight to Admin PC',
+        },
+        systemCards: [
+          {
+            title: 'SCHOOL BULK UPLOADER',
+            description: 'Upload internal school exams in bulk (Word or Excel) for term tests.',
+            kind: 'action_button',
+            accent: 'primary',
+            items: ['+ Bulk Upload Exam'],
+          },
+          {
+            title: 'DUAL PAYMENT & PIN ACCESS',
+            description: 'Students unlock access online or with printed school PIN cards.',
+            kind: 'dual_tiles',
+            accent: 'accent',
+            items: ['Paystack Online', 'Offline PIN Code'],
+          },
+          {
+            title: 'ADMIN LAB SCORE SYNC',
+            description: 'Students write offline in the lab; all scores sync straight to Admin PC.',
+            kind: 'checklist',
+            accent: 'green',
+            items: ['Instant Result Sheet', 'Class Ranking Export', 'Zero Internet Needed'],
+          },
+        ],
+      },
     };
   }
 
-  if (textContext.includes('loan') || textContext.includes('lender') || textContext.includes('credit') || textContext.includes('repay')) {
+  // 2. Marketplace / Store / E-Commerce / Classifieds / Real Estate / Food (eliMama style)
+  if (
+    textContext.includes('market') ||
+    textContext.includes('sell') ||
+    textContext.includes('shop') ||
+    textContext.includes('store') ||
+    textContext.includes('vendor') ||
+    textContext.includes('product') ||
+    textContext.includes('buy') ||
+    textContext.includes('fashion') ||
+    textContext.includes('food') ||
+    textContext.includes('property') ||
+    textContext.includes('real estate') ||
+    textContext.includes('cars') ||
+    textContext.includes('classified')
+  ) {
+    const isFood = textContext.includes('food') || textContext.includes('restaurant') || textContext.includes('meal');
+    const isProperty = textContext.includes('property') || textContext.includes('real estate') || textContext.includes('house') || textContext.includes('apartment');
     return {
       __type: 'aliax_preview_blueprint_v1',
       brandName: brand,
-      tagline: 'Mobile Loan Origination & Repayment Ledger',
-      accentColor: 'blue',
-      surfaceTheme: 'dark',
-      statusBadge: 'PWA Installable',
-      scopeGuarantee: spec.scopeAssuranceBadge || 'Borrower KYC, Guarantors & Automated Ledger Included',
-      heroMetric: { label: 'Active Loan Book', value: '₦4,850,000', delta: '96.4% On-Time' },
+      tagline: isFood
+        ? 'Fast Food Ordering & Delivery Store'
+        : isProperty
+        ? 'Verified Property Listings & Inspection Desk'
+        : 'Online Marketplace & Direct WhatsApp Store',
+      accentColor: 'amber',
+      surfaceTheme: 'light',
+      statusBadge: 'Verified Listings',
+      scopeGuarantee: spec.scopeAssuranceBadge || 'Storefront, Admin Approval & Direct Payments Included',
+      heroMetric: { label: 'Active Listings', value: '480+ Live', delta: '100% Admin-Checked' },
       quickStats: [
-        { label: 'KYC Check', value: 'BVN + ID' },
-        { label: 'Alerts', value: 'WhatsApp' },
+        { label: 'Checkout', value: 'Paystack + Transfer' },
+        { label: 'Alerts', value: 'Direct WhatsApp' },
       ],
       views: [
         {
-          id: 'borrowers',
-          label: 'Borrowers',
-          headline: 'Fast Credit Application',
-          description: 'Installable mobile web app built to bypass store blocks.',
+          id: 'catalog',
+          label: 'Storefront',
+          headline: 'Browse & Order Fast',
+          description: 'Clean category browsing built for phones and desktop.',
           items: [
-            { title: 'Submit Loan Request', subtitle: 'Capture bank statement, ID photo, and salary slip', badge: '3-Min KYC', actionLabel: 'Open Form' },
-            { title: 'Guarantor Sign-Off', subtitle: 'Verified phone OTP and guarantor address log', badge: 'Mandatory', actionLabel: 'Verify' },
-            { title: 'Repayment Countdown', subtitle: 'Live due dates and one-tap virtual account pay', badge: 'Auto Track', actionLabel: 'Pay Due' },
+            { title: 'Featured Listings Grid', subtitle: 'Filter by category, state, or price in one tap', badge: 'Live Feed', actionLabel: 'Browse' },
+            { title: 'Instant WhatsApp & Pay', subtitle: 'Buyers chat directly or check out with Paystack', badge: 'Fast Close', actionLabel: 'Order' },
+            { title: 'Boosted Top Slots', subtitle: 'Highlight priority offers at the top of search', badge: 'VIP Slot', actionLabel: 'Boost' },
           ],
         },
         {
-          id: 'approval',
-          label: 'Approval Desk',
-          headline: 'Disbursement Controls',
-          description: 'Approve limits, check risk flags, and release capital cleanly.',
+          id: 'admin',
+          label: 'Admin Gate',
+          headline: 'Approve Every Listing',
+          description: 'Review incoming posts or orders before they go live.',
           items: [
-            { title: 'Pending Queue (6)', subtitle: 'Inspect income ratio and guarantor confirmation', badge: 'Review', actionLabel: 'Inspect' },
-            { title: 'One-Tap Disburse', subtitle: 'Record bank payout and trigger repayment schedule', badge: 'Audit Log', actionLabel: 'Approve' },
-            { title: 'Overdue Watchlist', subtitle: 'Auto-send polite WhatsApp reminders before penalty', badge: 'Daily Sync', actionLabel: 'Send Alert' },
+            { title: 'Pending Approvals', subtitle: 'One-tap approve or reject from your phone', badge: 'Protected', actionLabel: 'Review' },
+            { title: 'Order & Vendor Ledger', subtitle: 'Track payments, deliveries, and seller accounts', badge: 'Auto Sync', actionLabel: 'Open' },
+            { title: 'Ad & Pixel Tracking', subtitle: 'Built-in Facebook, Instagram & TikTok tracking', badge: 'Ad Ready', actionLabel: 'Inspect' },
           ],
         },
         {
-          id: 'ledger',
-          label: 'Ledger',
-          headline: 'Permanent Financial Records',
-          description: 'Reconcile repayments, interest earned, and agent collections.',
+          id: 'payments',
+          label: 'Payments',
+          headline: 'Flexible Nigerian Checkout',
+          description: 'Collect listing fees, orders, or bank transfers smoothly.',
           items: [
-            { title: 'Monthly Collections', subtitle: 'Compare expected vs received inflows per branch', badge: 'Live Ledger', actionLabel: 'Open' },
-            { title: 'Manual Transfer Match', subtitle: 'Confirm bank alerts with uploaded receipt photo', badge: 'Verified', actionLabel: 'Confirm' },
-            { title: 'Export Loan Book', subtitle: 'Download full Excel audit log for partners', badge: 'CSV / PDF', actionLabel: 'Export' },
+            { title: 'Paystack & Transfer', subtitle: 'Automatic receipts and instant order confirmation', badge: 'NGN Ready', actionLabel: 'Pay' },
+            { title: 'Vendor Subscriptions', subtitle: 'Charge per post or monthly featured store plans', badge: 'Recurring', actionLabel: 'Manage' },
+            { title: 'Daily Sales Tally', subtitle: 'Clear revenue records you can export anytime', badge: 'Live Log', actionLabel: 'Export' },
           ],
         },
       ],
-      primaryActionLabel: `Launch Full ${brand} System`,
+      primaryActionLabel: 'Proceed to Development',
+      architecture: {
+        archetype: 'marketplace_store',
+        palette: isFood ? 'crimson_slate' : 'orange_charcoal',
+        brandSubtitle: isProperty ? 'VERIFIED PROPERTY PLATFORM' : 'ONLINE STORE & MARKETPLACE SYSTEM',
+        blueprintTag: `${brandUpper} · SYSTEM BLUEPRINT`,
+        domainOrWindowTitle: domain,
+        pillars: [
+          { title: 'Clean Storefront', subtitle: 'Fast Mobile & Desktop Browsing', tone: 'primary' },
+          { title: 'Admin Approval', subtitle: 'Full Owner Control Dashboard', tone: 'accent' },
+          { title: 'Direct WhatsApp & Pay', subtitle: 'Paystack, Transfer & Instant Chat', tone: 'green' },
+        ],
+        sidebarItems: isProperty
+          ? ['Apartments', 'Lands & Plots', 'Shortlets', 'Commercial', 'Estates', 'Verified Agents']
+          : isFood
+          ? ['Hot Meals', 'Drinks & Combos', 'Party Trays', 'Bulk Orders', 'Express Delivery', 'Order Tracker']
+          : ['Phones & Gadgets', 'Fashion & Style', 'Home & Living', 'Electronics', 'Accessories', 'Featured Deals'],
+        topActionLabel: isProperty ? '+ Post Property' : isFood ? 'View Cart (2)' : '+ Post Listing',
+        heroHeadline: isProperty
+          ? 'Find Verified Properties — Book Inspections Directly'
+          : isFood
+          ? 'Order Fresh Meals Online — Fast Delivery Across Town'
+          : `Shop & Sell With Confidence on ${brand}`,
+        heroTags: ['Featured Slots', '100% Admin-Checked', 'Direct WhatsApp'],
+        modeLabel: 'Filter Listings',
+        modeTabs: isProperty
+          ? ['Featured Homes', 'Newly Verified', 'Rent', 'Buy']
+          : ['Featured Deals', 'New Arrivals', 'Top Rated', 'Best Sellers'],
+        subFilters: ['All States', 'Sort: Price ₦'],
+        tiles: isProperty
+          ? [
+              { title: '3-Bed Terrace Duplex', subtitle: 'Lekki Phase 1, Lagos', priceOrMeta: '₦85,000,000', badge: 'VERIFIED', icon: 'home', actionLabel: 'WhatsApp' },
+              { title: '2-Bed Serviced Flat', subtitle: 'Wuse II, Abuja', priceOrMeta: '₦4,500,000/yr', badge: 'FEATURED', icon: 'building', actionLabel: 'WhatsApp' },
+              { title: 'Commercial Plaza Shop', subtitle: 'Awka, Anambra', priceOrMeta: '₦1,800,000/yr', badge: 'VERIFIED', icon: 'building', actionLabel: 'WhatsApp' },
+              { title: 'Dry Table Land 600sqm', subtitle: 'Enugu GRA', priceOrMeta: '₦28,000,000', badge: 'C OF O', icon: 'home', actionLabel: 'WhatsApp' },
+            ]
+          : [
+              { title: 'Phones & Gadgets', subtitle: 'Lagos, NG · Verified', priceOrMeta: '₦185,000', badge: 'FEATURED', icon: 'phone', actionLabel: 'WhatsApp' },
+              { title: 'Fashion & Handbags', subtitle: 'Abuja, NG · Verified', priceOrMeta: '₦42,000', badge: 'APPROVED', icon: 'bag', actionLabel: 'WhatsApp' },
+              { title: 'Smart TV & Home', subtitle: 'Port Harcourt, NG', priceOrMeta: '₦240,000', badge: 'FEATURED', icon: 'tv', actionLabel: 'WhatsApp' },
+              { title: 'Sneakers & Footwear', subtitle: 'Awka, NG · Verified', priceOrMeta: '₦38,500', badge: 'APPROVED', icon: 'shoe', actionLabel: 'WhatsApp' },
+            ],
+        primaryCtaLabel: 'Browse All Listings',
+        mobileScreen: {
+          title: 'MOBILE STORE VIEW',
+          statusLeft: 'Verified + Direct WhatsApp',
+          statusRight: 'Live',
+          headline: `${brand} Mobile`,
+          rows: [
+            { label: isProperty ? '3-Bed Terrace Duplex' : 'Phones & Gadgets', value: isProperty ? '₦85M' : '₦185,000', active: true },
+            { label: isProperty ? '2-Bed Serviced Flat' : 'Fashion & Handbags', value: isProperty ? '₦4.5M' : '₦42,000' },
+            { label: isProperty ? 'Commercial Shop' : 'Smart TV & Home', value: isProperty ? '₦1.8M' : '₦240,000' },
+          ],
+          footerStatus: 'Works smoothly on Android, iPhone & desktop browsers',
+        },
+        systemCards: [
+          {
+            title: 'PAYMENTS & LISTING FEES',
+            description: 'Collect online payments, transfers, or boosted listing fees cleanly.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'ADMIN APPROVAL GATE',
+            description: 'You approve or reject every incoming post or order before it goes live.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Reject'],
+          },
+          {
+            title: 'AD PIXEL & WHATSAPP ROUTER',
+            description: 'Ready for Facebook & Instagram ads with direct WhatsApp lead routing.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Instagram & Facebook Pixel', 'TikTok Pixel Ready', 'Direct WhatsApp Router'],
+          },
+        ],
+      },
     };
   }
 
+  // 3. Loan / Fintech / Savings OR Pure Mobile App Projects (mobile_app_suite)
+  if (
+    projectType === 'mobile_app' ||
+    textContext.includes('loan') ||
+    textContext.includes('lender') ||
+    textContext.includes('credit') ||
+    textContext.includes('wallet') ||
+    textContext.includes('delivery') ||
+    textContext.includes('ride') ||
+    textContext.includes('logistics')
+  ) {
+    const isLoan =
+      textContext.includes('loan') || textContext.includes('lender') || textContext.includes('credit') || textContext.includes('repay');
+    const isLogistics =
+      textContext.includes('delivery') || textContext.includes('ride') || textContext.includes('logistics') || textContext.includes('dispatch');
+
+    const modules =
+      spec.keyModules.length >= 3
+        ? spec.keyModules
+        : isLoan
+        ? ['Fast Loan Request', 'Guarantor & ID Check', 'Auto Repayment Ledger']
+        : isLogistics
+        ? ['Request Pickup', 'Live Rider Tracking', 'Instant Delivery Receipt']
+        : ['Fast Mobile Sign-In', 'Main User Action Hub', 'Live Status & Alerts'];
+
+    return {
+      __type: 'aliax_preview_blueprint_v1',
+      brandName: brand,
+      tagline: isLoan
+        ? 'Mobile Loan & Repayment System'
+        : isLogistics
+        ? 'Mobile Dispatch & Delivery Tracking App'
+        : 'Custom Android & iOS Mobile App',
+      accentColor: isLoan ? 'blue' : 'emerald',
+      surfaceTheme: 'light',
+      statusBadge: isLoan ? 'Installable Mobile App' : 'Android & iOS Ready',
+      scopeGuarantee: spec.scopeAssuranceBadge || 'Full Mobile App Screens, Admin Control & Alerts Included',
+      heroMetric: {
+        label: isLoan ? 'Active Loan Book' : isLogistics ? 'Daily Deliveries' : 'Active Mobile Users',
+        value: isLoan ? '₦4,850,000' : isLogistics ? '142 Today' : '1,240+',
+        delta: 'Live Cloud Sync',
+      },
+      quickStats: [
+        { label: 'Devices', value: 'Android & iOS' },
+        { label: 'Admin', value: 'Live Control' },
+      ],
+      views: [
+        {
+          id: 'mobile',
+          label: 'Mobile App',
+          headline: `${brand} User App`,
+          description: spec.coreSummary || 'Fast mobile screens built for smooth daily phone use.',
+          items: [
+            { title: modules[0], subtitle: 'Simple tap-through flow built for mobile users', badge: 'Core Screen', actionLabel: 'Open' },
+            { title: modules[1], subtitle: 'Real-time updates with zero page reloads', badge: 'Live Sync', actionLabel: 'Try' },
+            { title: modules[2], subtitle: 'Automatic receipts and instant push/WhatsApp alerts', badge: 'Auto Alert', actionLabel: 'View' },
+          ],
+        },
+        {
+          id: 'admin',
+          label: 'Admin Panel',
+          headline: 'Owner Control Desk',
+          description: 'Approve requests, manage users, and track every record.',
+          items: [
+            { title: 'Approve Requests', subtitle: 'Inspect incoming items and approve in one tap', badge: 'Owner Only', actionLabel: 'Review' },
+            { title: 'User & Staff Roles', subtitle: 'Control what staff can view or edit safely', badge: 'Protected', actionLabel: 'Manage' },
+            { title: 'Full Activity Log', subtitle: 'Search and export permanent history anytime', badge: 'Cloud Safe', actionLabel: 'Export' },
+          ],
+        },
+        {
+          id: 'payments',
+          label: 'Payments',
+          headline: 'Payments & Alerts',
+          description: 'Support online payments, bank transfers, and instant notifications.',
+          items: [
+            { title: 'Paystack & Transfer', subtitle: 'Verify transfers or accept card payments cleanly', badge: 'NGN Ready', actionLabel: 'Verify' },
+            { title: 'WhatsApp & Push Alerts', subtitle: 'Keep users updated automatically on every step', badge: 'Instant', actionLabel: 'Alerts' },
+            { title: 'Daily Summary Sheet', subtitle: 'See daily totals and pending items clearly', badge: 'Live Tally', actionLabel: 'Open' },
+          ],
+        },
+      ],
+      primaryActionLabel: 'Proceed to Development',
+      architecture: {
+        archetype: 'mobile_app_suite',
+        palette: isLoan || isLogistics ? 'royal_amber' : 'forest_emerald',
+        brandSubtitle: isLoan
+          ? 'MOBILE LOAN & REPAYMENT SYSTEM'
+          : isLogistics
+          ? 'DISPATCH & LIVE TRACKING APP'
+          : 'CUSTOM ANDROID & IOS MOBILE APP',
+        blueprintTag: `${brandUpper} · MOBILE APP BLUEPRINT`,
+        domainOrWindowTitle: `${brand} Mobile App`,
+        pillars: [
+          { title: 'Android & iOS Ready', subtitle: 'Smooth Native-Feel Mobile UI', tone: 'primary' },
+          { title: 'Owner Admin Panel', subtitle: 'Manage Users & Approvals Live', tone: 'accent' },
+          { title: 'Instant Alerts & Pay', subtitle: 'WhatsApp, Push & NGN Payments', tone: 'green' },
+        ],
+        sidebarItems: ['Home', 'Activity', 'Requests', 'Payments', 'Profile'],
+        topActionLabel: isLoan ? 'Apply Now' : isLogistics ? 'Send Package' : 'New Request',
+        heroHeadline: isLoan
+          ? 'Apply, Verify & Track Repayments From Any Phone'
+          : isLogistics
+          ? 'Book Dispatch Riders & Track Every Delivery Live'
+          : `Fast, Simple Mobile Experience for ${brand}`,
+        heroTags: isLoan
+          ? ['3-Min KYC', 'Guarantor Check', 'Auto Schedule']
+          : isLogistics
+          ? ['Live Map', 'Rider Alerts', 'Instant Receipt']
+          : ['Fast Mobile UI', 'Live Tracking', 'Instant Alerts'],
+        modeLabel: 'Main App Actions',
+        modeTabs: isLoan
+          ? ['Apply', 'Repay', 'History']
+          : isLogistics
+          ? ['Send Item', 'Track', 'History']
+          : ['Overview', 'Requests', 'Records'],
+        subFilters: ['Active', 'Completed'],
+        tiles: isLoan
+          ? [
+              { title: 'New Loan Request', subtitle: 'ID & bank statement', priceOrMeta: '3 mins', icon: 'wallet', actionLabel: 'Start' },
+              { title: 'Guarantor Check', subtitle: 'Phone OTP confirm', priceOrMeta: 'Verified', icon: 'shield', actionLabel: 'Verify' },
+              { title: 'Repayment Plan', subtitle: 'Auto due reminders', priceOrMeta: '₦45,000/mo', icon: 'calendar', actionLabel: 'View' },
+              { title: 'Payment Receipt', subtitle: 'Paystack or transfer', priceOrMeta: 'Instant', icon: 'check', actionLabel: 'Pay' },
+            ]
+          : isLogistics
+          ? [
+              { title: 'Book Pickup', subtitle: 'Same-day dispatch', priceOrMeta: 'From ₦2,500', icon: 'truck', actionLabel: 'Book' },
+              { title: 'Track Rider', subtitle: 'Live delivery status', priceOrMeta: 'In Transit', icon: 'bolt', actionLabel: 'Track' },
+              { title: 'Bulk Business Runs', subtitle: 'Multi-stop route', priceOrMeta: 'Priority', icon: 'users', actionLabel: 'Schedule' },
+              { title: 'Delivery Proof', subtitle: 'Signed photo alert', priceOrMeta: 'Verified', icon: 'check', actionLabel: 'Inspect' },
+            ]
+          : [
+              { title: modules[0], subtitle: 'Primary mobile flow', priceOrMeta: '1-Tap', icon: 'phone', actionLabel: 'Open' },
+              { title: modules[1], subtitle: 'Real-time updates', priceOrMeta: 'Live Sync', icon: 'bolt', actionLabel: 'Open' },
+              { title: modules[2], subtitle: 'Saved cloud records', priceOrMeta: 'Protected', icon: 'shield', actionLabel: 'View' },
+              { title: 'Notifications Hub', subtitle: 'WhatsApp & push', priceOrMeta: 'Instant', icon: 'users', actionLabel: 'Check' },
+            ],
+        primaryCtaLabel: isLoan ? 'Submit Loan Request' : isLogistics ? 'Book Dispatch Rider' : `Open ${brand} Flow`,
+        mobileScreen: {
+          title: isLoan ? 'LIVE REPAYMENT SCREEN' : isLogistics ? 'LIVE DELIVERY TRACKER' : 'LIVE ACTIVITY SCREEN',
+          statusLeft: isLoan ? 'Active Loan' : isLogistics ? 'Order #ALX-408' : 'Live Status',
+          statusRight: 'Synced',
+          headline: isLoan ? 'Next Payment Due' : isLogistics ? 'Rider On The Way' : 'Live Request Status',
+          rows: isLoan
+            ? [
+                { label: 'Approved Amount', value: '₦250,000' },
+                { label: 'Next Installment', value: '₦45,000', active: true },
+                { label: 'Guarantor Status', value: 'Verified' },
+                { label: 'Auto WhatsApp Reminder', value: 'Active' },
+              ]
+            : isLogistics
+            ? [
+                { label: 'Pickup Confirmed', value: '10:15 AM' },
+                { label: 'Rider En Route', value: '12 mins away', active: true },
+                { label: 'Receiver Alerted', value: 'WhatsApp Sent' },
+                { label: 'Payment Status', value: 'Paid (Paystack)' },
+              ]
+            : [
+                { label: 'Request Submitted', value: 'Completed' },
+                { label: 'In Progress', value: 'Active Now', active: true },
+                { label: 'WhatsApp Confirmation', value: 'Sent' },
+                { label: 'Admin Record Saved', value: 'Cloud Synced' },
+              ],
+          footerStatus: 'Real-time sync between mobile app & your Admin Dashboard',
+        },
+        systemCards: [
+          {
+            title: 'ADMIN CONTROL GATE',
+            description: 'Approve requests, manage users, and view every record from one dashboard.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Reject'],
+          },
+          {
+            title: 'PAYMENTS & RECEIPTS',
+            description: 'Accept online Paystack checkout or verify bank transfers with instant logs.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'AUTOMATED ALERTS & SYNC',
+            description: 'Automatic WhatsApp, email, and push updates keep everyone informed.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Instant WhatsApp Alerts', 'Cloud Backup Ledger', 'Staff Role Controls'],
+          },
+        ],
+      },
+    };
+  }
+
+  // 4. Default: Service / Consultation / Clinic / Agency / Corporate Booking Website
   const modules =
     spec.keyModules.length >= 3
       ? spec.keyModules
-      : ['Customer Intake & Requests', 'Instant Order & Status Tracking', 'Admin Records & Payment Verification'];
-  const isWebsiteOnly = projectType === 'website';
+      : ['Online Service Booking', 'Upfront Payment & Receipts', 'Admin Appointment Manager'];
 
   return {
     __type: 'aliax_preview_blueprint_v1',
     brandName: brand,
-    tagline: isWebsiteOnly ? 'Client Portal & Booking System' : 'Live Mobile & Admin Operations Hub',
+    tagline: 'Custom Website & Online Booking System',
     accentColor: 'emerald',
-    surfaceTheme: 'dark',
-    statusBadge: isWebsiteOnly ? 'Mobile Web Ready' : 'Live System',
-    scopeGuarantee: spec.scopeAssuranceBadge || 'Full Customer Flow, Admin Records & Payments Included',
-    heroMetric: {
-      label: isWebsiteOnly ? 'Monthly Requests' : 'Live Daily Activity',
-      value: isWebsiteOnly ? '148 Active' : '₦1,240,000',
-      delta: 'Real-Time Sync',
-    },
+    surfaceTheme: 'light',
+    statusBadge: 'Mobile & Web Ready',
+    scopeGuarantee: spec.scopeAssuranceBadge || 'Full Customer Site, Booking & Admin Controls Included',
+    heroMetric: { label: 'Monthly Bookings', value: '148 Active', delta: 'Real-Time Sync' },
     quickStats: [
-      { label: 'Access', value: isWebsiteOnly ? 'Browser + Mobile' : 'Phone + Admin' },
-      { label: 'Records', value: 'Cloud Saved' },
+      { label: 'Access', value: 'Phones & Laptops' },
+      { label: 'Admin', value: 'Full Control' },
     ],
     views: [
       {
         id: 'front',
-        label: 'Front Hub',
-        headline: `${brand} Client View`,
-        description: spec.coreSummary || 'Clean customer interface built for fast mobile conversion.',
+        label: 'Client Site',
+        headline: `${brand} Website`,
+        description: spec.coreSummary || 'Clean customer website built for phones and desktop.',
         items: [
-          { title: modules[0], subtitle: `Primary intake designed for ${spec.targetUsers}`, badge: 'Live Flow', actionLabel: 'Open' },
-          { title: modules[1] || 'Instant Quote & Checkout', subtitle: 'Automatic receipt and WhatsApp confirmation', badge: 'Fast Pay', actionLabel: 'Try Flow' },
-          { title: modules[2] || 'Customer Tracking Portal', subtitle: 'Check live status without calling support', badge: '24/7 Sync', actionLabel: 'Track' },
+          { title: modules[0], subtitle: `Main booking & request flow for ${spec.targetUsers}`, badge: 'Live Flow', actionLabel: 'Open' },
+          { title: modules[1], subtitle: 'Automatic confirmation and instant payment receipt', badge: 'Fast Pay', actionLabel: 'Book' },
+          { title: modules[2], subtitle: 'Manage bookings and client records from your phone', badge: 'Admin Sync', actionLabel: 'Manage' },
         ],
       },
       {
         id: 'admin',
         label: 'Admin Desk',
         headline: 'Owner Control Panel',
-        description: 'Review incoming jobs, verify transfers, and control staff access.',
+        description: 'Review bookings, confirm payments, and manage your calendar.',
         items: [
-          { title: 'Incoming Queue', subtitle: 'Approve, update status, or assign jobs from your phone', badge: 'Real-Time', actionLabel: 'Manage' },
-          { title: 'Permanent Record Ledger', subtitle: 'Search full customer and transaction history anytime', badge: 'Locked Safe', actionLabel: 'View Logs' },
-          { title: 'Staff & Role Permissions', subtitle: 'Control exactly what attendants or managers can edit', badge: 'Audit Trail', actionLabel: 'Set Rules' },
+          { title: 'Incoming Bookings', subtitle: 'Approve, reschedule, or message clients in one tap', badge: 'Real-Time', actionLabel: 'Review' },
+          { title: 'Client History Ledger', subtitle: 'Permanent searchable client and payment records', badge: 'Cloud Safe', actionLabel: 'View' },
+          { title: 'Service & Price Editor', subtitle: 'Update your services, fees, and slots anytime', badge: 'Easy Edit', actionLabel: 'Edit' },
         ],
       },
       {
         id: 'payments',
         label: 'Payments',
-        headline: 'Checkout & Notifications',
-        description: 'Accept bank transfer, Paystack cards, or manual receipt verification.',
+        headline: 'Checkout & Alerts',
+        description: 'Accept online Paystack payment or bank transfer verification.',
         items: [
-          { title: 'Direct Transfer Verify', subtitle: 'Upload receipt or match instant Paystack webhook', badge: 'NGN Ready', actionLabel: 'Verify' },
-          { title: 'Automated WhatsApp Alerts', subtitle: 'Notify owner and customer immediately on payment', badge: 'Zero Delay', actionLabel: 'Configure' },
-          { title: 'Daily Revenue Report', subtitle: 'Track net totals and pending balances clearly', badge: 'Auto Tally', actionLabel: 'Open Report' },
+          { title: 'Paystack & Transfer', subtitle: 'Collect upfront booking fees with instant receipt', badge: 'NGN Ready', actionLabel: 'Pay' },
+          { title: 'WhatsApp Confirmations', subtitle: 'Send automatic reminders before appointments', badge: 'Auto Alert', actionLabel: 'Setup' },
+          { title: 'Daily Income Summary', subtitle: 'See paid bookings and balances at a glance', badge: 'Live Tally', actionLabel: 'Report' },
         ],
       },
     ],
-    primaryActionLabel: `Unlock Full ${brand} Build`,
+    primaryActionLabel: 'Proceed to Development',
+    architecture: {
+      archetype: 'service_booking',
+      palette: 'forest_emerald',
+      brandSubtitle: 'CUSTOM WEBSITE & CLIENT BOOKING SYSTEM',
+      blueprintTag: `${brandUpper} · SYSTEM BLUEPRINT`,
+      domainOrWindowTitle: domain,
+      pillars: [
+        { title: 'Fast Mobile Website', subtitle: 'Built for Phones & Laptops', tone: 'primary' },
+        { title: 'Online Booking & Pay', subtitle: 'Paystack, Transfer & Receipts', tone: 'accent' },
+        { title: 'Admin Dashboard', subtitle: 'Manage Slots & Clients Live', tone: 'green' },
+      ],
+      sidebarItems: ['Home', 'Services', 'Book Slot', 'Pricing', 'About', 'Admin'],
+      topActionLabel: 'Book Now',
+      heroHeadline: `${brand} — Book Online & Pay In Under 60 Seconds`,
+      heroTags: ['Mobile Friendly', 'Instant Confirmation', 'Secure Payment'],
+      modeLabel: 'Services & Booking Options',
+      modeTabs: ['All Services', 'Online Session', 'In-Person', 'Packages'],
+      subFilters: ['Available Today', 'Instant Confirm'],
+      tiles: [
+        { title: modules[0], subtitle: 'Fast guided client intake', priceOrMeta: '₦25,000', badge: 'POPULAR', icon: 'calendar', actionLabel: 'Book' },
+        { title: modules[1], subtitle: 'Full tailored package', priceOrMeta: '₦60,000', badge: 'RECOMMENDED', icon: 'file', actionLabel: 'Book' },
+        { title: modules[2], subtitle: 'Priority direct session', priceOrMeta: '₦40,000', badge: 'AVAILABLE', icon: 'users', actionLabel: 'Book' },
+        { title: 'Custom Request', subtitle: 'Send details for a quote', priceOrMeta: 'Flexible', badge: 'DIRECT', icon: 'globe', actionLabel: 'Request' },
+      ],
+      primaryCtaLabel: 'Confirm Booking & Pay',
+      mobileScreen: {
+        title: 'MOBILE BOOKING SCREEN',
+        statusLeft: 'Pick Date & Time',
+        statusRight: 'Open Slots',
+        headline: 'Thursday, 11:00 AM',
+        rows: [
+          { label: 'Selected Service', value: modules[0].slice(0, 22), active: true },
+          { label: 'Date & Time Slot', value: 'Thu · 11:00 AM' },
+          { label: 'Payment Method', value: 'Paystack / Transfer' },
+          { label: 'Confirmation', value: 'Instant WhatsApp' },
+        ],
+        footerStatus: 'Bookings sync instantly to your Admin Calendar & WhatsApp',
+      },
+      systemCards: [
+        {
+          title: 'BOOKING APPROVAL & CALENDAR',
+          description: 'Review incoming bookings, confirm slots, or reschedule from your phone.',
+          kind: 'approve_reject',
+          accent: 'green',
+          items: ['Confirm Slot', 'Reschedule'],
+        },
+        {
+          title: 'UPFRONT ONLINE PAYMENT',
+          description: 'Accept instant Paystack cards or bank transfers with automatic receipts.',
+          kind: 'dual_tiles',
+          accent: 'primary',
+          items: ['Paystack Online', 'Bank Transfer'],
+        },
+        {
+          title: 'CLIENT & RECORD MANAGER',
+          description: 'Every client detail, receipt, and booking alert stays saved automatically.',
+          kind: 'checklist',
+          accent: 'accent',
+          items: ['Auto WhatsApp Reminders', 'Client History Ledger', 'Edit Services Anytime'],
+        },
+      ],
+    },
+  };
+}
+
+function normalizeBlueprintArchitecture(
+  candidate: Partial<BlueprintArchitecture> | undefined | null,
+  fallback: BlueprintArchitecture
+): BlueprintArchitecture {
+  if (!candidate || typeof candidate !== 'object') return fallback;
+
+  const pillars: BlueprintPillar[] =
+    Array.isArray(candidate.pillars) && candidate.pillars.length >= 2
+      ? candidate.pillars.slice(0, 3).map((p, idx) => ({
+          title: String(p?.title || fallback.pillars[idx]?.title || 'Key Feature').trim().slice(0, 28),
+          subtitle: String(p?.subtitle || fallback.pillars[idx]?.subtitle || 'Custom Built').trim().slice(0, 36),
+          tone:
+            p?.tone === 'primary' || p?.tone === 'accent' || p?.tone === 'green'
+              ? p.tone
+              : idx === 0
+              ? 'primary'
+              : idx === 1
+              ? 'accent'
+              : 'green',
+        }))
+      : fallback.pillars;
+
+  const sidebarItems =
+    Array.isArray(candidate.sidebarItems) && candidate.sidebarItems.length >= 3
+      ? candidate.sidebarItems
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 6)
+          .map((s) => s.trim().slice(0, 24))
+      : fallback.sidebarItems;
+
+  const heroTags =
+    Array.isArray(candidate.heroTags) && candidate.heroTags.length >= 2
+      ? candidate.heroTags
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3)
+          .map((s) => s.trim().slice(0, 26))
+      : fallback.heroTags;
+
+  const modeTabs =
+    Array.isArray(candidate.modeTabs) && candidate.modeTabs.length >= 2
+      ? candidate.modeTabs
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 4)
+          .map((s) => s.trim().slice(0, 22))
+      : fallback.modeTabs;
+
+  const subFilters =
+    Array.isArray(candidate.subFilters) && candidate.subFilters.length > 0
+      ? candidate.subFilters
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3)
+          .map((s) => s.trim().slice(0, 22))
+      : fallback.subFilters;
+
+  const tiles: BlueprintTile[] =
+    Array.isArray(candidate.tiles) && candidate.tiles.length >= 2
+      ? candidate.tiles.slice(0, 4).map((t, idx) => {
+          const fb = fallback.tiles[idx % fallback.tiles.length];
+          return {
+            title: String(t?.title || fb.title).trim().slice(0, 28),
+            subtitle: t?.subtitle ? String(t.subtitle).trim().slice(0, 36) : fb.subtitle,
+            priceOrMeta: t?.priceOrMeta ? String(t.priceOrMeta).trim().slice(0, 20) : fb.priceOrMeta,
+            badge: t?.badge ? String(t.badge).trim().slice(0, 16) : fb.badge,
+            icon: clampIcon(t?.icon, fb.icon),
+            actionLabel: t?.actionLabel ? String(t.actionLabel).trim().slice(0, 16) : fb.actionLabel,
+          };
+        })
+      : fallback.tiles;
+
+  const ms = candidate.mobileScreen;
+  const mobileScreen =
+    ms && typeof ms === 'object' && Array.isArray(ms.rows) && ms.rows.length >= 2
+      ? {
+          title: String(ms.title || fallback.mobileScreen.title).trim().slice(0, 28),
+          statusLeft: String(ms.statusLeft || fallback.mobileScreen.statusLeft).trim().slice(0, 26),
+          statusRight: String(ms.statusRight || fallback.mobileScreen.statusRight).trim().slice(0, 16),
+          headline: String(ms.headline || fallback.mobileScreen.headline).trim().slice(0, 32),
+          rows: ms.rows.slice(0, 4).map((r, idx) => ({
+            label: String(r?.label || `Step ${idx + 1}`).trim().slice(0, 36),
+            value: r?.value ? String(r.value).trim().slice(0, 20) : undefined,
+            active: Boolean(r?.active),
+          })),
+          footerStatus: String(ms.footerStatus || fallback.mobileScreen.footerStatus).trim().slice(0, 68),
+        }
+      : fallback.mobileScreen;
+
+  const systemCards: BlueprintSystemCard[] =
+    Array.isArray(candidate.systemCards) && candidate.systemCards.length >= 2
+      ? candidate.systemCards.slice(0, 3).map((c, idx) => {
+          const fb = fallback.systemCards[idx % fallback.systemCards.length];
+          const kind =
+            c?.kind === 'action_button' ||
+            c?.kind === 'dual_tiles' ||
+            c?.kind === 'approve_reject' ||
+            c?.kind === 'checklist'
+              ? c.kind
+              : fb.kind;
+          const accent =
+            c?.accent === 'primary' || c?.accent === 'accent' || c?.accent === 'green'
+              ? c.accent
+              : fb.accent;
+          const items =
+            Array.isArray(c?.items) && c.items.length > 0
+              ? c.items
+                  .filter((it): it is string => typeof it === 'string' && Boolean(it.trim()))
+                  .slice(0, 4)
+                  .map((it) => it.trim().slice(0, 28))
+              : fb.items;
+          return {
+            title: String(c?.title || fb.title).trim().slice(0, 34),
+            description: String(c?.description || fb.description).trim().slice(0, 95),
+            kind,
+            accent,
+            items: items.length > 0 ? items : fb.items,
+          };
+        })
+      : fallback.systemCards;
+
+  return {
+    archetype: clampArchetype(candidate.archetype, fallback.archetype),
+    palette: clampPalette(candidate.palette, fallback.palette),
+    brandSubtitle: String(candidate.brandSubtitle || fallback.brandSubtitle).trim().slice(0, 44),
+    blueprintTag: String(candidate.blueprintTag || fallback.blueprintTag).trim().slice(0, 44),
+    domainOrWindowTitle: String(candidate.domainOrWindowTitle || fallback.domainOrWindowTitle)
+      .trim()
+      .slice(0, 42),
+    pillars,
+    sidebarItems,
+    topActionLabel: String(candidate.topActionLabel || fallback.topActionLabel).trim().slice(0, 24),
+    heroHeadline: String(candidate.heroHeadline || fallback.heroHeadline).trim().slice(0, 74),
+    heroTags,
+    modeLabel: String(candidate.modeLabel || fallback.modeLabel).trim().slice(0, 34),
+    modeTabs,
+    subFilters,
+    tiles,
+    primaryCtaLabel: String(candidate.primaryCtaLabel || fallback.primaryCtaLabel).trim().slice(0, 34),
+    mobileScreen,
+    systemCards,
   };
 }
 
@@ -754,7 +1397,14 @@ function normalizePreviewBlueprint(
         .filter((v) => v.items.length > 0)
     : [];
 
-  if (validViews.length < 2) {
+  const hasValidArchitecture = Boolean(
+    candidate.architecture &&
+      typeof candidate.architecture === 'object' &&
+      Array.isArray(candidate.architecture.tiles) &&
+      candidate.architecture.tiles.length >= 2
+  );
+
+  if (validViews.length < 2 && !hasValidArchitecture) {
     return fallback;
   }
 
@@ -766,12 +1416,15 @@ function normalizePreviewBlueprint(
         }))
       : fallback.quickStats;
 
+  const fallbackArch = fallback.architecture!;
+  const architecture = normalizeBlueprintArchitecture(candidate.architecture, fallbackArch);
+
   return {
     __type: 'aliax_preview_blueprint_v1',
     brandName: String(candidate.brandName || fallback.brandName).trim().slice(0, 56),
     tagline: String(candidate.tagline || fallback.tagline).trim().slice(0, 72),
     accentColor: clampAccentColor(candidate.accentColor),
-    surfaceTheme: candidate.surfaceTheme === 'light' ? 'light' : 'dark',
+    surfaceTheme: 'light',
     statusBadge: String(candidate.statusBadge || fallback.statusBadge).trim().slice(0, 24),
     scopeGuarantee: String(candidate.scopeGuarantee || fallback.scopeGuarantee).trim().slice(0, 96),
     heroMetric: {
@@ -780,10 +1433,9 @@ function normalizePreviewBlueprint(
       delta: String(candidate.heroMetric?.delta || fallback.heroMetric.delta).trim().slice(0, 30),
     },
     quickStats,
-    views: validViews,
-    primaryActionLabel: String(candidate.primaryActionLabel || fallback.primaryActionLabel)
-      .trim()
-      .slice(0, 48),
+    views: validViews.length >= 2 ? validViews : fallback.views,
+    primaryActionLabel: 'Proceed to Development',
+    architecture,
   };
 }
 
@@ -795,7 +1447,7 @@ export async function generateFrontPreview(params: {
   spec: ExtractedSpec;
 }): Promise<{ html: string; blueprint: PreviewBlueprint; usedFallback: boolean }> {
   const { apiKey, config, projectType, history, spec } = params;
-  const projectTitle = spec.businessName || spec.projectTitle || 'Custom Business System';
+  const projectTitle = spec.businessName || spec.projectTitle || 'Custom System';
 
   if (!apiKey || !apiKey.trim()) {
     const blueprint = buildFallbackPreviewBlueprint(spec, projectType);
@@ -807,39 +1459,96 @@ export async function generateFrontPreview(params: {
     .join('\n')
     .slice(0, 3500);
 
-  const systemPrompt = `You are a Principal Product Architect designing a sleek, domain-specific mobile software preview blueprint for "${projectTitle}".
-Return ONLY valid JSON matching the exact schema below. Keep strings short, authentic to Nigerian business reality (e.g. NGN ₦, WAEC/NECO/UTME, Paystack, BVN/PIN where relevant), and tailored 100% to their exact discussion.
+  const systemPrompt = `You are a Senior Software Architect at Aliax Services designing a high-trust System Architecture Blueprint JSON for "${projectTitle}" (${projectType}).
+Return ONLY valid JSON matching the exact schema below. Keep every string short, crystal clear, plain everyday English (no corporate jargon, no big grammar), and 100% tailored to what the client described (use authentic Nigerian details like ₦, Paystack, Bank Transfer, WhatsApp, WAEC/NECO where relevant).
+
+ARCHETYPE SELECTION:
+- "marketplace_store": online stores, classifieds, food ordering, fashion, real estate, multi-vendor markets
+- "workspace_portal": schools/CBT, clinics/hospitals, church portals, admin tools, dashboards, internal portals
+- "service_booking": consultations, salons, hotels/shortlets, agencies, corporate/service booking sites
+- "mobile_app_suite": whenever projectType is "mobile_app" (or ride/delivery/loan/wallet mobile apps)
+
+PALETTE SELECTION:
+- "navy_gold" (schools, CBT, corporate, legal)
+- "orange_charcoal" (marketplaces, retail, gadgets, classifieds)
+- "forest_emerald" (consulting, clinics, agriculture, booking, clean modern brands)
+- "royal_amber" (finance, loans, logistics, delivery, tech)
+- "crimson_slate" (food, events, fashion, media)
+
+ALLOWED ICONS:
+"phone","bag","tv","shoe","book","calc","flask","chart","calendar","wallet","shield","truck","home","heart","users","file","cart","grid","check","bolt","building","globe"
 
 JSON SCHEMA:
 {
   "brandName": "${projectTitle}",
-  "tagline": "3-7 word positioning line",
+  "tagline": "3-6 word plain subtitle",
   "accentColor": "emerald | blue | amber | teal | rose",
-  "surfaceTheme": "dark",
-  "statusBadge": "2-word badge e.g. Offline Ready or Live System",
-  "scopeGuarantee": "${spec.scopeAssuranceBadge || 'Full Custom Modules & Admin Controls Included'}",
-  "heroMetric": { "label": "2-4 words", "value": "realistic metric e.g. 12,400+ or ₦2.4M", "delta": "2-4 word subnote" },
+  "surfaceTheme": "light",
+  "statusBadge": "2-3 word status e.g. Live System or Offline Ready",
+  "scopeGuarantee": "short assurance line",
+  "heroMetric": { "label": "2-3 words", "value": "realistic number e.g. 480+ or ₦2.4M", "delta": "2-3 words" },
   "quickStats": [
     { "label": "1-2 words", "value": "2-3 words" },
     { "label": "1-2 words", "value": "2-3 words" }
   ],
   "views": [
     {
-      "id": "tab1",
-      "label": "short tab 1-2 words",
-      "headline": "2-4 word screen title",
-      "description": "1 crisp sentence under 14 words",
+      "id": "v1",
+      "label": "1-2 words",
+      "headline": "2-4 words",
+      "description": "1 short plain line",
       "items": [
-        { "title": "2-4 words", "subtitle": "5-10 words concrete action", "badge": "1-2 words", "actionLabel": "1-2 words" }
+        { "title": "2-4 words", "subtitle": "5-9 words", "badge": "1-2 words", "actionLabel": "1-2 words" }
       ]
     }
   ],
-  "primaryActionLabel": "Unlock Full ${projectTitle} System"
+  "architecture": {
+    "archetype": "workspace_portal | marketplace_store | service_booking | mobile_app_suite",
+    "palette": "navy_gold | orange_charcoal | forest_emerald | royal_amber | crimson_slate",
+    "brandSubtitle": "UPPERCASE 3-5 WORD SUBTITLE",
+    "blueprintTag": "UPPERCASE BRAND · SYSTEM BLUEPRINT",
+    "domainOrWindowTitle": "clean domain like clarityconsult.com or app title",
+    "pillars": [
+      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "primary" },
+      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "accent" },
+      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "green" }
+    ],
+    "sidebarItems": ["4 to 6 short menu labels"],
+    "topActionLabel": "2-3 word top CTA button",
+    "heroHeadline": "bold 6-11 word plain headline for the client's users",
+    "heroTags": ["tag 1", "tag 2", "tag 3"],
+    "modeLabel": "2-5 word section title",
+    "modeTabs": ["3 to 4 short interactive tab labels"],
+    "subFilters": ["2 to 3 short sub-filter labels"],
+    "tiles": [
+      { "title": "2-3 words", "subtitle": "2-4 words", "priceOrMeta": "₦ price or short stat", "badge": "1 WORD", "icon": "allowed icon", "actionLabel": "1-2 words" }
+    ],
+    "primaryCtaLabel": "2-4 word main action button",
+    "mobileScreen": {
+      "title": "UPPERCASE LIVE SCREEN TITLE",
+      "statusLeft": "2-3 words",
+      "statusRight": "short stat e.g. Live or 01:45:00",
+      "headline": "2-4 words",
+      "rows": [
+        { "label": "short row label", "value": "short value", "active": true },
+        { "label": "short row label", "value": "short value", "active": false },
+        { "label": "short row label", "value": "short value", "active": false },
+        { "label": "short row label", "value": "short value", "active": false }
+      ],
+      "footerStatus": "1 short plain line showing how mobile syncs to admin"
+    },
+    "systemCards": [
+      { "title": "UPPERCASE MODULE 1", "description": "1 short plain sentence under 15 words", "kind": "action_button | dual_tiles | approve_reject | checklist", "accent": "primary", "items": ["1 to 3 short labels"] },
+      { "title": "UPPERCASE MODULE 2", "description": "1 short plain sentence under 15 words", "kind": "dual_tiles | approve_reject | action_button | checklist", "accent": "accent", "items": ["2 short labels"] },
+      { "title": "UPPERCASE MODULE 3", "description": "1 short plain sentence under 15 words", "kind": "checklist | approve_reject | dual_tiles", "accent": "green", "items": ["2 to 3 short labels"] }
+    ]
+  }
 }
 
 RULES:
-- Provide exactly 3 views (e.g. Core User Flow, Admin / Staff Desk, Payments & Access) with exactly 3 items each.
-- Keep JSON clean and compact with zero markdown wrapper or commentary.`;
+- Provide exactly 3 views (1-2 items each), exactly 3 pillars, exactly 4 tiles, exactly 3 systemCards.
+- Use simple everyday English anyone understands immediately.
+- Zero markdown fences, zero commentary — ONLY valid JSON.`;
 
   const userPrompt = `Project Type: ${projectType}
 Spec: ${JSON.stringify(spec)}
@@ -860,7 +1569,7 @@ ${transcript}`;
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1400,
+        1850,
         true
       );
     } catch {
@@ -872,7 +1581,7 @@ ${transcript}`;
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1400,
+        1850,
         false
       );
     }

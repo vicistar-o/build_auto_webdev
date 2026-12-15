@@ -42,6 +42,93 @@ export interface ExtractedSpec {
   nigerianOperationalNotes: string[];
 }
 
+export type BlueprintArchetype =
+  | 'workspace_portal'
+  | 'marketplace_store'
+  | 'service_booking'
+  | 'mobile_app_suite';
+
+export type BlueprintPaletteId =
+  | 'navy_gold'
+  | 'orange_charcoal'
+  | 'forest_emerald'
+  | 'royal_amber'
+  | 'crimson_slate';
+
+export type BlueprintIconKey =
+  | 'phone'
+  | 'bag'
+  | 'tv'
+  | 'shoe'
+  | 'book'
+  | 'calc'
+  | 'flask'
+  | 'chart'
+  | 'calendar'
+  | 'wallet'
+  | 'shield'
+  | 'truck'
+  | 'home'
+  | 'heart'
+  | 'users'
+  | 'file'
+  | 'cart'
+  | 'grid'
+  | 'check'
+  | 'bolt'
+  | 'building'
+  | 'globe';
+
+export interface BlueprintPillar {
+  title: string;
+  subtitle: string;
+  tone: 'primary' | 'accent' | 'green';
+}
+
+export interface BlueprintTile {
+  title: string;
+  subtitle?: string;
+  priceOrMeta?: string;
+  badge?: string;
+  icon: BlueprintIconKey;
+  actionLabel?: string;
+}
+
+export interface BlueprintSystemCard {
+  title: string;
+  description: string;
+  kind: 'action_button' | 'dual_tiles' | 'approve_reject' | 'checklist';
+  accent: 'primary' | 'accent' | 'green';
+  items: string[];
+}
+
+export interface BlueprintArchitecture {
+  archetype: BlueprintArchetype;
+  palette: BlueprintPaletteId;
+  brandSubtitle: string;
+  blueprintTag: string;
+  domainOrWindowTitle: string;
+  pillars: BlueprintPillar[];
+  sidebarItems: string[];
+  topActionLabel: string;
+  heroHeadline: string;
+  heroTags: string[];
+  modeLabel: string;
+  modeTabs: string[];
+  subFilters: string[];
+  tiles: BlueprintTile[];
+  primaryCtaLabel: string;
+  mobileScreen: {
+    title: string;
+    statusLeft: string;
+    statusRight: string;
+    headline: string;
+    rows: Array<{ label: string; value?: string; active?: boolean }>;
+    footerStatus: string;
+  };
+  systemCards: BlueprintSystemCard[];
+}
+
 export interface PreviewBlueprintItem {
   title: string;
   subtitle: string;
@@ -69,6 +156,7 @@ export interface PreviewBlueprint {
   quickStats: Array<{ label: string; value: string }>;
   views: PreviewBlueprintView[];
   primaryActionLabel: string;
+  architecture?: BlueprintArchitecture;
 }
 
 export interface PlatformConfigRow {

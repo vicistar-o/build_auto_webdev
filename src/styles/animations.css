@@ -399,10 +399,58 @@
   animation: step-panel-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* Stage 3 CAD Blueprint Line-by-Line Wiring Keyframes */
+@keyframes bpa-cad-trace {
+  from {
+    stroke-dashoffset: 680;
+    opacity: 0.25;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes bpa-dash-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bpa-cad-draw-1 {
+  stroke-dasharray: 680;
+  stroke-dashoffset: 680;
+  animation: bpa-cad-trace 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.05s forwards;
+}
+
+.bpa-cad-draw-2 {
+  stroke-dasharray: 460;
+  stroke-dashoffset: 460;
+  animation: bpa-cad-trace 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+}
+
+.bpa-cad-draw-3 {
+  stroke-dasharray: 340;
+  stroke-dashoffset: 340;
+  animation: bpa-cad-trace 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.7s forwards;
+}
+
+.bpa-h-connector.is-wired .bpa-wire-path {
+  animation: bpa-dash-flow 1.4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .typewriter-caret,
   .anim-sheen::after,
-  .anim-float-cue {
+  .anim-float-cue,
+  .bpa-cad-draw-1,
+  .bpa-cad-draw-2,
+  .bpa-cad-draw-3,
+  .bpa-h-connector.is-wired .bpa-wire-path {
     animation: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }

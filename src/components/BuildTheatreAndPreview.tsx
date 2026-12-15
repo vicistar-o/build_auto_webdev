@@ -1,96 +1,157 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Layers, X } from 'lucide-react';
 import type { ProjectSessionDTO } from '../types';
+import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
   isBuilding: boolean;
+  animateWiring?: boolean;
   onEnterMainSystem: (featureLabel: string) => void;
   onBackToChat: () => void;
-  onRegeneratePreview: () => void;
 }
 
 function BuildLoadingTheatre({ projectName }: { projectName: string }) {
   const [buildStep, setBuildStep] = useState(0);
 
   useEffect(() => {
-    const t1 = window.setTimeout(() => setBuildStep(1), 1100);
-    const t2 = window.setTimeout(() => setBuildStep(2), 2600);
-    const t3 = window.setTimeout(() => setBuildStep(3), 4000);
+    const t1 = window.setTimeout(() => setBuildStep(1), 650);
+    const t2 = window.setTimeout(() => setBuildStep(2), 1450);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.clearTimeout(t3);
     };
   }, []);
 
   const steps = [
-    `Mapping ${projectName} workflows`,
-    'Structuring mobile screens & controls',
-    'Finalizing interactive preview',
+    `Mapping ${projectName} screens`,
+    'Structuring mobile & admin controls',
+    'Wiring your system blueprint',
   ];
 
   return (
-    <section className="build-fullscreen anim-stage-enter">
-      <div>
-        <div
-          style={{
-            fontSize: 11,
-            fontWeight: 800,
-            textTransform: 'uppercase',
-            letterSpacing: '0.08em',
-            color: '#34d399',
-            marginBottom: 6,
-          }}
-        >
-          Engineering Assembly
+    <section className="bpa-theatre-screen anim-stage-enter" aria-live="polite">
+      <div className="bpa-theatre-card">
+        <div className="bpa-theatre-top">
+          <EngineeringMotionMark size={44} />
+          <div className="bpa-theatre-heading-col">
+            <span className="bpa-theatre-kicker">ALIAX ENGINEERING DESK</span>
+            <h2 className="bpa-theatre-title">Drafting {projectName}</h2>
+          </div>
         </div>
-        <h2
-          style={{
-            margin: 0,
-            fontSize: 22,
-            fontWeight: 800,
-            letterSpacing: '-0.02em',
-            color: '#ffffff',
-          }}
-        >
-          Preparing {projectName}
-        </h2>
-      </div>
 
-      {/* Minimal Wireframe Preview Skeleton */}
-      <div className="build-wireframe-box">
-        <div className="build-wf-top">
-          <div className="build-wf-bar wireframe-shimmer" style={{ width: '48%' }} />
-          <div className="build-wf-bar wireframe-shimmer" style={{ width: '24%' }} />
-        </div>
-        <div className="build-wf-bar wireframe-shimmer" style={{ width: '75%', height: 22 }} />
-        <div className="build-wf-grid">
-          <div className="build-wf-tile wireframe-shimmer" />
-          <div className="build-wf-tile wireframe-shimmer" />
-        </div>
-        <div className="build-wf-bar wireframe-shimmer" style={{ width: '100%', height: 42 }} />
-      </div>
+        {/* Live SVG CAD Schematic Drawing Preview */}
+        <div className="bpa-cad-sketch-box" aria-hidden="true">
+          <div className="bpa-cad-sketch-head">
+            <span className="brief-spec-pulse-dot" />
+            <span>SYSTEM BLUEPRINT · WIRING LAYOUT</span>
+          </div>
 
-      <div className="build-stages-list">
-        {steps.map((label, idx) => {
-          const done = buildStep > idx;
-          const current = buildStep === idx;
-          return (
-            <div
-              key={label}
-              className={`build-stage-row ${done || current ? 'active' : ''}`}
-            >
-              {done ? (
-                <CheckCircle2 size={16} color="#10b981" />
-              ) : (
-                <Loader2 size={16} color={current ? '#34d399' : '#64748b'} className={current ? 'spin' : ''} />
-              )}
-              <span>{label}</span>
-            </div>
-          );
-        })}
+          <svg className="bpa-cad-svg" viewBox="0 0 360 156" fill="none">
+            {/* Desktop Frame Outline */}
+            <rect
+              x="8"
+              y="10"
+              width="178"
+              height="136"
+              rx="8"
+              stroke="#052617"
+              strokeWidth="1.4"
+              className="bpa-cad-draw-1"
+            />
+            <line x1="8" y1="28" x2="186" y2="28" stroke="#cbd5e1" strokeWidth="1.1" />
+            <circle cx="19" cy="19" r="2.6" fill="#00c46a" />
+            <circle cx="28" cy="19" r="2.6" fill="#cbd5e1" />
+            <circle cx="37" cy="19" r="2.6" fill="#cbd5e1" />
+
+            {/* Sidebar & Hero inside Desktop */}
+            <rect
+              x="16"
+              y="36"
+              width="34"
+              height="100"
+              rx="4"
+              stroke="#94a3b8"
+              strokeWidth="1.1"
+              strokeDasharray="3 3"
+              className="bpa-cad-draw-2"
+            />
+            <rect
+              x="58"
+              y="36"
+              width="120"
+              height="34"
+              rx="5"
+              fill="#e7f5ee"
+              stroke="#00c46a"
+              strokeWidth="1.2"
+              className="bpa-cad-draw-2"
+            />
+            <rect x="58" y="78" width="56" height="28" rx="4" stroke="#94a3b8" strokeWidth="1.1" className="bpa-cad-draw-3" />
+            <rect x="122" y="78" width="56" height="28" rx="4" stroke="#94a3b8" strokeWidth="1.1" className="bpa-cad-draw-3" />
+            <rect x="58" y="114" width="120" height="22" rx="4" fill="#052617" fillOpacity="0.1" stroke="#052617" strokeWidth="1.1" className="bpa-cad-draw-3" />
+
+            {/* Connector 1 */}
+            <line
+              x1="188"
+              y1="78"
+              x2="206"
+              y2="78"
+              stroke="#00c46a"
+              strokeWidth="1.6"
+              strokeDasharray="3 3"
+              className="bpa-cad-draw-3"
+            />
+
+            {/* Mobile Phone Frame */}
+            <rect
+              x="208"
+              y="18"
+              width="60"
+              height="120"
+              rx="10"
+              stroke="#052617"
+              strokeWidth="1.5"
+              className="bpa-cad-draw-2"
+            />
+            <rect x="228" y="24" width="20" height="3" rx="1.5" fill="#052617" />
+            <rect x="216" y="36" width="44" height="18" rx="3" fill="#e7f5ee" stroke="#00c46a" strokeWidth="1" />
+            <rect x="216" y="60" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
+            <rect x="216" y="80" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
+            <rect x="216" y="100" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
+
+            {/* Connectors to Backend Modules */}
+            <line x1="270" y1="42" x2="290" y2="42" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
+            <line x1="270" y1="78" x2="290" y2="78" stroke="#00c46a" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
+            <line x1="270" y1="114" x2="290" y2="114" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
+
+            {/* 3 System Module Cards */}
+            <rect x="292" y="24" width="60" height="32" rx="5" stroke="#052617" strokeWidth="1.2" className="bpa-cad-draw-3" />
+            <rect x="292" y="62" width="60" height="32" rx="5" stroke="#00c46a" strokeWidth="1.2" className="bpa-cad-draw-3" />
+            <rect x="292" y="100" width="60" height="32" rx="5" stroke="#052617" strokeWidth="1.2" className="bpa-cad-draw-3" />
+          </svg>
+        </div>
+
+        <div className="bpa-theatre-steps">
+          {steps.map((label, idx) => {
+            const done = buildStep > idx;
+            const active = buildStep === idx;
+            return (
+              <div
+                key={label}
+                className={`bpa-theatre-step-row ${done ? 'is-done' : active ? 'is-active' : ''}`}
+              >
+                {done ? (
+                  <CheckCircle2 size={16} strokeWidth={2.4} className="bpa-step-check" />
+                ) : (
+                  <span className={`bpa-step-dot ${active ? 'is-pulsing' : ''}`} />
+                )}
+                <span>{label}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
@@ -99,80 +160,158 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
 export function BuildTheatreAndPreview({
   session,
   isBuilding,
+  animateWiring = true,
   onEnterMainSystem,
   onBackToChat,
-  onRegeneratePreview,
 }: BuildTheatreAndPreviewProps) {
+  const [wiringDone, setWiringDone] = useState(!animateWiring);
+  const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
+
   // Keep postMessage bridge active only if viewing legacy raw-HTML preview
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; feature?: string } | null;
       if (data && data.type === 'ALIAX_ENTER_MAIN_SYSTEM') {
-        onEnterMainSystem(data.feature || 'Main Working System');
+        setInspectedFeature(data.feature || 'Main Working System');
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onEnterMainSystem]);
+  }, []);
+
+  const handleWiringComplete = useCallback(() => {
+    setWiringDone(true);
+  }, []);
+
+  const handleInspectFeature = useCallback((featureLabel: string) => {
+    setInspectedFeature(featureLabel);
+  }, []);
 
   const projectName =
-    session.extractedSpec.businessName || session.projectTitle || 'Your Custom System';
+    session.extractedSpec.businessName || session.projectTitle || 'Your Project';
 
   if (isBuilding) {
     return <BuildLoadingTheatre key={projectName} projectName={projectName} />;
   }
 
   return (
-    <section className="preview-fullscreen anim-stage-enter">
-      <div className="preview-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button type="button" className="preview-pill-btn" onClick={onBackToChat}>
-            <ArrowLeft size={14} />
+    <section className="bpa-stage-shell">
+      {/* Clean Floating Light Pill Top Bar */}
+      <div className="bpa-topbar-wrap">
+        <div className="bpa-topbar-pill">
+          <button
+            type="button"
+            className="bpa-back-btn"
+            onClick={onBackToChat}
+            aria-label="Back"
+          >
+            <ArrowLeft size={15} strokeWidth={2.4} />
             <span>Back</span>
           </button>
 
-          {session.previewGenerationCount < 2 && (
-            <button type="button" className="preview-pill-btn" onClick={onRegeneratePreview}>
-              <RefreshCw size={13} />
-              <span>Rebuild</span>
-            </button>
-          )}
-        </div>
+          <div className="bpa-topbar-center">
+            <img
+              src="/aliax-logo.svg"
+              alt="Aliax"
+              width={20}
+              height={20}
+              className="bpa-topbar-logo"
+            />
+            <span className="bpa-topbar-wordmark">aliax</span>
+          </div>
 
-        <div className="preview-live-tag">
-          <span className="preview-live-dot" />
-          <span>Live Mobile Preview</span>
+          <div className={`bpa-wiring-pill ${wiringDone ? 'is-ready' : 'is-wiring'}`}>
+            <span className="bpa-wiring-dot" />
+            <span>{wiringDone ? 'Blueprint Ready' : 'Wiring...'}</span>
+          </div>
         </div>
       </div>
 
-      {session.previewBlueprint ? (
-        <InteractivePreviewCanvas
-          blueprint={session.previewBlueprint}
-          onOpenFeature={onEnterMainSystem}
-        />
-      ) : session.previewHtml ? (
-        <iframe
-          id="live-preview-iframe"
-          title={`${projectName} Live Preview`}
-          sandbox="allow-scripts"
-          srcDoc={session.previewHtml}
-          className="preview-iframe-fallback"
-        />
-      ) : null}
+      {/* Main Blueprint Graph-Paper Viewport */}
+      <div className="bpa-canvas-container">
+        {session.previewBlueprint ? (
+          <InteractivePreviewCanvas
+            key={`${session.id}-${session.previewGenerationCount}`}
+            blueprint={session.previewBlueprint}
+            animateWiring={animateWiring}
+            onInspectFeature={handleInspectFeature}
+            onWiringComplete={handleWiringComplete}
+          />
+        ) : session.previewHtml ? (
+          <iframe
+            id="live-preview-iframe"
+            title={`${projectName} Live Preview`}
+            sandbox="allow-scripts"
+            srcDoc={session.previewHtml}
+            className="preview-iframe-fallback"
+          />
+        ) : null}
+      </div>
 
-      <div className="preview-sticky-bottom">
-        <div className="preview-sticky-inner">
+      {/* Non-Jarring Feature Inspection Sheet (appears cleanly when user clicks an action inside blueprint) */}
+      {inspectedFeature && (
+        <div className="bpa-inspect-toast-wrap" role="dialog" aria-label="Blueprint feature note">
+          <div className="bpa-inspect-sheet anim-stage-enter">
+            <div className="bpa-inspect-head">
+              <div className="bpa-inspect-badge">
+                <Layers size={13} strokeWidth={2.4} />
+                <span>{inspectedFeature}</span>
+              </div>
+              <button
+                type="button"
+                className="bpa-inspect-close"
+                aria-label="Close note"
+                onClick={() => setInspectedFeature(null)}
+              >
+                <X size={15} strokeWidth={2.4} />
+              </button>
+            </div>
+
+            <p className="bpa-inspect-copy">
+              This is your interactive blueprint preview. Real working features are built in the
+              development phase with a Senior Expert.
+            </p>
+
+            <div className="bpa-inspect-actions">
+              <button
+                type="button"
+                className="bpa-inspect-keep-btn"
+                onClick={() => setInspectedFeature(null)}
+              >
+                Keep Exploring
+              </button>
+              <button
+                type="button"
+                className="bpa-inspect-go-btn"
+                onClick={() => {
+                  const feature = inspectedFeature;
+                  setInspectedFeature(null);
+                  onEnterMainSystem(feature);
+                }}
+              >
+                <span>Proceed to Development</span>
+                <ArrowRight size={14} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Calm Frosted-Light Sticky Development Bar */}
+      <div className={`bpa-sticky-dock ${wiringDone ? 'is-ready' : ''}`}>
+        <div className="bpa-sticky-inner">
+          <div className="bpa-sticky-meta">
+            <span className="bpa-sticky-meta-dot" />
+            <span>Senior Expert Review &amp; Stage-1 Build</span>
+          </div>
           <button
             id="open-commitment-modal-btn"
             type="button"
-            className="btn btn-emerald btn-full"
-            onClick={() => onEnterMainSystem('Main Working System')}
+            className="bpa-proceed-cta anim-sheen"
+            onClick={() => onEnterMainSystem('Proceed to Development')}
           >
-            <span>
-              {session.previewBlueprint?.primaryActionLabel ||
-                `Unlock Full ${projectName} System`}
-            </span>
-            <ArrowRight size={18} />
+            <span>Proceed to Development</span>
+            <ArrowRight size={18} strokeWidth={2.4} />
           </button>
         </div>
       </div>

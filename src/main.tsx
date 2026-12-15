@@ -14,6 +14,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/animations.css';
 import './styles/app.css';
+import './styles/blueprint.css';
 import { App } from './App';
 
 const rootEl = document.getElementById('root');

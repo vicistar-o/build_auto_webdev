@@ -260,7 +260,8 @@ export function ProjectKickoffRoom() {
             {session.previewBlueprint ? (
               <InteractivePreviewCanvas
                 blueprint={session.previewBlueprint}
-                onOpenFeature={() => setActiveTab('spec')}
+                animateWiring={false}
+                onInspectFeature={() => setActiveTab('spec')}
               />
             ) : session.previewHtml ? (
               <iframe

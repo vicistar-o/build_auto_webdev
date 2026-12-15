@@ -13,6 +13,7 @@ import type {
   PublicPlatformConfig,
   ScopingMessageDTO,
 } from '../types';
+import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 
 interface ScopingArchitectChatProps {
   session: ProjectSessionDTO;
@@ -78,53 +79,6 @@ function getContextualPlaceholder(
     return 'e.g. People can pay online or send a bank transfer...';
   }
   return 'Write it in your own plain words...';
-}
-
-/**
- * Custom geometric precision-drafting motion emblem (zero AI sparkle clichés).
- */
-function EngineeringMotionMark() {
-  return (
-    <div className="brief-motion-emblem" aria-hidden="true">
-      <svg width="44" height="44" viewBox="0 0 44 44" fill="none">
-        <circle
-          cx="22"
-          cy="22"
-          r="18"
-          stroke="#d1e7dd"
-          strokeWidth="1.5"
-        />
-        <circle
-          cx="22"
-          cy="22"
-          r="18"
-          stroke="#052617"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeDasharray="16 14 6 14"
-          className="brief-orbit-outer"
-        />
-        <circle
-          cx="22"
-          cy="22"
-          r="11.5"
-          stroke="#00c46a"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeDasharray="24 48"
-          className="brief-orbit-inner"
-        />
-        <circle
-          cx="22"
-          cy="22"
-          r="4"
-          fill="#052617"
-          className="brief-orbit-core"
-        />
-        <circle cx="22" cy="22" r="1.6" fill="#00e07a" />
-      </svg>
-    </div>
-  );
 }
 
 /**
@@ -194,6 +148,7 @@ export function ScopingArchitectChat({
   const [inputText, setInputText] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showAddDetail, setShowAddDetail] = useState(false);
+  const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -318,8 +273,12 @@ export function ScopingArchitectChat({
     if (e) e.preventDefault();
     const cleaned = inputText.trim();
     if (!cleaned || sending) return;
+    const wasPostPreviewTweak = session.hasPreview && showAddDetail;
     setInputText('');
     setShowAddDetail(false);
+    if (wasPostPreviewTweak) {
+      setExpertNoteSaved(true);
+    }
     void onSendMessage(cleaned);
   };
 
@@ -495,8 +454,17 @@ export function ScopingArchitectChat({
               <div key="ready-state" className="brief-ready-panel brief-card-enter">
                 <div className="brief-ready-badge">
                   <CheckCircle2 size={15} strokeWidth={2.4} />
-                  <span>Ready to preview</span>
+                  <span>{session.hasPreview ? 'Blueprint ready' : 'Ready to preview'}</span>
                 </div>
+
+                {expertNoteSaved && session.hasPreview && (
+                  <div className="brief-noted-box">
+                    <CheckCircle2 size={16} strokeWidth={2.4} className="brief-noted-icon" />
+                    <p className="brief-noted-text">
+                      Saved — a Senior Expert will review your extra note alongside your blueprint.
+                    </p>
+                  </div>
+                )}
 
                 <h1 className="brief-question-title" aria-label={displayedHeadingSource}>
                   {typedHeading}
@@ -509,7 +477,7 @@ export function ScopingArchitectChat({
 
                 {keyModules.length > 0 && (
                   <div className="brief-modules-box brief-stagger-2">
-                    <div className="brief-modules-label">INCLUDED IN YOUR PREVIEW</div>
+                    <div className="brief-modules-label">INCLUDED IN YOUR BLUEPRINT</div>
                     <div className="brief-modules-grid">
                       {keyModules.slice(0, 4).map((mod) => (
                         <span key={mod} className="brief-module-tag">
@@ -527,7 +495,7 @@ export function ScopingArchitectChat({
                   className="brief-submit-btn is-ready anim-sheen brief-stagger-3"
                   onClick={onGeneratePreview}
                 >
-                  <span>View Live Preview</span>
+                  <span>{session.hasPreview ? 'Return to Blueprint' : 'View System Blueprint'}</span>
                   <ArrowRight size={18} strokeWidth={2.4} />
                 </button>
 
@@ -539,7 +507,9 @@ export function ScopingArchitectChat({
                     window.setTimeout(() => textareaRef.current?.focus(), 60);
                   }}
                 >
-                  Add another detail before preview
+                  {session.hasPreview
+                    ? 'Add a note for the Senior Expert'
+                    : 'Add another detail before blueprint'}
                 </button>
               </div>
             ) : (
