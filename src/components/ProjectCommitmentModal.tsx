@@ -1391,14 +1391,18 @@ function ProjectCommitmentModalInner({
                 {currentStep !== 'workspace_verifying' && triggeredFeature && (
                   <div className="context-banner">
                     <Lock size={13} />
-                    <span>Stage-1 setup: {triggeredFeature || projectTitle}</span>
+                    <span>
+                      {triggeredFeature.toLowerCase() === 'proceed to development'
+                        ? `Project File · ${projectTitle || session.referenceCode}`
+                        : `Stage-1 setup: ${triggeredFeature}`}
+                    </span>
                   </div>
                 )}
 
                 {/* BEAT 1: OWNERSHIP & DELIVERY MODE (15%) */}
                 {currentStep === 'ownership_setup' && (
                   <div className={isForward ? 'anim-fade-in' : ''}>
-                    <h1 className="modal-h1">How should we deliver and manage this build?</h1>
+                    <h1 className="modal-h1">How should we build and run this for you?</h1>
 
                     <div className="choice-stack">
                       <button
@@ -1420,9 +1424,9 @@ function ProjectCommitmentModalInner({
                             <Building2 size={20} />
                           </div>
                           <div className="choice-text">
-                            <strong className="choice-title">Managed Build in Your Name</strong>
+                            <strong className="choice-title">Build &amp; Manage Everything for Me</strong>
                             <span className="choice-desc">
-                              Registered to you while Aliax handles hosting, setup, and technical updates.
+                              It belongs to you, and Aliax keeps it online, working, and updated for you.
                             </span>
                           </div>
                         </div>
@@ -1437,7 +1441,7 @@ function ProjectCommitmentModalInner({
                         onClick={() => handleSelectOwnership('direct_code_handover')}
                       >
                         <div className="choice-card-top">
-                          <span className="choice-tag-muted">Self-Hosted</span>
+                          <span className="choice-tag-muted">I Have My Own Team</span>
                           <span className="choice-check" aria-hidden="true">
                             <Check size={14} strokeWidth={2.8} />
                           </span>
@@ -1447,9 +1451,9 @@ function ProjectCommitmentModalInner({
                             <Lock size={20} />
                           </div>
                           <div className="choice-text">
-                            <strong className="choice-title">Direct Source Code Handover</strong>
+                            <strong className="choice-title">Send Me the Files to Run Myself</strong>
                             <span className="choice-desc">
-                              Full source code delivered for your own team to host and manage.
+                              We hand over all the code and files so you or your own developer can run it.
                             </span>
                           </div>
                         </div>
@@ -1575,11 +1579,11 @@ function ProjectCommitmentModalInner({
                           <span className="trophy-row-value">{projectTitle}</span>
                         </div>
                         <div className="trophy-row">
-                          <span className="trophy-row-label">Delivery Mode</span>
+                          <span className="trophy-row-label">Setup Type</span>
                           <span className="trophy-row-value">
                             {ownershipMode === 'direct_code_handover'
-                              ? 'Direct Source Code Handover'
-                              : 'Managed Build in Your Name'}
+                              ? 'Send Me the Files to Run Myself'
+                              : 'Build & Manage Everything for Me'}
                           </span>
                         </div>
                         <div className="trophy-row">
@@ -1887,7 +1891,7 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 6: FINAL COMMITMENT (100%) */}
                 {currentStep === 'final_commitment' && (
                   <div className="anim-fade-in">
-                    <h1 className="modal-h1">Review &amp; start your Stage-1 build</h1>
+                    <h1 className="modal-h1">Review &amp; start your project</h1>
 
                     {/* Always-Available Light Studio Voice Note Card */}
                     {config.audioEnabled && (
@@ -1967,61 +1971,50 @@ function ProjectCommitmentModalInner({
                       <p className="audio-nudge-msg">{audioNudgeText}</p>
                     )}
 
-                    {/* Project File Summary Stub */}
-                    <div className="receipt-summary-card">
-                      <div className="receipt-row">
-                        <span>Owner</span>
-                        <strong>{ownerName || projectTitle}</strong>
-                      </div>
-                      <div className="receipt-row">
-                        <span>Project</span>
-                        <strong>{projectTitle}</strong>
-                      </div>
-                      <div className="receipt-row">
-                        <span>Delivery Line</span>
-                        <strong className="mono">
-                          {notifMethod === 'email'
-                            ? notifContact
-                            : maskPhoneDisplay(notifContact, visitorCountry)}
-                        </strong>
-                      </div>
-                      {launchTimeline && (
+                    {/* Unified Green-Outlined Project File & Senior Engineer Assurance Card (Zero Price on Screen) */}
+                    <div className="receipt-summary-card receipt-summary-card-featured">
+                      <div className="receipt-rows-block">
                         <div className="receipt-row">
-                          <span>Launch Timeline</span>
-                          <strong>{launchTimeline}</strong>
+                          <span>Owner</span>
+                          <strong>{ownerName || projectTitle}</strong>
                         </div>
-                      )}
-                      {budgetRange && (
                         <div className="receipt-row">
-                          <span>Project Budget</span>
-                          <strong>{budgetRange}</strong>
+                          <span>Project</span>
+                          <strong>{projectTitle}</strong>
                         </div>
-                      )}
-                    </div>
+                        <div className="receipt-row">
+                          <span>Delivery Line</span>
+                          <strong className="mono">
+                            {notifMethod === 'email'
+                              ? notifContact
+                              : maskPhoneDisplay(notifContact, visitorCountry)}
+                          </strong>
+                        </div>
+                        {launchTimeline && (
+                          <div className="receipt-row">
+                            <span>Launch Timeline</span>
+                            <strong>{launchTimeline}</strong>
+                          </div>
+                        )}
+                        {budgetRange && (
+                          <div className="receipt-row">
+                            <span>Project Budget</span>
+                            <strong>{budgetRange}</strong>
+                          </div>
+                        )}
+                      </div>
 
-                    {/* Commitment Block */}
-                    <div className="anchor-card">
-                      <div className="anchor-top-row">
-                        <div>
-                          <span className="anchor-kicker">
-                            Stage-1 Working Build &amp; Senior Expert Review
-                          </span>
-                          <div className="anchor-price">{pricing.formattedCommitment}</div>
-                        </div>
-                        <span className="anchor-deduct-badge">
-                          100% deducted from your main build
-                        </span>
-                      </div>
+                      <div className="receipt-card-divider" />
 
                       <ul className="anchor-guarantees">
                         <li>
                           <CheckCircle2 size={15} />
-                          <span>Senior Expert reviews your brief, timeline, and budget</span>
+                          <span>Senior Engineer reviews your brief, timeline, and budget</span>
                         </li>
                         <li>
                           <CheckCircle2 size={15} />
                           <span>
-                            Working Stage-1 build sent to your WhatsApp or Email to test
+                            Clickable Stage-1 preview sent to your WhatsApp or Email to test
                           </span>
                         </li>
                         <li>
@@ -2034,7 +2027,7 @@ function ProjectCommitmentModalInner({
                       </ul>
                     </div>
 
-                    {/* Primary CTA Gate */}
+                    {/* Primary CTA Gate (Zero Price Mentioned on Button) */}
                     <div style={{ marginTop: 16 }}>
                       {!config.audioEnabled || audioQualified ? (
                         <button
@@ -2047,13 +2040,11 @@ function ProjectCommitmentModalInner({
                           {paymentBusy ? (
                             <>
                               <Loader2 size={18} className="anim-spin" />
-                              <span>Opening Secure Checkout...</span>
+                              <span>Opening Secure Setup...</span>
                             </>
                           ) : (
                             <>
-                              <span>
-                                I Agree &amp; Start Stage-1 Build ({pricing.formattedCommitment})
-                              </span>
+                              <span>Proceed to Stage-1 Setup</span>
                               <ArrowRight size={18} />
                             </>
                           )}
@@ -2068,8 +2059,8 @@ function ProjectCommitmentModalInner({
                           <Volume2 size={17} />
                           <span>
                             {isPlayingAudio
-                              ? 'Listening to Engineering Desk note...'
-                              : 'Listen to Voice Note above to unlock'}
+                              ? 'Listening to Aliax Engineering Desk...'
+                              : 'Listen to Voice Note above to continue'}
                           </span>
                         </button>
                       )}
@@ -2090,16 +2081,18 @@ function ProjectCommitmentModalInner({
                         Have a question first? Message our Senior Expert
                       </button>
 
-                      <button
-                        id="toggle-transfer-sheet-btn"
-                        type="button"
-                        className="stage4-transfer-toggle"
-                        onClick={() => setShowTransferSheet((prev) => !prev)}
-                      >
-                        {showTransferSheet
-                          ? 'Hide Direct Bank Transfer'
-                          : 'Prefer Direct Bank Transfer or Receipt Upload?'}
-                      </button>
+                      {(!config.audioEnabled || audioQualified || showTransferSheet) && (
+                        <button
+                          id="toggle-transfer-sheet-btn"
+                          type="button"
+                          className="stage4-transfer-toggle"
+                          onClick={() => setShowTransferSheet((prev) => !prev)}
+                        >
+                          {showTransferSheet
+                            ? 'Hide Direct Bank Transfer'
+                            : 'Prefer Direct Bank Transfer or Receipt Upload?'}
+                        </button>
+                      )}
                     </div>
 
                     {paymentStatusNote && (
