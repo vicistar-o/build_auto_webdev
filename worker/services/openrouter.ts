@@ -44,16 +44,23 @@ interface OpenRouterCompletionResponse {
   };
 }
 
+function unwrapParsedObject<T>(val: unknown): T | null {
+  if (Array.isArray(val)) {
+    return val[0] && typeof val[0] === 'object' ? (val[0] as T) : null;
+  }
+  return val && typeof val === 'object' ? (val as T) : null;
+}
+
 function safeJsonParseObject<T>(rawText: string): T | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
   try {
-    return JSON.parse(trimmed) as T;
+    return unwrapParsedObject<T>(JSON.parse(trimmed));
   } catch {
     const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fenceMatch?.[1]) {
       try {
-        return JSON.parse(fenceMatch[1].trim()) as T;
+        return unwrapParsedObject<T>(JSON.parse(fenceMatch[1].trim()));
       } catch {
         // continue
       }
@@ -62,7 +69,7 @@ function safeJsonParseObject<T>(rawText: string): T | null {
     const lastBrace = trimmed.lastIndexOf('}');
     if (firstBrace >= 0 && lastBrace > firstBrace) {
       try {
-        return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as T;
+        return unwrapParsedObject<T>(JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)));
       } catch {
         return null;
       }
@@ -199,22 +206,78 @@ function resolveReasoningForModel(model: string, preferred: 'off' | 'low' | 'med
   return preferred;
 }
 
-// 100% STATIC cacheable system prompt (~365 tokens) — zero per-user variables inside system message!
+// 100% STATIC cacheable system prompt (~410 tokens) — zero per-user variables inside system message!
 const COMPACT_SCOPING_SYSTEM = `You are a calm, busy, authoritative Principal Software Engineer at Aliax Services scoping a mobile/web project on mobile.
 Rules:
-- Straight everyday English anyone understands at a glance. No jargon, no em-dashes, no bullets, no hype or praise ("Great idea/Awesome/Perfect/Understood/sir/boss/Your blueprint is ready").
-- Never assume they already own a business; say "this app/website/project" or "people using it". Never ask budget or quote prices.
-- SUNK-COST INVESTMENT: Ask sharp, domain-specific operational questions that make the client think through how their real system runs day-to-day (user actions, staff/admin approvals, records, access, or payment rules). Do NOT ask generic "Phones or laptops?" unless hardware/labs are genuinely the main technical decision (e.g. school CBT).
-- Use geo/mkt silently for context (never say "I see you are in X"). Match local examples/currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
-- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-2 sentence plain summary incorporating all answers so far","m":["3-6 short concrete modules"]}
-- n: ONLY fill if the user explicitly typed a brand/app name; MUST stay "" on T=1..3 when the user has not named it (never invent a placeholder name early).
-- r: 1 or 2 items, each 8-22 words. If 2 items: [0]=calm confirmation or practical engineering note, [1]=ONE clear direct question.
-- q (tap options): Return [] whenever typing builds real ownership. ONLY return 2-3 very short choices for a genuine closed choice (or ["I don't have a name yet"] on Turn 3).
+- Plain everyday English. No jargon, em-dashes, bullets, or hype ("Great idea/Awesome/Amazing/Wonderful/Perfect/Understood/sir/boss/Your blueprint is ready/Experience the Art of/get value/via").
+- NEVER start with "Okay", "Got it", "I understand", "We will build", "We build", "The system will handle", "Confirming:", "is noted", or parrot the user's Turn 1 sentence word-for-word.
+- Never assume they own a business; say "this app/website/project" or "people using it". Never quote prices.
+- Use geo/mkt silently (never say "I see you are in X"). Match currency/examples to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
+- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-2 sentence plain summary of all answers so far","m":["3-6 short concrete modules"]}
+- n: ONLY fill if the user explicitly gave a brand/app name (exact casing); MUST stay "" when unnamed.
+- r: 1 or 2 items, 8-22 words each. q: [] unless genuine closed choice or Turn 3 name chip.
+- Price-fishing: If user asks price/cost first, calmly explain in 1 plain sentence that cost depends on what the system must run (e.g. simple showcase vs live payments, dispatch, or admin approvals), then ask ONE concrete question about what people do on it.
 - Turn plan (see T in user msg):
-  T=1: ALWAYS q=[]. r[0]=calm 1-sentence confirmation of their exact workflow. r[1]=ONE sharp operational question tailored to their specific idea (how users use it, what admin approves, or how core flow works). p=45, ok=false.
-  T=2: If mkt_clarify=1, ask calmly who will mainly use and pay on this project with q=[local_chip,"Nigeria (₦)","International ($)"]. Otherwise: optional r[0]=at most 1 practical engineering insight ONLY if directly relevant (e.g. offline lab sync/PINs for CBT, installable PWA for loan apps to avoid Play Store FCCPC blocks, merchant Paystack/Stripe or transfer receipt check); question=ONE concrete follow-up on payments, admin approvals, access, or records tailored to their T=1 answer (q=[] or 2-3 crisp closed choices). p=72, ok=false.
-  T=3: Update "s" and "m" with their T=2 answer. If name empty, ask in 1 item: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, r=["Brief recorded for <name>.","Open the system blueprint below to review the layout."], p=100, ok=true, q=[].
-  T>=4: Force ok=true, p=100, q=[]. If name empty, set a clean domain-fitted working name in "n". Calmly state the brief is recorded and direct them to open the system blueprint below.`;
+  T=1: ALWAYS q=[]. r[0]=crisp 1-sentence engineering diagnosis of what makes their specific system work. r[1]=ONE sharp operational question on approvals, roles, fulfillment, or core workflow (NEVER "How will customers browse and add to cart?", NEVER jump straight to payments before core workflow, NEVER "Phones or laptops?" unless lab/hardware is core). p=45, ok=false.
+  T=2: If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"]. Otherwise: r[0]=MANDATORY 1-line practical insight when triggered (Loan/thrift: Google Play blocks loan apps without an FCCPC license, so an installable mobile web app/PWA keeps you live; School CBT lab: offline-first lab mode keeps all PCs running if internet drops and syncs scores to admin PC; Transfer-heavy NG flows: pairing online checkout with transfer-receipt upload lets staff confirm alerts before releasing orders); else concise reflection of T=1 mechanics. r[1]=ONE deepening operational rule on payments, approvals, reconciliation, or access (never repeat T=1 topic; never UI trivia like color pickers). q=[] unless closed A/B choice. p=72, ok=false.
+  T=3: Update s and m with T=2 answer. If user already gave a brand/app name (in name= or current msg), set n=<exact name>, ok=true, p=100, q=[]. If name empty, ask calmly: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false.
+  T>=4: Force ok=true, p=100, q=[]. If name empty, set a clean domain working name in n.`;
+
+function recoverExactBrandCasing(
+  rawAiName: string,
+  userMessages: string[],
+  deterministicName: string
+): string {
+  const trimmed = rawAiName.trim();
+  if (!trimmed) return deterministicName;
+
+  // If deterministic extractor captured a fuller multi-word name containing the truncated AI name (e.g. "St" vs "St. Jude Model...")
+  if (
+    deterministicName &&
+    deterministicName.length > trimmed.length &&
+    deterministicName.toLowerCase().startsWith(trimmed.toLowerCase())
+  ) {
+    return deterministicName;
+  }
+
+  const needleLower = trimmed.toLowerCase();
+  const needleCompact = needleLower.replace(/\s+/g, '');
+
+  for (const msg of userMessages) {
+    const lower = msg.toLowerCase();
+    const directIdx = lower.indexOf(needleLower);
+    if (directIdx >= 0) {
+      return msg.slice(directIdx, directIdx + trimmed.length).trim();
+    }
+
+    if (needleCompact.length >= 3) {
+      let compact = '';
+      const origIndices: number[] = [];
+      for (let i = 0; i < msg.length; i++) {
+        if (!/\s/.test(msg[i])) {
+          compact += msg[i].toLowerCase();
+          origIndices.push(i);
+        }
+      }
+      const compactIdx = compact.indexOf(needleCompact);
+      if (compactIdx >= 0) {
+        const startOrig = origIndices[compactIdx];
+        const endOrig = origIndices[compactIdx + needleCompact.length - 1];
+        const extracted = msg.slice(startOrig, endOrig + 1).trim();
+        if (extracted) return extracted;
+      }
+    }
+  }
+
+  if (
+    deterministicName &&
+    deterministicName.replace(/\s+/g, '').toLowerCase() === needleCompact
+  ) {
+    return deterministicName;
+  }
+
+  return trimmed;
+}
 
 export async function runScopingTurn(params: {
   apiKey?: string;
@@ -262,7 +325,7 @@ export async function runScopingTurn(params: {
       ? history[history.length - 1].content
       : '';
   const isAnsweringNamePrompt =
-    /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
+    /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b|\bwhat is the name\b|\bname for this\b/i.test(
       prevAssistantContent
     );
 
@@ -369,7 +432,7 @@ export async function runScopingTurn(params: {
     }
 
     const parsed = safeJsonParseObject<{
-      r?: string[];
+      r?: string[] | string;
       q?: string[];
       p?: number;
       ok?: boolean;
@@ -387,6 +450,8 @@ export async function runScopingTurn(params: {
 
     const rawReplies = Array.isArray(parsed?.r)
       ? parsed.r.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 2)
+      : typeof parsed?.r === 'string' && parsed.r.trim()
+      ? [parsed.r.trim()]
       : Array.isArray(parsed?.replies)
       ? parsed.replies.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 2)
       : parsed?.reply
@@ -394,35 +459,128 @@ export async function runScopingTurn(params: {
       : [];
 
     if (!parsed || rawReplies.length === 0) {
-      throw new Error('Malformed JSON from scoping model');
+      throw new Error(`Malformed JSON from scoping model: ${rawContent.slice(0, 200)}`);
     }
 
-    const cleanedReplies = rawReplies.map(normalizeHighStatusBubble).filter(Boolean);
+    let cleanedReplies = rawReplies.map(normalizeHighStatusBubble).filter(Boolean);
+    if (cleanedReplies.length === 2) {
+      const first = cleanedReplies[0];
+      const second = cleanedReplies[1];
+      if (first.toLowerCase().endsWith(second.toLowerCase())) {
+        const stripped = first.slice(0, first.length - second.length).trim();
+        cleanedReplies = stripped ? [stripped, second] : [second];
+      }
+    }
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
     const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
     const forceReady = userTurnNumber >= 4;
-    const isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
 
-    // Guard against AI inventing placeholder names (e.g. "ChurchConnect") on Turns 1-3 before the user names it
-    const userCorpusLower = [
+    // Guard against AI inventing placeholder names (e.g. "ChurchConnect", "WigOrderNG") on Turns 1-3 before the user names it
+    const userMessagesDesc = [
+      userMessage,
       ...history
         .filter((m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim()))
-        .map((m) => m.content),
-      userMessage,
-    ]
-      .join(' ')
-      .toLowerCase();
+        .map((m) => m.content)
+        .reverse(),
+    ];
+    const userCorpusLower = userMessagesDesc.join(' ').toLowerCase();
+    const userCorpusCompact = userCorpusLower.replace(/\s+/g, '');
     const rawAiName = (parsed.n || parsed.extractedSpec?.businessName || '').trim();
+    const rawAiLower = rawAiName.toLowerCase();
+    const rawAiCompact = rawAiLower.replace(/\s+/g, '');
     const aiNameMentionedByUser =
       Boolean(rawAiName) &&
-      (userCorpusLower.includes(rawAiName.toLowerCase()) ||
-        (prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiName.toLowerCase()));
-    const verifiedBrandName = isReady
-      ? rawAiName || instantTurn.extractedSpec.businessName
-      : aiNameMentionedByUser
-      ? rawAiName
-      : instantTurn.extractedSpec.businessName;
+      (userCorpusLower.includes(rawAiLower) ||
+        (rawAiCompact.length >= 3 && userCorpusCompact.includes(rawAiCompact)) ||
+        Boolean(prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiLower));
+
+    const casedAiName = aiNameMentionedByUser
+      ? recoverExactBrandCasing(rawAiName, userMessagesDesc, instantTurn.extractedSpec.businessName)
+      : '';
+
+    let isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
+    let verifiedBrandName =
+      casedAiName || instantTurn.extractedSpec.businessName || prevSpec.businessName || '';
+
+    if (forceReady && !verifiedBrandName) {
+      verifiedBrandName = rawAiName || instantTurn.extractedSpec.businessName;
+    }
+
+    const productLabel =
+      projectType === 'mobile_app'
+        ? 'mobile app'
+        : projectType === 'website'
+        ? 'website'
+        : 'website and app';
+
+    let finalReplies = cleanedReplies;
+    const rawSuggestions = Array.isArray(parsed.q)
+      ? parsed.q
+      : Array.isArray(parsed.suggestedReplies)
+      ? parsed.suggestedReplies
+      : [];
+    let suggestions =
+      isReady || userTurnNumber === 1
+        ? []
+        : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
+    let readiness = isReady
+      ? 100
+      : Math.max(
+          30,
+          Math.min(95, Number(parsed.p ?? parsed.readinessPercent) || userTurnNumber * 28)
+        );
+
+    if (userTurnNumber === 3) {
+      const nameQuestion = `What name should appear on this ${productLabel}?`;
+      if (!verifiedBrandName) {
+        isReady = false;
+        readiness = 88;
+        suggestions = ["I don't have a name yet"];
+        const firstBubble =
+          finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
+            ? finalReplies[0]
+            : null;
+        finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
+      } else {
+        isReady = true;
+        readiness = 100;
+        suggestions = [];
+        finalReplies = [
+          `Brief recorded for ${verifiedBrandName}.`,
+          'Open the system blueprint below to review the layout and modules.',
+        ];
+      }
+    }
+
+    if (!isReady && userTurnNumber <= 2) {
+      const normCurrent = finalReplies.join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
+      const normPrev = prevAssistantContent.toLowerCase().replace(/\s+/g, ' ').trim();
+      const isVerbatimRepeat =
+        Boolean(normPrev) &&
+        normCurrent.length > 15 &&
+        (normCurrent === normPrev || normPrev.includes(normCurrent));
+      const lacksQuestion = !/\?/.test(normCurrent);
+      if (isVerbatimRepeat || lacksQuestion) {
+        const preservedSummary =
+          prevSpec.coreSummary && prevSpec.coreSummary.trim().length > instantTurn.extractedSpec.coreSummary.trim().length
+            ? prevSpec.coreSummary.trim()
+            : instantTurn.extractedSpec.coreSummary;
+        const preservedModules =
+          prevSpec.keyModules && prevSpec.keyModules.length >= 3
+            ? Array.from(new Set([...prevSpec.keyModules, ...instantTurn.extractedSpec.keyModules])).slice(0, 6)
+            : instantTurn.extractedSpec.keyModules;
+        return {
+          ...instantTurn,
+          extractedSpec: {
+            ...instantTurn.extractedSpec,
+            coreSummary: preservedSummary,
+            keyModules: preservedModules,
+          },
+          engineSource: 'fallback',
+        };
+      }
+    }
 
     const aiPatch: Partial<ExtractedSpec> = parsed.extractedSpec
       ? {
@@ -445,32 +603,15 @@ export async function runScopingTurn(params: {
         };
 
     const merged = mergeSpec(prevSpec, aiPatch, projectType);
-    const readiness = isReady
-      ? 100
-      : Math.max(
-          30,
-          Math.min(95, Number(parsed.p ?? parsed.readinessPercent) || userTurnNumber * 28)
-        );
 
     if (isReady && !merged.businessName) {
       merged.businessName = instantTurn.extractedSpec.businessName;
       merged.projectTitle = instantTurn.extractedSpec.projectTitle;
     }
 
-    const rawSuggestions = Array.isArray(parsed.q)
-      ? parsed.q
-      : Array.isArray(parsed.suggestedReplies)
-      ? parsed.suggestedReplies
-      : [];
-    // Turn 1 always invites typed operational input (sunk-cost investment); chips apply on Turn 2+ only
-    const suggestions =
-      isReady || userTurnNumber === 1
-        ? []
-        : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
-
     return {
-      reply: cleanedReplies.join('\n\n'),
-      replies: cleanedReplies,
+      reply: finalReplies.join('\n\n'),
+      replies: finalReplies,
       suggestedReplies: suggestions,
       readinessPercent: readiness,
       isReadyForPreview: isReady,
@@ -485,8 +626,29 @@ export async function runScopingTurn(params: {
         error: err instanceof Error ? err.message : String(err),
       })
     );
+    const fallbackTurn = runInstantScopingTurn({
+      userMessage,
+      history,
+      projectType,
+      prevSpec,
+      visitorCountry,
+      forceFinalizeNameOnly: userTurnNumber >= 4,
+    });
+    const preservedSummary =
+      prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fallbackTurn.extractedSpec.coreSummary.trim().length
+        ? prevSpec.coreSummary.trim()
+        : fallbackTurn.extractedSpec.coreSummary;
+    const preservedModules =
+      prevSpec.keyModules && prevSpec.keyModules.length >= 3
+        ? Array.from(new Set([...prevSpec.keyModules, ...fallbackTurn.extractedSpec.keyModules])).slice(0, 6)
+        : fallbackTurn.extractedSpec.keyModules;
     return {
-      ...runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry }),
+      ...fallbackTurn,
+      extractedSpec: {
+        ...fallbackTurn.extractedSpec,
+        coreSummary: preservedSummary,
+        keyModules: preservedModules,
+      },
       engineSource: 'fallback',
     };
   }
@@ -896,35 +1058,38 @@ function normalizePreviewBlueprint(
   };
 }
 
-// 100% STATIC cacheable 9-field creative overlay prompt (~270 tokens, ~240 output tokens!)
-// instantEngine supplies the rock-solid structural skeleton (archetype, palette, blueprintTag,
-// domainOrWindowTitle, 360px bottom nav <=11 chars, Device pillar, exact Payment/NoPayment card, Admin gate).
-// AI ONLY writes the hyper-tailored hero, 4 custom tiles, and 4 live mobile rows!
+// 100% STATIC cacheable creative overlay prompt (~330 tokens)
+// instantEngine supplies the rock-solid structural skeleton (archetype, blueprintTag,
+// domainOrWindowTitle, 360px bottom nav <=11 chars, and exact Payment/NoPayment systemCards[1]).
+// AI tailors palette, tagline, pillars, hero, 4 custom tiles, 4 live mobile rows, and systemCards[0 & 2].
 const LEAN_BLUEPRINT_SYSTEM = `Senior Architect at Aliax Services. Return ONLY valid minified JSON customizing wireframe copy for the client's exact idea.
 Rules:
-- Plain everyday English, NO HTML tags, NO markdown, NO old dates (use Today/Tomorrow/Fri).
-- Use the currency in cur= (e.g. ₦ for NG, £ for GB, $ for US/INTL, GH₵ for GH, KSh for KE) and match local terms/payments to mkt=.
-- Tiles MUST be 4 concrete items, services, routes, or subjects specific to the user's exact idea (never generic words like "Support" or "Offline Access").
-- Tile "p" MUST be a short price in cur= OR short stat ("30 Mins", "Open").
-- Rows MUST be realistic live activity status entries (never placeholder words like "Phone Number", "Links", or "080 XXX").
-- If payment=no_payment: NEVER use currency symbols (₦/£/$), Paystack, Stripe, transfer, or payment anywhere; use words like "Open", "Daily", "Live", "Free".
+- Plain everyday English, NO HTML tags, NO markdown, NO old dates (use Today/Tomorrow/Fri), NO brochure fluff ("Experience the Art of").
+- Use cur= (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) and match local terms to mkt=. NEVER invent ₦5,000 or ₦ 5,000 in rows unless user stated 5000.
+- Palette by domain: navy_gold(finance/coop/corporate/legal), forest_emerald(health/clinic/agro/estate/security), orange_charcoal(food/logistics/dispatch/retail), royal_amber(fashion/tailoring/school/church/events), crimson_slate(emergency/alerts).
+- Tiles MUST be 4 concrete items, services, routes, or subjects specific to the idea (never "Support" or "Offline Access"). "a" MUST be a real 1-2w action verb (Open|Book|Verify|Track|Apply), never "1w" or currency. "p" MUST be a short price in cur= or stat ("30 Mins", "Open").
+- Rows MUST be realistic live activity status entries (never "Phone Number", "Links", or "080 XXX").
+- If payment=no_payment: NEVER use currency symbols (₦/£/$), Paystack, Stripe, transfer, or payment anywhere; use "Open", "Daily", "Live", "Free".
 - If payment=bank_transfer: NEVER mention Paystack or Stripe.
 - Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
 Exact JSON keys:
-{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
-If client_change is provided, apply every requested change (including color/palette, new features, or sections) while keeping the rest accurate. Exact counts: 3 tags, 3 tabs, 4 tiles, 4 rows.`;
+{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","tag":"4-7w plain tagline","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"pil":[{"t":"2-3w","s":"3-5w"}],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1-2w verb e.g. Open|Book|Verify|Track|Apply"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}],"sc":[{"t":"UPPERCASE 2-4W","d":"6-10w","i":["2-3w","2-3w"]}]}
+If client_change is provided, apply every requested change while keeping the rest accurate. Exact counts: 3 tags, 3 pil, 3 tabs, 4 tiles, 4 rows, 2 sc (approval/access gate & records/alerts).`;
 
 interface LeanBlueprintOverlay {
   pal?: string;
+  tag?: string;
   sub?: string;
   hero?: string;
   tags?: string[];
+  pil?: Array<{ t?: string; s?: string }>;
   sec?: string;
   tabs?: string[];
   cta?: string;
   tiles?: Array<{ t?: string; s?: string; p?: string; b?: string; i?: string; a?: string }>;
   mh?: string;
   rows?: Array<{ l?: string; v?: string }>;
+  sc?: Array<{ t?: string; d?: string; i?: string[] }>;
 }
 
 function stripTagsClean(raw: unknown, fallback = ''): string {
@@ -943,26 +1108,56 @@ function violatesPaymentRule(text: string, paymentPref: string): boolean {
   return false;
 }
 
+function isBrochureFluff(text: string): boolean {
+  return /\bexperience the art of\b/i.test(text);
+}
+
+function isFunnelFeeLeak(text: string, userMentioned5000: boolean): boolean {
+  return !userMentioned5000 && /₦\s*5[,\s]?000/i.test(text);
+}
+
+function isJunkActionLabel(label: string): boolean {
+  return label.length < 2 || /^(\d+w?|₦|\$|£|live|daily|open\s*1)$/i.test(label);
+}
+
 function isPlaceholderRow(label: string, value: string): boolean {
   const combined = `${label} ${value}`.toLowerCase();
-  return /\b(?:phone\s+number|080\s*xxx|xxx|example\.com|^links?$|^social$)\b/i.test(combined);
+  return /\b(?:phone\s+number|080\s*x{3,}|x{3,}|example\.com|^links?$|^social$)\b/i.test(combined);
+}
+
+function toTitleCaseTag(tag: string): string {
+  return tag.replace(/\b([a-z])/g, (_, ch: string) => ch.toUpperCase());
 }
 
 function applyLeanBlueprintOverlay(
   overlay: LeanBlueprintOverlay,
   baseBlueprint: PreviewBlueprint,
   paymentPref: string,
-  explicitPalette: BlueprintPaletteId | null
+  explicitPalette: BlueprintPaletteId | null,
+  userMentioned5000 = false,
+  allowOverlayPalette = false
 ): PreviewBlueprint {
   const baseArch = baseBlueprint.architecture!;
 
   const resolvedPalette =
     explicitPalette ||
-    (overlay.pal ? clampPalette(overlay.pal, baseArch.palette) : baseArch.palette);
+    (allowOverlayPalette && overlay.pal ? clampPalette(overlay.pal, baseArch.palette) : baseArch.palette);
+  const rawTagline = stripTagsClean(overlay.tag, baseBlueprint.tagline);
+  const safeTagline =
+    overlay.tag &&
+    !violatesPaymentRule(rawTagline, paymentPref) &&
+    !isBrochureFluff(rawTagline) &&
+    !isFunnelFeeLeak(rawTagline, userMentioned5000)
+      ? rawTagline
+      : baseBlueprint.tagline;
   const safeSub = stripTagsClean(overlay.sub, baseArch.brandSubtitle).toUpperCase();
+  const rawHero = stripTagsClean(overlay.hero, baseArch.heroHeadline);
   const safeHero =
-    overlay.hero && !violatesPaymentRule(overlay.hero, paymentPref)
-      ? stripTagsClean(overlay.hero, baseArch.heroHeadline)
+    overlay.hero &&
+    !violatesPaymentRule(rawHero, paymentPref) &&
+    !isBrochureFluff(rawHero) &&
+    !isFunnelFeeLeak(rawHero, userMentioned5000)
+      ? rawHero
       : baseArch.heroHeadline;
 
   const safeTags =
@@ -970,8 +1165,30 @@ function applyLeanBlueprintOverlay(
       ? overlay.tags
           .map((t) => stripTagsClean(t))
           .filter((t) => t && !violatesPaymentRule(t, paymentPref))
+          .map(toTitleCaseTag)
           .slice(0, 3)
       : baseArch.heroTags;
+
+  const safePillars: BlueprintPillar[] =
+    Array.isArray(overlay.pil) && overlay.pil.length >= 2
+      ? baseArch.pillars.map((fb, idx) => {
+          const cand = overlay.pil?.[idx];
+          const title = stripTagsClean(cand?.t, fb.title);
+          const subtitle = stripTagsClean(cand?.s, fb.subtitle);
+          if (
+            !cand?.t ||
+            violatesPaymentRule(`${title} ${subtitle}`, paymentPref) ||
+            isBrochureFluff(`${title} ${subtitle}`)
+          ) {
+            return fb;
+          }
+          return {
+            title,
+            subtitle,
+            tone: fb.tone,
+          };
+        })
+      : baseArch.pillars;
 
   const safeSec = stripTagsClean(overlay.sec, baseArch.modeLabel);
   const safeTabs =
@@ -994,10 +1211,19 @@ function applyLeanBlueprintOverlay(
           const title = stripTagsClean(t?.t, fb.title);
           const subtitle = stripTagsClean(t?.s, fb.subtitle || '');
           const rawPrice = stripTagsClean(t?.p, fb.priceOrMeta || '');
-          const priceOrMeta = violatesPaymentRule(rawPrice, paymentPref) ? 'Open' : rawPrice;
+          const priceOrMeta =
+            paymentPref === 'pins_only' && /₦|£|\$|gh₵|ksh/i.test(rawPrice)
+              ? 'PIN Access'
+              : violatesPaymentRule(rawPrice, paymentPref) || isFunnelFeeLeak(rawPrice, userMentioned5000)
+              ? 'Open'
+              : rawPrice;
           const badge = stripTagsClean(t?.b, fb.badge || 'LIVE').toUpperCase();
-          const actionLabel = stripTagsClean(t?.a, fb.actionLabel || 'Open');
-          if (violatesPaymentRule(`${title} ${subtitle}`, paymentPref)) {
+          const rawAction = stripTagsClean(t?.a, fb.actionLabel || 'Open');
+          const actionLabel = isJunkActionLabel(rawAction) ? fb.actionLabel || 'Open' : rawAction;
+          if (
+            violatesPaymentRule(`${title} ${subtitle}`, paymentPref) ||
+            isFunnelFeeLeak(`${title} ${subtitle}`, userMentioned5000)
+          ) {
             return fb;
           }
           return {
@@ -1022,7 +1248,11 @@ function applyLeanBlueprintOverlay(
           const fb = baseArch.mobileScreen.rows[idx % baseArch.mobileScreen.rows.length];
           const label = stripTagsClean(r?.l, fb.label);
           const value = stripTagsClean(r?.v, fb.value || '');
-          if (violatesPaymentRule(`${label} ${value}`, paymentPref) || isPlaceholderRow(label, value)) {
+          if (
+            violatesPaymentRule(`${label} ${value}`, paymentPref) ||
+            isFunnelFeeLeak(`${label} ${value}`, userMentioned5000) ||
+            isPlaceholderRow(label, value)
+          ) {
             return fb;
           }
           return {
@@ -1033,10 +1263,50 @@ function applyLeanBlueprintOverlay(
         })
       : baseArch.mobileScreen.rows;
 
+  const mergeSystemCard = (
+    cand: { t?: string; d?: string; i?: string[] } | undefined,
+    fb: BlueprintSystemCard
+  ): BlueprintSystemCard => {
+    if (!cand || typeof cand !== 'object') return fb;
+    const title = stripTagsClean(cand.t, fb.title).toUpperCase();
+    const description = stripTagsClean(cand.d, fb.description);
+    const items =
+      Array.isArray(cand.i) && cand.i.length > 0
+        ? cand.i
+            .map((it) => stripTagsClean(it))
+            .filter((it) => it && !violatesPaymentRule(it, paymentPref))
+            .slice(0, 4)
+        : fb.items;
+    if (
+      !cand.t ||
+      violatesPaymentRule(`${title} ${description}`, paymentPref) ||
+      isBrochureFluff(`${title} ${description}`)
+    ) {
+      return fb;
+    }
+    return {
+      ...fb,
+      title,
+      description,
+      items: items.length > 0 ? items : fb.items,
+    };
+  };
+
+  // Preserve systemCards[1] (payment/no_payment) from instantEngine so payment rules remain 100% leak-proof
+  const safeSystemCards: BlueprintSystemCard[] =
+    Array.isArray(overlay.sc) && overlay.sc.length >= 1 && baseArch.systemCards.length >= 3
+      ? [
+          mergeSystemCard(overlay.sc[0], baseArch.systemCards[0]),
+          baseArch.systemCards[1],
+          mergeSystemCard(overlay.sc[1], baseArch.systemCards[2]),
+        ]
+      : baseArch.systemCards;
+
   const mergedArch: BlueprintArchitecture = {
     ...baseArch,
     palette: resolvedPalette,
     brandSubtitle: safeSub,
+    pillars: safePillars,
     heroHeadline: safeHero,
     heroTags: safeTags.length >= 2 ? safeTags : baseArch.heroTags,
     modeLabel: safeSec,
@@ -1048,6 +1318,7 @@ function applyLeanBlueprintOverlay(
       headline: safeMobHead,
       rows: safeRows,
     },
+    systemCards: safeSystemCards,
   };
 
   const derivedAccent: PreviewBlueprint['accentColor'] =
@@ -1061,10 +1332,13 @@ function applyLeanBlueprintOverlay(
 
   return {
     ...baseBlueprint,
+    tagline: safeTagline,
     accentColor: derivedAccent,
     heroMetric: {
       ...baseBlueprint.heroMetric,
+      label: safePillars[0]?.title || baseBlueprint.heroMetric.label,
       value: safeTiles[0]?.priceOrMeta || baseBlueprint.heroMetric.value,
+      delta: safePillars[0]?.subtitle || baseBlueprint.heroMetric.delta,
     },
     architecture: mergedArch,
     views: [
@@ -1174,9 +1448,22 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
     const isLegacyFullBlueprint =
       (parsed.architecture && typeof parsed.architecture === 'object') ||
       (Array.isArray(parsed.views) && parsed.views.length >= 2);
+    const userMentioned5000 = /5[,\s]?000/.test(
+      [...history.filter((m) => m.role === 'user').map((m) => m.content), spec.coreSummary].join(' ')
+    );
+    const allowOverlayPalette = Boolean(
+      explicitPalette || existingBlueprint || signals.domain === 'universal_custom'
+    );
     const blueprint = isLegacyFullBlueprint
       ? normalizePreviewBlueprint(parsed, spec, projectType, history)
-      : applyLeanBlueprintOverlay(parsed, baseBlueprint, signals.paymentPref, explicitPalette);
+      : applyLeanBlueprintOverlay(
+          parsed,
+          baseBlueprint,
+          signals.paymentPref,
+          explicitPalette,
+          userMentioned5000,
+          allowOverlayPalette
+        );
 
     return {
       html: JSON.stringify(blueprint),

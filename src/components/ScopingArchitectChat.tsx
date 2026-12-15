@@ -344,11 +344,11 @@ export function ScopingArchitectChat({
   const reviewingTitle =
     progressPercent >= 85
       ? reviewPhase === 0
-        ? 'Noting your details...'
-        : 'Finalizing your project brief...'
+        ? 'Recording your details...'
+        : 'Locking your brief...'
       : reviewPhase === 0
-      ? 'Noting your details...'
-      : 'Updating your project plan...';
+      ? 'Recording your workflow...'
+      : 'Updating your brief...';
 
   return (
     <main className="brief-screen anim-stage-enter">
@@ -396,8 +396,8 @@ export function ScopingArchitectChat({
                   <Check size={12} strokeWidth={3} />
                 </span>
                 <span>
-                  Brief saved · {qaPairs.length}{' '}
-                  {qaPairs.length === 1 ? 'answer' : 'answers'} captured
+                  {session.isReadyForPreview ? 'Brief complete' : 'Brief in progress'} ·{' '}
+                  {qaPairs.length} {qaPairs.length === 1 ? 'note' : 'notes'} saved
                 </span>
               </span>
               <span className="brief-history-right">
@@ -530,7 +530,7 @@ export function ScopingArchitectChat({
                   <div className="brief-modules-box brief-stagger-2">
                     <div className="brief-modules-label">PLANNED MODULES</div>
                     <div className="brief-modules-grid">
-                      {keyModules.slice(0, 4).map((mod) => (
+                      {keyModules.slice(0, 6).map((mod) => (
                         <span key={mod} className="brief-module-tag">
                           <Check size={12} strokeWidth={2.8} />
                           <span>{mod}</span>
@@ -546,7 +546,7 @@ export function ScopingArchitectChat({
                   className="brief-submit-btn is-ready anim-sheen brief-stagger-3"
                   onClick={onGeneratePreview}
                 >
-                  <span>{session.hasPreview ? 'Return to Blueprint' : 'View System Blueprint'}</span>
+                  <span>{session.hasPreview ? 'Return to Blueprint' : 'Open System Blueprint'}</span>
                   <ArrowRight size={18} strokeWidth={2.4} />
                 </button>
 
@@ -562,7 +562,7 @@ export function ScopingArchitectChat({
                     ? canLiveUpdateBlueprint
                       ? 'Change color, sections, or add a feature'
                       : 'Add a note for the Senior Expert'
-                    : 'Add another detail before blueprint'}
+                    : 'Add another detail first'}
                 </button>
               </div>
             ) : (
@@ -586,19 +586,14 @@ export function ScopingArchitectChat({
 
                   {isTurnZero && (
                     <p className="brief-question-helper brief-stagger-1">
-                      Explain it in simple words — 1 or 2 sentences is enough.
-                    </p>
-                  )}
-                  {hasChoiceCards && (
-                    <p className="brief-question-helper brief-stagger-1">
-                      Select an option below to continue.
+                      Describe what it should do in 1 or 2 plain sentences.
                     </p>
                   )}
                   {showAddDetail && session.hasPreview && (
                     <p className="brief-question-helper brief-stagger-1">
                       {canLiveUpdateBlueprint
                         ? 'Want a different color, a new section, or an extra feature? Write it below and we will update your blueprint.'
-                        : 'Write any color, layout, or feature note below — a Senior Expert will include it in your build.'}
+                        : 'Write any color, layout, or feature note below. A Senior Expert will include it in your build.'}
                     </p>
                   )}
                 </div>
@@ -660,10 +655,14 @@ export function ScopingArchitectChat({
                             ? 'YOUR IDEA'
                             : 'YOUR ANSWER'}
                         </span>
-                        <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
-                          <span className="brief-composer-dot" />
-                          <span>{hasInput ? 'Ready' : 'Plain English'}</span>
-                        </span>
+                        {(hasInput || isTurnZero || isNameQuestion) && (
+                          <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
+                            <span className="brief-composer-dot" />
+                            <span>
+                              {hasInput ? 'Ready' : isTurnZero ? '1 to 2 sentences' : 'Short name'}
+                            </span>
+                          </span>
+                        )}
                       </div>
 
                       <label htmlFor="chat-message-input" className="sr-only">

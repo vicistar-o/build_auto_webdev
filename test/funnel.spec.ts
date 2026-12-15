@@ -2,6 +2,7 @@ import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloud
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../worker/index';
 import { buildFallbackPreviewBlueprint } from '../worker/services/openrouter';
+import { detectDomain, detectSubVariant, extractClientSignals } from '../worker/services/instantEngine';
 import type { AppEnv, ExtractedSpec } from '../worker/types';
 
 function makeTestEnv(overrides: Partial<AppEnv> = {}): AppEnv {
@@ -1215,5 +1216,131 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(t5Json.engineSource).toBe('fast_path');
     expect(t5Json.session.isReadyForPreview).toBe(true);
     expect(t5Json.session.readinessPercent).toBe(100);
+  });
+
+  it('preserves honorific brand names, classifies estate_gate/ajo_thrift/agro-tractor accurately, and blocks pins_only price leaks + junk actionLabels', async () => {
+    // 1. Honorific brand extraction (must not truncate at "St.")
+    const stJudeSignals = extractClientSignals(
+      [{ role: 'assistant', content: 'What name should appear on this mobile app?' }],
+      'St. Jude Model Secondary School Onitsha. Please include offline CBT.',
+      {
+        businessName: '',
+        projectTitle: '',
+        industry: '',
+        coreSummary: '',
+        targetUsers: '',
+        platforms: 'Mobile App',
+        keyModules: [],
+        scopeAssuranceBadge: '',
+        nigerianOperationalNotes: [],
+      },
+      'mobile_app'
+    );
+    expect(stJudeSignals.brandName).toBe('St. Jude Model Secondary School Onitsha');
+
+    // 2. Sub-variant & domain collision checks
+    const estateText = 'Estate resident gate-pass and visitor code app for Lekki security guards and service charge deactivation';
+    const estateDomain = detectDomain(estateText);
+    expect(detectSubVariant(estateDomain, estateText)).toBe('estate_gate');
+
+    const ajoText = 'Cooperative thrift ajo savings group manager with treasurer approval and payout rotation';
+    const ajoDomain = detectDomain(ajoText);
+    expect(ajoDomain).toBe('lending_fintech');
+    expect(detectSubVariant(ajoDomain, ajoText)).toBe('ajo_thrift');
+
+    const agroText = 'A cassava farm tractor sharing and hourly booking cooperative for farmers in Benue';
+    expect(detectDomain(agroText)).not.toBe('lending_fintech');
+
+    // 3. pins_only zero ₦ price leak + junk actionLabel ("1w") rejection in generate-preview
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'School CBT System' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith('https://openrouter.ai/')) {
+        return mockOpenRouterScopingJson({
+          pal: 'royal_amber',
+          sub: 'Offline CBT Lab',
+          hero: 'Run Offline CBT Exams',
+          tags: ['cbt', 'offline', 'pins'],
+          sec: 'Exam Modules',
+          tabs: ['Students', 'Teachers'],
+          cta: 'Start Exam',
+          tiles: [
+            { t: 'WAEC Mock Exam', s: 'Timed offline session', p: '₦ 5,000', b: 'LIVE', i: 'clock', a: '1w' },
+          ],
+          mh: 'Student Portal',
+          rows: [{ k: 'Access Fee', v: '₦ 5,000' }],
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({ ai_mode: 'instant_only' }),
+    });
+
+    try {
+      await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Offline CBT app for St. Jude Model Secondary School Onitsha, students use scratch PINs only.',
+        }),
+      });
+      await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Students use access PINs only, no online payment' }),
+      });
+
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': 'aliax-admin-2026',
+        },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+
+      const bpRes = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRegenerate: false }),
+      });
+      expect(bpRes.status).toBe(200);
+      const bpJson = (await bpRes.json()) as {
+        session: {
+          previewBlueprint: {
+            architecture?: {
+              tiles: Array<{ priceOrMeta?: string; actionLabel?: string }>;
+            };
+          };
+        };
+      };
+      const serialized = JSON.stringify(bpJson.session.previewBlueprint);
+      expect(serialized).not.toContain('₦');
+      const tiles = bpJson.session.previewBlueprint.architecture?.tiles || [];
+      expect(tiles.length).toBeGreaterThan(0);
+      expect(tiles.every((tile) => tile.actionLabel !== '1w')).toBe(true);
+    } finally {
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': 'aliax-admin-2026',
+        },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+    }
   });
 });

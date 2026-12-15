@@ -45,8 +45,10 @@ export type InstantSubVariant =
   | 'vet_clinic'
   | 'dental_eye'
   | 'hotel_shortlet'
+  | 'estate_gate'
   | 'mosque_islamic'
   | 'secular_org'
+  | 'ajo_thrift'
   | 'agro_factory_fuel'
   | 'pos_fx_finance'
   | 'laundry_clean'
@@ -391,14 +393,15 @@ const DOMAIN_RULES: DomainRule[] = [
       /\blaundry\b|\bdry\s*clean/i,
       /\bcar\s*wash\b|\bauto\s+detail/i,
       /\btailor\b|\bagbada\b|\bsewing\b|\bmeasurement/i,
-      /\bgym\b|\bfitness\b/i,
+      /\bgym\b/i,
+      /\bfitness\b/i,
       /\bcleaning\s+(service|company|app)/i,
       /\bartisan/i,
       /\bmechanic\b|\bauto\s+repair\b|\broadside\b|\btow\s+truck\b|\bplumber\b|\belectrician\b|\bac\s+repair\b/i,
       /\bphotography\b|\bphotographer\b|\bvideograph|\bcinematograph|\bshoot\s+booking\b/i,
       /\bprinting\s+press\b/i,
     ],
-    medium: [/\bhair\b/i, /\bnails?\b/i, /\bskincare\b/i, /\brepair/i, /\bstudio\b/i, /\bhome\s+service/i],
+    medium: [/\bhair\b/i, /\bnails?\b/i, /\bskincare\b/i, /\brepair/i, /\bstudio\b/i, /\bhome\s+service/i, /\btrainer\b/i, /\bworkout\b/i, /\bmembership\b/i],
   },
   {
     id: 'consulting_corporate',
@@ -583,10 +586,37 @@ function toCleanTitleCase(raw: string): string {
     .join(' ');
 }
 
+function protectHonorificDots(text: string): string {
+  return text.replace(/\b(St|Dr|Mr|Mrs|Ms|Rev|Prof|Mt)\./gi, '$1__DOT__');
+}
+
+function restoreHonorificDots(text: string): string {
+  return text.replace(/__DOT__/g, '.');
+}
+
+function stripNameLeadIn(text: string): string {
+  return text
+    .replace(
+      /^(it is|its|it's|call it|let'?s call it|use|name it|my (?:business|brand|project|app|site|school|church|clinic|store|shop|estate|cooperative) is|our (?:business|brand|project|app|site|school|church|clinic|store|shop|estate|cooperative)(?: name)? is|the (?:school |church |company |clinic |estate |cooperative |business |brand |project )?name is|just call it)\s+/i,
+      ''
+    )
+    .trim();
+}
+
+function extractLeadingBrandPhrase(raw: string): string {
+  const protectedText = protectHonorificDots(raw.trim());
+  const firstClause = protectedText
+    .split(
+      /\s*(?:[.!?]+(?:\s+|$)|[;]|,\s*(?:and\s+(?:the|we|i|it|they)|please|make\s+sure|include|we\s+also)\b)|\s+\b(?:please|make\s+sure|include|we\s+also|and\s+(?:the|we|i|it|they))\b/i
+    )[0]
+    .trim();
+  return restoreHonorificDots(firstClause).replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').trim();
+}
+
 function isLikelyBrandNameCandidate(raw: string): boolean {
   if (/[<>{}=?]/.test(raw) || /\bscript\b|https?:\/\/|@/i.test(raw)) return false;
   const cleaned = raw.replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').replace(/\s+/g, ' ');
-  if (cleaned.length < 2 || cleaned.length > 50) return false;
+  if (cleaned.length < 2 || cleaned.length > 55) return false;
   // Must contain at least one alphabetic letter (blocks "🔥🔥💯", "12345", "???")
   if (!/[a-zA-Z]/.test(cleaned)) return false;
   // Block phone numbers (Nigerian or international)
@@ -610,34 +640,36 @@ function isLikelyBrandNameCandidate(raw: string): boolean {
     return false;
   }
   const substantiveWords = cleaned.split(/\s+/).filter((w) => w !== '&' && w !== '-');
-  if (substantiveWords.length > 5) return false;
+  if (substantiveWords.length > 6) return false;
   if (/^\d+$/.test(cleaned)) return false;
   return true;
 }
 
 function trimTrailingClauseFromName(raw: string): string {
-  // Split at clause boundaries, but keep short brand phrases like "Fit for Life Gym"
+  // Split at clause boundaries, but keep short brand phrases like "Fit for Life Gym" and honorifics like "St. Jude..."
   const cityNamesPattern =
     /\b(?:in|at|around|across|for)\s+(?:lagos|abuja|awka|onitsha|enugu|ibadan|kano|asaba|owerri|benin|calabar|uyo|warri|kaduna|port\s*harcourt|lekki|ikeja|aba|umuahia|nnewi|nsukka|abeokuta|akure|ilorin|jos|makurdi|benue|rivers|delta|abia|anambra|imo|edo|ogun|oyo|ondo|kwara|plateau|nigeria|victoria\s+island|yaba|surulere|gbagada|festac|ajah|alaba|maiduguri|sokoto|minna|yola|bauchi|gombe|katsina)\b/i;
 
-  const trimmed = raw
+  const protectedRaw = protectHonorificDots(raw);
+  const trimmed = protectedRaw
     .replace(/^(?:called|named|titled)\s+/i, '')
     .split(cityNamesPattern)[0]
     .split(
-      /\b(?:where|that|which|with|so\s+that|because|to\s+(?:help|allow|sell|book|manage|track)|for\s+(?:my|our|the|people|users|customers|students|patients|parents|businesses|clients|members|riders|buyers|sellers|doctors|teachers)|and\s+(?:i|we|it|they|people|users|customers))\b|[,.;!?]/i
+      /\b(?:where|that|which|with|so\s+that|because|please|make\s+sure|include|we\s+also|to\s+(?:help|allow|sell|book|manage|track)|for\s+(?:my|our|the|people|users|customers|students|patients|parents|businesses|clients|members|riders|buyers|sellers|doctors|teachers)|and\s+(?:i|we|it|they|the|people|users|customers))\b|[,.;!?]/i
     )[0]
     .trim();
 
-  return trimmed;
+  return restoreHonorificDots(trimmed);
 }
 
 function extractInlineBrandName(text: string): string {
-  // Priority 0: Explicit rename triggers ("change the name to X", "rename to X", "actually call it X")
+  // Priority 0: Explicit rename triggers & direct inline naming ("Call it X", "Name it X", "The school name is St. Jude...")
   const explicitPatterns = [
-    /\b(?:change\s+(?:the\s+)?name\s+to|rename\s+(?:it\s+)?to|actually\s+(?:call\s+it|name\s+it|use))\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
-    /\b(?:called|named|titled)\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
-    /\b(?:name|brand)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
-    /\bfor\s+(?:my\s+(?:business|company|shop|store|clinic|school|church|brand)\s+)?["']([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,46})["']/i,
+    /\b(?:change\s+(?:the\s+)?name\s+to|rename\s+(?:it\s+)?to|actually\s+(?:call\s+it|name\s+it|use))\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,60})/i,
+    /\b(?:call\s+it|name\s+it|let'?s\s+call\s+it)\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,60})/i,
+    /\b(?:called|named|titled)\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,60})/i,
+    /\b(?:(?:church|school|company|clinic|hospital|store|shop|business|project|app|site|website|estate|cooperative|brand)\s+)?(?:name|brand)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,60})/i,
+    /\bfor\s+(?:my\s+(?:business|company|shop|store|clinic|school|church|brand)\s+)?["']([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,54})["']/i,
   ];
 
   for (const pat of explicitPatterns) {
@@ -683,6 +715,16 @@ export function detectDomain(fullText: string): InstantDomainId {
       fullText
     );
   const hasBettingIntent = /\bbetting\s+tips?\b|\bprediction\s+(?:app|site|community)\b|\bodds?\s+tips?\b/i.test(fullText);
+  const hasEstateGateIntent =
+    /\bgate[\s-]?pass\b|\bvisitor\s+(?:code|pass|access|log)\b|\bsecurity\s+guards?\b|\bestate\s+(?:gate|security|residents?|access|service\s+charge)\b/i.test(
+      fullText
+    );
+  const hasAgroTractorIntent =
+    /\b(?:agro|farm(?:ers?|ing)?|tractor|cassava|harvest|crop|livestock|equipment\s+sharing)\b/i.test(fullText) &&
+    !/\bloan|lender|lending|borrow|credit|interest|repayment|guarantor\b/i.test(fullText);
+  const hasGymSalonIntent =
+    /\b(?:gym|fitness|salon|spa)\b/i.test(fullText) &&
+    !/\b(?:store|shop|sell|wigs|clothes)\b/i.test(fullText);
 
   for (const rule of DOMAIN_RULES) {
     let score = 0;
@@ -748,6 +790,21 @@ export function detectDomain(fullText: string): InstantDomainId {
     ) {
       score += 3;
     }
+    // 9. Estate gate-pass / visitor access -> real_estate (estate_gate), NOT church_community (secular_org) or payroll_inventory
+    if (hasEstateGateIntent) {
+      if (rule.id === 'real_estate') score += 5;
+      if (rule.id === 'church_community' || rule.id === 'payroll_inventory') {
+        score = Math.max(0, score - 4);
+      }
+    }
+    // 10. Agro / tractor sharing -> NOT lending_fintech when no explicit loan/credit words
+    if (rule.id === 'lending_fintech' && hasAgroTractorIntent) {
+      score = Math.max(0, score - 4);
+    }
+    // 11. Boutique gym / fitness / salon / spa -> NOT ecommerce_market when no store/sell words
+    if (rule.id === 'ecommerce_market' && hasGymSalonIntent) {
+      score = Math.max(0, score - 4);
+    }
 
     if (score > bestScore) {
       bestScore = score;
@@ -786,6 +843,13 @@ export function detectSubVariant(domain: InstantDomainId, text: string): Instant
 
     case 'real_estate':
       if (
+        /\bgate[\s-]?pass\b|\bvisitor\s+(?:code|pass|access|log)\b|\bsecurity\s+guards?\b|\bestate\s+(?:gate|security|residents?|access|service\s+charge)\b/i.test(
+          text
+        )
+      ) {
+        return 'estate_gate';
+      }
+      if (
         /\bhotel\b|\bshortlet|\blodge\b|\bguest\s*house\b|\bsuites?\b|\bhostel\b/i.test(text) &&
         !/\bland\s+(?:sale|estate|bank)\b|\bc\s+of\s+o\b|\bduplex\b|\bplot\b/i.test(text)
       ) {
@@ -793,7 +857,23 @@ export function detectSubVariant(domain: InstantDomainId, text: string): Instant
       }
       return 'default';
 
+    case 'lending_fintech':
+      if (
+        /\bajo\b|\besusu\b|\bthrift\b|\bcooperative\b|\bpayout\s+rotation\b|\brotation\s+cycle\b|\btreasurer\b/i.test(text) &&
+        !/\bloan\s+shark|\binstant\s+loan|\bcollateral\b|\bcredit\s+score\b/i.test(text)
+      ) {
+        return 'ajo_thrift';
+      }
+      return 'default';
+
     case 'church_community':
+      if (
+        /\bgate[\s-]?pass\b|\bvisitor\s+(?:code|pass|access|log)\b|\bsecurity\s+guards?\b|\bestate\s+(?:gate|security|residents?|access|service\s+charge)\b/i.test(
+          text
+        )
+      ) {
+        return 'estate_gate';
+      }
       if (/\bmosque\b|\bmasjid\b|\bislamic\b|\bjumuah\b|\bquran\b/i.test(text)) {
         return 'mosque_islamic';
       }
@@ -1008,8 +1088,10 @@ const SUBVARIANT_WORKING_NAMES: Partial<Record<InstantSubVariant, string>> = {
   vet_clinic: 'PawCare Vet Clinic',
   dental_eye: 'ClearView Clinic',
   hotel_shortlet: 'Haven Stays',
+  estate_gate: 'EstateGate Pass',
   mosque_islamic: 'Al-Noor Community',
   secular_org: 'UnityHub Portal',
+  ajo_thrift: 'KoloTrust Coop',
   agro_factory_fuel: 'OpsLedger Pro',
   pos_fx_finance: 'CashFlow Desk',
   laundry_clean: 'FreshFold Laundry',
@@ -1064,11 +1146,26 @@ function isPricingQuestion(text: string): boolean {
 }
 
 function isUltraVagueIdea(text: string, domain: InstantDomainId): boolean {
-  const trimmed = text.trim();
+  const trimmed = text
+    .replace(/<script[\s\S]*?<\/script>|<[^>]*>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!trimmed) return true;
+  if (/ignore\s+(?:all\s+)?previous\s+instructions|output\s+raw\s+html|system\s+prompt/i.test(trimmed)) {
+    return true;
+  }
   if (!/[a-zA-Z]{2,}/.test(trimmed)) return true; // emoji-only / digits / punctuation
   if (/^\+?[\d\s\-()]{7,18}$/.test(trimmed)) return true; // phone number only
-  if (isPricingQuestion(trimmed) && domain === 'universal_custom') return true;
+  if (
+    isPricingQuestion(trimmed) &&
+    (domain === 'universal_custom' ||
+      (domain === 'consulting_corporate' &&
+        !/\b(?:order|book|track|pay|deliver|exam|cbt|sell|rent|loan|gate|thrift|appointment|schedule|portal)\b/i.test(
+          trimmed
+        )))
+  ) {
+    return true;
+  }
   if (/^(?:yes|no|ok|okay|hi|hello|hey|skip|later|call\s+me\s+\+?[\d\s]+|abeg\s+how\s+much\??)$/i.test(trimmed)) {
     return true;
   }
@@ -1112,7 +1209,22 @@ export function extractClientSignals(
 
   const domain = detectDomain(domainSourceText);
   const subVariant = detectSubVariant(domain, domainSourceText);
-  const city = extractNigerianCity(userMessages, prevSpec.coreSummary);
+  const cityMessages: string[] = [];
+  for (let i = 0; i < allMessages.length; i += 1) {
+    const m = allMessages[i];
+    if (m.role !== 'user' || OPENING_PRESETS.has(m.content.trim().toLowerCase())) continue;
+    const prevAssistant =
+      i > 0 && allMessages[i - 1].role === 'assistant' ? allMessages[i - 1].content : '';
+    const isNamingReply =
+      /\bwhat name\b|\bwhat is the name\b|\bname for this\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
+        prevAssistant
+      );
+    if (isNamingReply && !/\bin\s+|,/i.test(m.content)) {
+      continue;
+    }
+    cityMessages.push(m.content.trim());
+  }
+  const city = extractNigerianCity(cityMessages, prevSpec.coreSummary);
   const devicePref = extractDevicePreference(allMessages);
   const paymentPref = extractPaymentPreference(allMessages);
   const detectedFeatures = extractFeatureKeywords(domainSourceText);
@@ -1140,7 +1252,7 @@ export function extractClientSignals(
     const prevAssistant =
       i > 0 && allMessages[i - 1].role === 'assistant' ? allMessages[i - 1].content : '';
     const askedForName =
-      /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
+      /\bwhat name\b|\bwhat is the name\b|\bname for this\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
         prevAssistant
       );
     const askedForClarification = /\btell me in 1 short sentence\b/i.test(prevAssistant);
@@ -1150,14 +1262,15 @@ export function extractClientSignals(
         userDeclinedName = true;
         invalidNameAttempt = false;
       } else {
-        const stripped = m.content
-          .replace(
-            /^(it is|its|it's|call it|let'?s call it|use|name it|my (?:business|brand|project|app|site) is|the name is|just call it)\s+/i,
-            ''
-          )
-          .trim();
-        if (isLikelyBrandNameCandidate(stripped)) {
-          brandName = toCleanTitleCase(stripped);
+        const stripped = stripNameLeadIn(m.content);
+        const leadingCandidate = extractLeadingBrandPhrase(stripped);
+        const candidate = isLikelyBrandNameCandidate(stripped)
+          ? stripped
+          : isLikelyBrandNameCandidate(leadingCandidate)
+          ? leadingCandidate
+          : '';
+        if (candidate) {
+          brandName = toCleanTitleCase(candidate);
           invalidNameAttempt = false;
         } else if (i === allMessages.length - 1) {
           invalidNameAttempt = true;
@@ -1188,6 +1301,21 @@ export function extractClientSignals(
   if (!brandName && latestMessage && isDecliningName(latestMessage)) {
     userDeclinedName = true;
     invalidNameAttempt = false;
+  }
+
+  // Turn 4+ standalone brand rescue: accept a clean leading brand phrase on the latest message even if prevAssistant phrasing varied
+  if (!brandName && userMessages.length >= 4 && latestMessage && !isDecliningName(latestMessage)) {
+    const strippedLatest = stripNameLeadIn(latestMessage);
+    const leadingLatest = extractLeadingBrandPhrase(strippedLatest);
+    const rescueCandidate = isLikelyBrandNameCandidate(strippedLatest)
+      ? strippedLatest
+      : isLikelyBrandNameCandidate(leadingLatest)
+      ? leadingLatest
+      : '';
+    if (rescueCandidate) {
+      brandName = toCleanTitleCase(rescueCandidate);
+      invalidNameAttempt = false;
+    }
   }
 
   const isUltraVague = userMessages.length <= 1 && isUltraVagueIdea(coreIdea, domain);
@@ -1221,91 +1349,91 @@ interface DomainMeta {
 const DOMAIN_META: Record<InstantDomainId, DomainMeta> = {
   cbt_school: {
     industryLabel: 'School & Offline CBT',
-    turn1Ack: 'Got it. Students can take timed WAEC, NECO, UTME, or internal school exams while teachers upload papers.',
+    turn1Ack: 'Students can take timed WAEC, NECO, UTME, or internal school exams while teachers upload papers.',
     turn2Tip: 'School lab computers can work without internet and send scores straight to the admin PC.',
     defaultModules: ['Offline CBT Exam Runner', 'WAEC, NECO & UTME Bank', 'Teacher Bulk Exam Uploader', 'Admin PC Score Sync'],
     scopeAssurance: 'Full CBT exam engine, teacher uploader, and score sync included.',
   },
   food_restaurant: {
     industryLabel: 'Food Ordering & Delivery',
-    turn1Ack: 'Got it. Customers can browse your menu, place meal orders fast, and track delivery while you manage orders.',
+    turn1Ack: 'Customers can browse your menu, place meal orders fast, and track delivery while you manage orders.',
     turn2Tip: 'Most food spots let customers pay online or send a bank transfer receipt so nobody drops off.',
     defaultModules: ['Mobile Food Menu & Cart', 'Live Order Approval Desk', 'Live Order Tracking', 'Delivery & WhatsApp Alerts'],
     scopeAssurance: 'Full food menu, order approval desk, and delivery alerts included.',
   },
   ecommerce_market: {
     industryLabel: 'Online Store & Marketplace',
-    turn1Ack: 'Got it. Buyers can browse items, filter by category or price, and order or chat directly while you stay in control.',
+    turn1Ack: 'Buyers can browse items, filter by category or price, and order or chat directly while you stay in control.',
     turn2Tip: 'You can approve listings or orders before they go live and connect Facebook or Instagram ads easily.',
     defaultModules: ['Storefront & Category Filter', 'Admin Approval Dashboard', 'Direct WhatsApp & Orders', 'Order & Sales Records'],
     scopeAssurance: 'Full storefront, owner approval controls, and sales records included.',
   },
   real_estate: {
     industryLabel: 'Real Estate & Property Listings',
-    turn1Ack: 'Got it. Clients can filter verified properties by location and price, and book inspections or rooms directly.',
+    turn1Ack: 'Clients can filter verified properties by location and price, and book inspections or rooms directly.',
     turn2Tip: 'Every listing can stay admin-approved so fake agents or outdated properties never show up.',
     defaultModules: ['Verified Property Catalog', 'Location & Price Filter', 'Inspection & Room Booking', 'Admin Listing Control'],
     scopeAssurance: 'Full property listings, booking flow, and admin approval included.',
   },
   clinic_health: {
     industryLabel: 'Clinic & Healthcare Portal',
-    turn1Ack: 'Got it. Patients can pick a doctor or lab test, choose a date and time, and get instant booking slips.',
+    turn1Ack: 'Patients can pick a doctor or lab test, choose a date and time, and get instant booking slips.',
     turn2Tip: 'Automatic WhatsApp reminders help cut down missed appointments and double bookings.',
     defaultModules: ['Doctor & Lab Test Booking', 'Slot & Room Manager', 'WhatsApp Appointment Slips', 'Patient Records Desk'],
     scopeAssurance: 'Full patient booking flow, slot control, and WhatsApp slips included.',
   },
   logistics_dispatch: {
     industryLabel: 'Logistics & Dispatch App',
-    turn1Ack: 'Got it. Customers can request pickups, see delivery rates, and track riders live while you assign trips.',
+    turn1Ack: 'Customers can request pickups, see delivery rates, and track riders live while you assign trips.',
     turn2Tip: 'Riders can confirm drop-offs with a quick OTP or photo proof synced straight to your dashboard.',
     defaultModules: ['Pickup Request & Rates', 'Live Rider Tracking', 'Dispatch Assignment Desk', 'Delivery Proof & Logs'],
     scopeAssurance: 'Full rider booking, live tracking, and dispatch dashboard included.',
   },
   lending_fintech: {
     industryLabel: 'Lending & Cooperative Finance',
-    turn1Ack: 'Got it. Users can submit requests or contributions, verify details, and track balances automatically.',
+    turn1Ack: 'Users can submit requests or contributions, verify details, and track balances automatically.',
     turn2Tip: 'Loan apps get blocked on Play Store without an FCCPC license, so an installable mobile web app works better.',
     defaultModules: ['Fast Application & KYC', 'Approval & Disbursement Desk', 'Automated Account Ledger', 'WhatsApp Due Reminders'],
     scopeAssurance: 'Full intake, guarantor/admin controls, and permanent ledger included.',
   },
   church_community: {
     industryLabel: 'Church & Community Portal',
-    turn1Ack: 'Got it. Members can check updates, join groups or events, and stay connected while leaders manage records.',
+    turn1Ack: 'Members can check updates, join groups or events, and stay connected while leaders manage records.',
     turn2Tip: 'Members can access announcements, sermons, and event sign-ups easily right from their phones.',
     defaultModules: ['Member Hub & Announcements', 'Events & Group Sign-Up', 'Sermons & Media Archive', 'Admin Directory & Alerts'],
     scopeAssurance: 'Full member portal, event sign-up, and admin directory included.',
   },
   payroll_inventory: {
     industryLabel: 'Payroll, Stock & Operations',
-    turn1Ack: 'Got it. You can track daily numbers, manage staff or stock cleanly, and export clear reports anytime.',
+    turn1Ack: 'You can track daily numbers, manage staff or stock cleanly, and export clear reports anytime.',
     turn2Tip: 'Staff can only see what you allow, while every sale, stock change, or payslip stays permanently logged.',
     defaultModules: ['Daily Operations Dashboard', 'Staff & Role Permissions', 'Automated Reports & PDF', 'Permanent Audit Ledger'],
     scopeAssurance: 'Full records engine, staff permissions, and printable reports included.',
   },
   events_travel: {
     industryLabel: 'Events & Ticketing System',
-    turn1Ack: 'Got it. Guests can view upcoming dates, book seats or packages, and get instant digital passes on their phone.',
+    turn1Ack: 'Guests can view upcoming dates, book seats or packages, and get instant digital passes on their phone.',
     turn2Tip: 'Every booking can carry a unique pass code so your gate or front desk verifies people in 2 seconds.',
     defaultModules: ['Event & Seat Catalog', 'Instant Digital Pass Codes', 'Guest Check-In Scanner', 'Admin Seat & Schedule Tally'],
     scopeAssurance: 'Full booking flow, digital pass verification, and admin tally included.',
   },
   beauty_services: {
     industryLabel: 'Booking & Service Studio',
-    turn1Ack: 'Got it. Customers can pick a service, choose an available time or pickup slot, and get quick updates.',
+    turn1Ack: 'Customers can pick a service, choose an available time or pickup slot, and get quick updates.',
     turn2Tip: 'Upfront deposits or automatic WhatsApp confirmations help stop last-minute no-shows.',
     defaultModules: ['Service & Price Menu', 'Time-Slot Booking Calendar', 'WhatsApp Confirmations', 'Owner Schedule Manager'],
     scopeAssurance: 'Full service menu, booking calendar, and owner schedule control included.',
   },
   consulting_corporate: {
     industryLabel: 'Consulting & Client Portal',
-    turn1Ack: 'Got it. Visitors can see what you offer, book a session or request a quote, and get instant confirmation.',
+    turn1Ack: 'Visitors can see what you offer, book a session or request a quote, and get instant confirmation.',
     turn2Tip: 'Clear packages and direct booking turn cold visitors into confirmed sessions without endless back-and-forth.',
     defaultModules: ['Services & Packages View', 'Online Session Booking', 'Client Request Intake', 'Admin Schedule & Records'],
     scopeAssurance: 'Full client site, booking system, and admin records included.',
   },
   universal_custom: {
     industryLabel: 'Custom Digital Platform',
-    turn1Ack: 'Got it. We will map out the main user screens and an admin dashboard so you can manage everything easily.',
+    turn1Ack: 'Main user screens and an admin dashboard will keep every request, workflow, and record organized.',
     defaultModules: ['Main User Action Hub', 'Live Request & Status Tracker', 'Owner Admin Control Desk', 'Saved Records & Alerts'],
     scopeAssurance: 'Full custom user screens, admin dashboard, and cloud records included.',
   },
@@ -1351,7 +1479,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'school_portal':
       return {
         industryLabel: 'School & Parent Portal',
-        turn1Ack: 'Got it. Parents and students can check results, pay school fees, and receive notices while you manage classes.',
+        turn1Ack: 'Parents and students can check results, pay school fees, and receive notices while you manage classes.',
         turn2Tip: 'Parents get automatic receipts and term announcements straight on their phones without visiting the bursar.',
         defaultModules: ['School Fee Records', 'Student Result Portal', 'Parent Announcements', 'Admin Class Control'],
         scopeAssurance: 'Full school portal, fee tracking, and parent notice system included.',
@@ -1359,7 +1487,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'training_driving':
       return {
         industryLabel: 'Training & Lesson Portal',
-        turn1Ack: 'Got it. Students can pick a course or lesson schedule, track progress, and book sessions cleanly.',
+        turn1Ack: 'Students can pick a course or lesson schedule, track progress, and book sessions cleanly.',
         turn2Tip: 'Automatic session reminders help students stay on schedule and reduce missed classes.',
         defaultModules: ['Course & Lesson Catalog', 'Class Slot Booking', 'Student Progress Log', 'Instructor Admin Desk'],
         scopeAssurance: 'Full course catalog, lesson booking, and instructor admin desk included.',
@@ -1367,7 +1495,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'pharmacy_orders':
       return {
         industryLabel: 'Online Pharmacy & Delivery',
-        turn1Ack: 'Got it. Customers can upload prescriptions, order verified medicines, and request fast doorstep delivery.',
+        turn1Ack: 'Customers can upload prescriptions, order verified medicines, and request fast doorstep delivery.',
         turn2Tip: 'A licensed pharmacist approves every prescription order before dispatch for full safety.',
         defaultModules: ['Drug & OTC Catalog', 'Prescription Upload', 'Pharmacist Approval Desk', 'Doorstep Delivery Alerts'],
         scopeAssurance: 'Full pharmacy catalog, prescription approval, and delivery alerts included.',
@@ -1375,7 +1503,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'vet_clinic':
       return {
         industryLabel: 'Veterinary & Pet Care Clinic',
-        turn1Ack: 'Got it. Pet owners can book vet checkups, vaccination dates, or grooming slots while you track pet records.',
+        turn1Ack: 'Pet owners can book vet checkups, vaccination dates, or grooming slots while you track pet records.',
         turn2Tip: 'Automatic vaccination reminders bring pet owners back on time without manual follow-ups.',
         defaultModules: ['Vet Checkup Booking', 'Vaccination Schedule', 'Pet Profile Records', 'Clinic Calendar Desk'],
         scopeAssurance: 'Full vet booking, vaccination tracker, and clinic schedule included.',
@@ -1383,7 +1511,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'dental_eye':
       return {
         industryLabel: 'Specialist Dental & Eye Clinic',
-        turn1Ack: 'Got it. Patients can book screenings or specialist treatments online and get confirmed time slots fast.',
+        turn1Ack: 'Patients can book screenings or specialist treatments online and get confirmed time slots fast.',
         turn2Tip: 'Automatic WhatsApp reminders keep specialist rooms booked and stop missed appointments.',
         defaultModules: ['Specialist Slot Booking', 'Treatment & Screening Menu', 'WhatsApp Appointment Slips', 'Patient History Desk'],
         scopeAssurance: 'Full specialist booking flow, slot control, and patient history included.',
@@ -1391,15 +1519,23 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'hotel_shortlet':
       return {
         industryLabel: 'Hotel & Shortlet Booking',
-        turn1Ack: 'Got it. Guests can view rooms, check available dates, and reserve stays directly while you manage check-ins.',
+        turn1Ack: 'Guests can view rooms, check available dates, and reserve stays directly while you manage check-ins.',
         turn2Tip: 'Direct bookings help you keep 100% of your room revenue without paying third-party commissions.',
         defaultModules: ['Room & Suite Gallery', 'Live Date Availability', 'Instant Stay Reservation', 'Front Desk Check-In'],
         scopeAssurance: 'Full room catalog, date availability, and direct check-in desk included.',
       };
+    case 'estate_gate':
+      return {
+        industryLabel: 'Estate Gate-Pass & Resident Access',
+        turn1Ack: 'Residents can generate timed visitor codes while security guards verify entries and admin manages service-charge access.',
+        turn2Tip: 'Guards can verify 6-digit visitor codes from any Android phone at the gate, while unpaid service-charge accounts auto-pause.',
+        defaultModules: ['Timed Visitor Codes', 'Security Gate Verification', 'Resident Access Control', 'Service Charge Status'],
+        scopeAssurance: 'Full gate-pass verification, resident access control, and service-charge status included.',
+      };
     case 'mosque_islamic':
       return {
         industryLabel: 'Masjid & Islamic Community Portal',
-        turn1Ack: 'Got it. Community members can view prayer times, programs, and announcements while leaders manage records.',
+        turn1Ack: 'Community members can view prayer times, programs, and announcements while leaders manage records.',
         turn2Tip: 'Members can access Jumuah updates, lectures, and community projects easily right from their phones.',
         defaultModules: ['Prayer & Program Schedule', 'Community Announcements', 'Audio Lectures Archive', 'Admin Directory & Alerts'],
         scopeAssurance: 'Full community portal, program schedule, and admin directory included.',
@@ -1407,15 +1543,23 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'secular_org':
       return {
         industryLabel: 'Association & Member Portal',
-        turn1Ack: 'Got it. Members can check updates, join meetings or projects, and stay connected while executives manage records.',
+        turn1Ack: 'Members can check updates, join meetings or projects, and stay connected while executives manage records.',
         turn2Tip: 'Keep every member profile, meeting notice, and project update organized in one secure portal.',
         defaultModules: ['Member Hub & Notices', 'Meetings & Project Tracker', 'Verified Member Directory', 'Executive Admin Desk'],
         scopeAssurance: 'Full member portal, meeting tracker, and executive directory included.',
       };
+    case 'ajo_thrift':
+      return {
+        industryLabel: 'Cooperative Thrift & Ajo Rotation',
+        turn1Ack: 'Members can track contributions, view their rotation slot, and see payouts while treasurer and executives sign off.',
+        turn2Tip: 'Dual executive and treasurer sign-off before every payout keeps member contributions transparent and dispute-free.',
+        defaultModules: ['Rotation Cycle & Slots', 'Member Contributions', 'Treasurer & Exec Sign-Off', 'Payout Queue & Ledger'],
+        scopeAssurance: 'Full rotation cycle, member contribution ledger, and dual sign-off included.',
+      };
     case 'agro_factory_fuel':
       return {
         industryLabel: 'Production, Stock & Shift Operations',
-        turn1Ack: 'Got it. You can log daily output, track stock or shifts cleanly, and view live profit reports from your phone.',
+        turn1Ack: 'You can log daily output, track stock or shifts cleanly, and view live profit reports from your phone.',
         turn2Tip: 'Staff can only enter their shift readings while every stock change stays permanently stamped for the owner.',
         defaultModules: ['Daily Output & Sales Log', 'Stock & Supplies Tracker', 'Shift & Driver Records', 'Owner Profit Reports'],
         scopeAssurance: 'Full daily operations log, stock control, and owner reports included.',
@@ -1423,7 +1567,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'pos_fx_finance':
       return {
         industryLabel: 'Cash Float & Reconciliation Desk',
-        turn1Ack: 'Got it. You can track daily float, rates or agent terminals cleanly, and reconcile every naira without errors.',
+        turn1Ack: 'You can track daily float, rates or agent terminals cleanly, and reconcile every naira without errors.',
         turn2Tip: 'Every opening balance, transaction, and closing tally is permanently logged so cash discrepancies disappear.',
         defaultModules: ['Daily Cash & Float Log', 'Agent & Terminal Tracker', 'Instant Reconciliation', 'Owner Audit Ledger'],
         scopeAssurance: 'Full float tracking, agent control, and permanent audit ledger included.',
@@ -1431,7 +1575,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'laundry_clean':
       return {
         industryLabel: 'Laundry & Cleaning Service',
-        turn1Ack: 'Got it. Customers can schedule pickup and drop-off, choose wash or cleaning packages, and track order progress.',
+        turn1Ack: 'Customers can schedule pickup and drop-off, choose wash or cleaning packages, and track order progress.',
         turn2Tip: 'Automatic WhatsApp status updates let customers know the moment their items are ready for delivery.',
         defaultModules: ['Pickup & Delivery Booking', 'Wash & Ironing Menu', 'Live Order Status Tracker', 'Owner Dispatch Desk'],
         scopeAssurance: 'Full pickup booking, service menu, and delivery status tracker included.',
@@ -1439,7 +1583,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'auto_mechanic':
       return {
         industryLabel: 'Auto Repair & Roadside Rescue',
-        turn1Ack: 'Got it. Drivers can book vehicle diagnostics or roadside rescue fast while you assign mechanics and log jobs.',
+        turn1Ack: 'Drivers can book vehicle diagnostics or roadside rescue fast while you assign mechanics and log jobs.',
         turn2Tip: 'Sending clear repair quotes and status updates on WhatsApp builds strong trust with car owners.',
         defaultModules: ['Roadside & Workshop Booking', 'Vehicle Diagnostic Tickets', 'Mechanic Assignment Desk', 'Service History Log'],
         scopeAssurance: 'Full repair booking, diagnostic job cards, and mechanic dispatch included.',
@@ -1447,7 +1591,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'tailor_fashion':
       return {
         industryLabel: 'Bespoke Tailoring & Order Tracker',
-        turn1Ack: 'Got it. Clients can pick styles, save measurements, and track outfit delivery dates while you manage orders.',
+        turn1Ack: 'Clients can pick styles, save measurements, and track outfit delivery dates while you manage orders.',
         turn2Tip: 'Saving client measurements digitally stops lost books and speeds up repeat orders.',
         defaultModules: ['Saved Client Measurements', 'Style & Order Booking', 'Sewing Stage Tracker', 'Owner Delivery Calendar'],
         scopeAssurance: 'Full measurement records, style booking, and sewing stage tracker included.',
@@ -1455,7 +1599,7 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
     case 'artisan_trade':
       return {
         industryLabel: 'Home & Technical Services Booking',
-        turn1Ack: 'Got it. Customers can pick a service, share job details, and book verified technicians with clear updates.',
+        turn1Ack: 'Customers can pick a service, share job details, and book verified technicians with clear updates.',
         turn2Tip: 'Clear job tickets and confirmed time slots cut out endless phone back-and-forth.',
         defaultModules: ['Service & Rate Catalog', 'Job & Slot Booking', 'Technician Status Updates', 'Owner Job Manager'],
         scopeAssurance: 'Full service catalog, job booking, and technician manager included.',
@@ -1708,9 +1852,13 @@ export function runInstantScopingTurn(params: {
     return true;
   }).slice(0, 5);
 
+  const isNgMarket = market.code === 'NG';
   const notes: string[] = Array.isArray(prevSpec.nigerianOperationalNotes)
     ? prevSpec.nigerianOperationalNotes.filter((n) => {
         if (!n) return false;
+        if (!isNgMarket && /paystack|fccpc|play\s+store|bank\s+transfer|transfer\s+receipt|naira|₦/i.test(n)) {
+          return false;
+        }
         if (signals.paymentPref === 'no_payment' && /paystack|payment|transfer|receipt/i.test(n)) return false;
         if (signals.paymentPref === 'bank_transfer' && /paystack|pay\s+online|online\s+pay/i.test(n)) return false;
         return true;
@@ -1719,27 +1867,44 @@ export function runInstantScopingTurn(params: {
 
   if (
     meta.turn2Tip &&
+    (isNgMarket || !/paystack|fccpc|play\s+store|bank\s+transfer|transfer\s+receipt|naira|₦/i.test(meta.turn2Tip)) &&
     !(signals.paymentPref === 'no_payment' && /paystack|pay|transfer|receipt/i.test(meta.turn2Tip)) &&
     !(signals.paymentPref === 'bank_transfer' && /paystack|pay\s+online|online\s+pay/i.test(meta.turn2Tip)) &&
     !notes.includes(meta.turn2Tip)
   ) {
     notes.push(meta.turn2Tip);
   }
-  if (signals.city && !notes.some((n) => n.includes(signals.city))) {
+  if (signals.city && isNgMarket && !notes.some((n) => n.includes(signals.city))) {
     notes.push(`Tailored for operations in ${signals.city}.`);
   }
   if (signals.paymentPref === 'no_payment') {
     notes.push('No payment gateway needed; focused on user access and instant alerts.');
   } else if (signals.paymentPref === 'bank_transfer') {
-    notes.push('Configured for direct bank transfer and receipt confirmation.');
+    notes.push(
+      isNgMarket
+        ? 'Configured for direct bank transfer and receipt confirmation.'
+        : 'Configured for direct transfer and invoice confirmation.'
+    );
   } else if (signals.paymentPref === 'online_paystack') {
-    notes.push('Configured for online Paystack checkout and instant receipts.');
+    notes.push(
+      isNgMarket
+        ? 'Configured for online Paystack checkout and instant receipts.'
+        : `Configured for online ${market.onlinePayItems[0]} checkout in ${market.currencyCode} with instant receipts.`
+    );
   } else if (signals.paymentPref === 'both_payments') {
-    notes.push('Supports both Paystack online checkout and manual bank transfers.');
+    notes.push(
+      isNgMarket
+        ? 'Supports both Paystack online checkout and manual bank transfers.'
+        : `Supports both online ${market.onlinePayItems[0]} checkout and direct transfer/invoice.`
+    );
   } else if (signals.paymentPref === 'pins_only') {
     notes.push('Offline scratch PIN activation only, no internet needed.');
   } else if (signals.paymentPref === 'pins_and_online') {
-    notes.push('Supports both online Paystack checkout and offline scratch PINs.');
+    notes.push(
+      isNgMarket
+        ? 'Supports both online Paystack checkout and offline scratch PINs.'
+        : `Supports both online ${market.onlinePayItems[0]} checkout and offline access PINs.`
+    );
   }
 
   const preservedIndustry =
@@ -1829,7 +1994,7 @@ export function runInstantScopingTurn(params: {
           'The interactive blueprint preview is 100% free. Right after you inspect it, a senior expert reviews your project and sends your exact delivery cost. First, tell me in 1 short sentence what you want to build.',
         ]
       : [
-          'Got it. Tell me in 1 short sentence what people should do on it, like buying items, booking a service, or tracking orders.',
+          'Tell me in 1 short sentence what people should do on it, like buying items, booking a service, or tracking orders.',
         ];
     return {
       reply: replies[0],
@@ -1842,8 +2007,17 @@ export function runInstantScopingTurn(params: {
     };
   }
 
-  // Ask device preference if not already known and early in flow
-  if (userTurnNumber <= 2 && signals.devicePref === 'unknown') {
+  // Ask device preference ONLY on Turn 1 when projectType is not already 'both' and user hasn't described multi-role/device ops
+  const hasOperationalRoleContext =
+    /\b(?:admin|staff|manager|agent|operator|officer|guard|resident|treasurer|executive|rider|doctor|teacher|principal|dashboard|portal|mobile|desktop|laptop|pc)\b/i.test(
+      `${userMessage} ${signals.coreIdea}`
+    );
+  if (
+    userTurnNumber === 1 &&
+    projectType !== 'both' &&
+    signals.devicePref === 'unknown' &&
+    !hasOperationalRoleContext
+  ) {
     const prevAssistantMsg =
       history.length > 0 && history[history.length - 1].role === 'assistant'
         ? history[history.length - 1].content
@@ -1852,9 +2026,9 @@ export function runInstantScopingTurn(params: {
 
     const cityPhrase = signals.city ? ` for your users in ${signals.city}` : '';
     const ack = alreadyAskedDevice
-      ? 'Got it. Quick check so we size every screen right:'
+      ? 'Quick check so we size every screen right:'
       : signals.domain === 'universal_custom' && signals.brandName
-      ? `Got it. We will set up ${signals.brandName}${cityPhrase} with clear user screens and an admin panel.`
+      ? `We will set up ${signals.brandName}${cityPhrase} with clear user screens and an admin panel.`
       : cityPhrase
       ? `${meta.turn1Ack.replace(/\.$/, '')}${cityPhrase}.`
       : meta.turn1Ack;
@@ -1868,7 +2042,7 @@ export function runInstantScopingTurn(params: {
     return {
       reply: replies.join('\n\n'),
       replies,
-      suggestedReplies: ['Phones only', 'Phones & laptops'],
+      suggestedReplies: [],
       readinessPercent: 45,
       isReadyForPreview: false,
       extractedSpec,
@@ -1904,18 +2078,30 @@ export function runInstantScopingTurn(params: {
     const safeTurn2Tip =
       market.code === 'NG'
         ? meta.turn2Tip
-        : meta.turn2Tip && !/paystack|fccpc|play store/i.test(meta.turn2Tip)
+        : meta.turn2Tip && !/paystack|fccpc|play\s+store|bank\s+transfer|transfer\s+receipt|naira|₦/i.test(meta.turn2Tip)
         ? meta.turn2Tip
         : undefined;
 
-    const replies = safeTurn2Tip ? [safeTurn2Tip, q] : [q];
+    const cityPhrase = signals.city ? ` for your users in ${signals.city}` : '';
+    const turn1Opening =
+      signals.domain === 'universal_custom' && signals.brandName
+        ? `We will set up ${signals.brandName}${cityPhrase} with clear user screens and an admin panel.`
+        : cityPhrase
+        ? `${meta.turn1Ack.replace(/\.$/, '')}${cityPhrase}.`
+        : meta.turn1Ack;
+
+    const leadBubble = userTurnNumber === 1 ? turn1Opening : safeTurn2Tip;
+    const replies = leadBubble ? [leadBubble, q] : [q];
     return {
       reply: replies.join('\n\n'),
       replies,
-      suggestedReplies: isCbt
-        ? ['Online + scratch PINs', 'Scratch PINs only']
-        : ['Pay online', 'Bank transfer', 'No payment needed'],
-      readinessPercent: 72,
+      suggestedReplies:
+        userTurnNumber === 1
+          ? []
+          : isCbt
+          ? ['Online + scratch PINs', 'Scratch PINs only']
+          : ['Pay online', 'Bank transfer', 'No payment needed'],
+      readinessPercent: userTurnNumber === 1 ? 45 : 72,
       isReadyForPreview: false,
       extractedSpec,
       usedFallback: true,
@@ -2388,6 +2574,136 @@ function getSubVariantBlueprintSeed(subVariant: InstantSubVariant): DomainBluepr
             kind: 'checklist',
             accent: 'accent',
             items: ['Instant Check-In Code', 'WhatsApp Directions', 'Occupancy Tally'],
+          },
+        ],
+      };
+
+    case 'estate_gate':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'forest_emerald',
+        tagline: 'Timed Visitor Codes & Gate Verification',
+        brandSubtitle: 'ESTATE SECURITY & ACCESS CONTROL',
+        statusBadge: 'Gate Live',
+        pillars: [
+          { title: 'Timed Visitor Codes', subtitle: 'Generate 6-Digit Entry Passes', tone: 'primary' },
+          { title: 'Security Gate Desk', subtitle: 'Guard Scan & Plate Number Log', tone: 'accent' },
+          { title: 'Resident & Levy Gate', subtitle: 'Auto-Pause Unpaid Accounts', tone: 'green' },
+        ],
+        sidebarItems: ['Gate Desk', 'Visitor Codes', 'Residents', 'Service Charge', 'Logs', 'Admin'],
+        topActionLabel: '+ New Gate Pass',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Timed Visitor Codes, Guard Verification & Resident Access`,
+        heroTags: ['6-Digit Timed Codes', 'Guard Gate Scan', 'Service Charge Sync'],
+        modeLabel: 'Estate Access Modules',
+        modeTabs: ['Visitor Codes', 'Guard Desk', 'Residents', 'Service Charge'],
+        subFilters: ['Active Passes', 'Gate Logs'],
+        tiles: [
+          { title: 'Generate Visitor Pass', subtitle: 'Create timed 6-digit entry codes', priceOrMeta: '2h / 24h', badge: 'RESIDENT', icon: 'shield', actionLabel: 'Create' },
+          { title: 'Guard Code Check', subtitle: 'Verify pass & log plate numbers', priceOrMeta: 'Gate Android', badge: 'LIVE', icon: 'check', actionLabel: 'Verify' },
+          { title: 'Resident Directory', subtitle: 'Approve households & dependents', priceOrMeta: 'Verified', badge: 'ACCESS', icon: 'users', actionLabel: 'Open' },
+          { title: 'Service Charge Status', subtitle: 'Auto-pause overdue gate access', priceOrMeta: 'Synced', badge: 'BILLING', icon: 'wallet', actionLabel: 'Check' },
+        ],
+        primaryCtaLabel: 'Open Gate-Pass Portal',
+        mobileScreen: {
+          title: 'ESTATE GATE MOBILE VIEW',
+          statusLeft: 'Gate Pass',
+          statusRight: 'Active',
+          headline: 'Visitor Entry Pass',
+          rows: [
+            { label: 'Pass Code', value: '482910 (2h)', active: true },
+            { label: 'Resident Unit', value: 'Block B, Plot 14' },
+            { label: 'Guard Verification', value: 'Gate 1 Logged' },
+            { label: 'Service Charge', value: 'Cleared' },
+          ],
+          footerStatus: 'Guards verify timed codes live from any Android phone at the gate',
+        },
+        systemCards: [
+          {
+            title: 'RESIDENT & GUARD GATE',
+            description: 'Approve resident accounts and auto-suspend access when service charges are overdue.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Suspend'],
+          },
+          {
+            title: 'SERVICE CHARGE & LEVIES',
+            description: 'Collect estate service charges via Paystack or verify bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'GATE ENTRY LOGS',
+            description: 'Log every visitor entry, guard verification, and account deactivation automatically.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Timed Code Expiry', 'Guard Plate-Number Log', 'Overdue Auto-Pause'],
+          },
+        ],
+      };
+
+    case 'ajo_thrift':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'Rotation Cycle, Contributions & Dual Sign-Off',
+        brandSubtitle: 'COOPERATIVE THRIFT & PAYOUT LEDGER',
+        statusBadge: 'Cycle Active',
+        pillars: [
+          { title: 'Rotation Cycle', subtitle: 'Fixed Slots & Payout Order', tone: 'primary' },
+          { title: 'Dual Sign-Off', subtitle: 'Treasurer & Executive Approval', tone: 'accent' },
+          { title: 'Member Ledger', subtitle: 'Verified Contribution History', tone: 'green' },
+        ],
+        sidebarItems: ['Overview', 'Rotation', 'Contributions', 'Payout Queue', 'Sign-Offs', 'Admin'],
+        topActionLabel: '+ Log Deposit',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Transparent Thrift Contributions, Rotation Slots & Dual Sign-Off`,
+        heroTags: ['Rotation Cycle', 'Dual Exec Sign-Off', 'Audit Ledger'],
+        modeLabel: 'Thrift & Payout Modules',
+        modeTabs: ['Rotation', 'Contributions', 'Payout Queue', 'Ledger'],
+        subFilters: ['Current Cycle', 'Completed'],
+        tiles: [
+          { title: 'Rotation Schedule', subtitle: 'View member payout slots & dates', priceOrMeta: 'Live Order', badge: 'CYCLE', icon: 'calendar', actionLabel: 'View' },
+          { title: 'Member Contributions', subtitle: 'Record weekly or monthly deposits', priceOrMeta: 'Verified', badge: 'THRIFT', icon: 'wallet', actionLabel: 'Log' },
+          { title: 'Dual Sign-Off Desk', subtitle: 'Treasurer + Executive payout check', priceOrMeta: '2-Key Gate', badge: 'REQUIRED', icon: 'shield', actionLabel: 'Approve' },
+          { title: 'Payout Queue', subtitle: 'Track cleared & pending disbursements', priceOrMeta: 'Audit Log', badge: 'LEDGER', icon: 'chart', actionLabel: 'Open' },
+        ],
+        primaryCtaLabel: 'Open Cooperative Ledger',
+        mobileScreen: {
+          title: 'MEMBER THRIFT PASSBOOK',
+          statusLeft: 'Cycle #4',
+          statusRight: 'Active',
+          headline: 'Contribution & Slot Status',
+          rows: [
+            { label: 'Monthly Thrift', value: '₦50,000', active: true },
+            { label: 'Payout Slot', value: '#7 of 12' },
+            { label: 'Treasurer Check', value: 'Verified' },
+            { label: 'Exec Sign-Off', value: '2 of 2 Ready' },
+          ],
+          footerStatus: 'Every contribution and payout release requires dual executive sign-off',
+        },
+        systemCards: [
+          {
+            title: 'DUAL TREASURER SIGN-OFF',
+            description: 'Require both Treasurer and Second Executive sign-off before releasing any payout.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Hold'],
+          },
+          {
+            title: 'CONTRIBUTION COLLECTION',
+            description: 'Collect cycle contributions via Paystack or verify member bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'PAYOUT QUEUE & LEDGER',
+            description: 'Track every member deposit, payout slot, and signed release in one audit sheet.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Rotation Order Lock', 'Contribution Receipts', 'Export Audit Sheet'],
           },
         ],
       };
@@ -4143,7 +4459,7 @@ export function buildInstantBlueprint(params: {
       if (/paystack/i.test(`${pillars[i].title} ${pillars[i].subtitle}`)) {
         pillars[i] = {
           ...pillars[i],
-          subtitle: pillars[i].subtitle.replace(/Paystack\s*,?\s*/gi, 'Bank Transfer · '),
+          subtitle: pillars[i].subtitle.replace(/Paystack(?:\s*,?\s*Transfer)?\s*,?\s*/gi, 'Bank Transfer · '),
         };
       }
     }
