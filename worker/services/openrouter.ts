@@ -617,6 +617,18 @@ function clampIcon(value: unknown, fallback: BlueprintIconKey = 'grid'): Bluepri
   return fallback;
 }
 
+function trimAtWord(input: unknown, maxLen: number, fallback = ''): string {
+  const cleaned = typeof input === 'string' ? input.replace(/\s+/g, ' ').trim() : '';
+  const text = cleaned || fallback;
+  if (text.length <= maxLen) return text;
+  const slice = text.slice(0, maxLen).trim();
+  const lastSpace = slice.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(maxLen * 0.55)) {
+    return slice.slice(0, lastSpace).replace(/[,;:\-–(]+$/, '').trim();
+  }
+  return slice.replace(/[,;:\-–(]+$/, '').trim();
+}
+
 function makeDomainSlug(brand: string): string {
   const cleaned = brand
     .toLowerCase()
@@ -1235,8 +1247,8 @@ function normalizeBlueprintArchitecture(
   const pillars: BlueprintPillar[] =
     Array.isArray(candidate.pillars) && candidate.pillars.length >= 2
       ? candidate.pillars.slice(0, 3).map((p, idx) => ({
-          title: String(p?.title || fallback.pillars[idx]?.title || 'Key Feature').trim().slice(0, 28),
-          subtitle: String(p?.subtitle || fallback.pillars[idx]?.subtitle || 'Custom Built').trim().slice(0, 36),
+          title: trimAtWord(p?.title, 30, fallback.pillars[idx]?.title || 'Key Feature'),
+          subtitle: trimAtWord(p?.subtitle, 40, fallback.pillars[idx]?.subtitle || 'Custom Built'),
           tone:
             p?.tone === 'primary' || p?.tone === 'accent' || p?.tone === 'green'
               ? p.tone
@@ -1253,7 +1265,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.sidebarItems
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 6)
-          .map((s) => s.trim().slice(0, 24))
+          .map((s) => trimAtWord(s, 26))
       : fallback.sidebarItems;
 
   const heroTags =
@@ -1261,7 +1273,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.heroTags
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 3)
-          .map((s) => s.trim().slice(0, 26))
+          .map((s) => trimAtWord(s, 30))
       : fallback.heroTags;
 
   const modeTabs =
@@ -1269,7 +1281,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.modeTabs
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 4)
-          .map((s) => s.trim().slice(0, 22))
+          .map((s) => trimAtWord(s, 24))
       : fallback.modeTabs;
 
   const subFilters =
@@ -1277,7 +1289,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.subFilters
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 3)
-          .map((s) => s.trim().slice(0, 22))
+          .map((s) => trimAtWord(s, 24))
       : fallback.subFilters;
 
   const tiles: BlueprintTile[] =
@@ -1285,12 +1297,12 @@ function normalizeBlueprintArchitecture(
       ? candidate.tiles.slice(0, 4).map((t, idx) => {
           const fb = fallback.tiles[idx % fallback.tiles.length];
           return {
-            title: String(t?.title || fb.title).trim().slice(0, 28),
-            subtitle: t?.subtitle ? String(t.subtitle).trim().slice(0, 36) : fb.subtitle,
-            priceOrMeta: t?.priceOrMeta ? String(t.priceOrMeta).trim().slice(0, 20) : fb.priceOrMeta,
-            badge: t?.badge ? String(t.badge).trim().slice(0, 16) : fb.badge,
+            title: trimAtWord(t?.title, 32, fb.title),
+            subtitle: t?.subtitle ? trimAtWord(t.subtitle, 48) : fb.subtitle,
+            priceOrMeta: t?.priceOrMeta ? trimAtWord(t.priceOrMeta, 24) : fb.priceOrMeta,
+            badge: t?.badge ? trimAtWord(t.badge, 18) : fb.badge,
             icon: clampIcon(t?.icon, fb.icon),
-            actionLabel: t?.actionLabel ? String(t.actionLabel).trim().slice(0, 16) : fb.actionLabel,
+            actionLabel: t?.actionLabel ? trimAtWord(t.actionLabel, 18) : fb.actionLabel,
           };
         })
       : fallback.tiles;
@@ -1299,16 +1311,16 @@ function normalizeBlueprintArchitecture(
   const mobileScreen =
     ms && typeof ms === 'object' && Array.isArray(ms.rows) && ms.rows.length >= 2
       ? {
-          title: String(ms.title || fallback.mobileScreen.title).trim().slice(0, 28),
-          statusLeft: String(ms.statusLeft || fallback.mobileScreen.statusLeft).trim().slice(0, 26),
-          statusRight: String(ms.statusRight || fallback.mobileScreen.statusRight).trim().slice(0, 16),
-          headline: String(ms.headline || fallback.mobileScreen.headline).trim().slice(0, 32),
+          title: trimAtWord(ms.title, 30, fallback.mobileScreen.title),
+          statusLeft: trimAtWord(ms.statusLeft, 30, fallback.mobileScreen.statusLeft),
+          statusRight: trimAtWord(ms.statusRight, 18, fallback.mobileScreen.statusRight),
+          headline: trimAtWord(ms.headline, 36, fallback.mobileScreen.headline),
           rows: ms.rows.slice(0, 4).map((r, idx) => ({
-            label: String(r?.label || `Step ${idx + 1}`).trim().slice(0, 36),
-            value: r?.value ? String(r.value).trim().slice(0, 20) : undefined,
+            label: trimAtWord(r?.label, 42, `Step ${idx + 1}`),
+            value: r?.value ? trimAtWord(r.value, 34) : undefined,
             active: Boolean(r?.active),
           })),
-          footerStatus: String(ms.footerStatus || fallback.mobileScreen.footerStatus).trim().slice(0, 68),
+          footerStatus: trimAtWord(ms.footerStatus, 76, fallback.mobileScreen.footerStatus),
         }
       : fallback.mobileScreen;
 
@@ -1332,11 +1344,11 @@ function normalizeBlueprintArchitecture(
               ? c.items
                   .filter((it): it is string => typeof it === 'string' && Boolean(it.trim()))
                   .slice(0, 4)
-                  .map((it) => it.trim().slice(0, 28))
+                  .map((it) => trimAtWord(it, 32))
               : fb.items;
           return {
-            title: String(c?.title || fb.title).trim().slice(0, 34),
-            description: String(c?.description || fb.description).trim().slice(0, 95),
+            title: trimAtWord(c?.title, 36, fb.title),
+            description: trimAtWord(c?.description, 105, fb.description),
             kind,
             accent,
             items: items.length > 0 ? items : fb.items,
@@ -1347,21 +1359,19 @@ function normalizeBlueprintArchitecture(
   return {
     archetype: clampArchetype(candidate.archetype, fallback.archetype),
     palette: clampPalette(candidate.palette, fallback.palette),
-    brandSubtitle: String(candidate.brandSubtitle || fallback.brandSubtitle).trim().slice(0, 44),
-    blueprintTag: String(candidate.blueprintTag || fallback.blueprintTag).trim().slice(0, 44),
-    domainOrWindowTitle: String(candidate.domainOrWindowTitle || fallback.domainOrWindowTitle)
-      .trim()
-      .slice(0, 42),
+    brandSubtitle: trimAtWord(candidate.brandSubtitle, 48, fallback.brandSubtitle),
+    blueprintTag: trimAtWord(candidate.blueprintTag, 48, fallback.blueprintTag),
+    domainOrWindowTitle: trimAtWord(candidate.domainOrWindowTitle, 44, fallback.domainOrWindowTitle),
     pillars,
     sidebarItems,
-    topActionLabel: String(candidate.topActionLabel || fallback.topActionLabel).trim().slice(0, 24),
-    heroHeadline: String(candidate.heroHeadline || fallback.heroHeadline).trim().slice(0, 74),
+    topActionLabel: trimAtWord(candidate.topActionLabel, 26, fallback.topActionLabel),
+    heroHeadline: trimAtWord(candidate.heroHeadline, 82, fallback.heroHeadline),
     heroTags,
-    modeLabel: String(candidate.modeLabel || fallback.modeLabel).trim().slice(0, 34),
+    modeLabel: trimAtWord(candidate.modeLabel, 38, fallback.modeLabel),
     modeTabs,
     subFilters,
     tiles,
-    primaryCtaLabel: String(candidate.primaryCtaLabel || fallback.primaryCtaLabel).trim().slice(0, 34),
+    primaryCtaLabel: trimAtWord(candidate.primaryCtaLabel, 36, fallback.primaryCtaLabel),
     mobileScreen,
     systemCards,
   };
@@ -1419,21 +1429,75 @@ function normalizePreviewBlueprint(
   const fallbackArch = fallback.architecture!;
   const architecture = normalizeBlueprintArchitecture(candidate.architecture, fallbackArch);
 
+  // Derive lightweight views deterministically from architecture when AI omits legacy views
+  const derivedViews: PreviewBlueprintView[] =
+    validViews.length >= 2
+      ? validViews
+      : [
+          {
+            id: 'main',
+            label: architecture.modeTabs[0] || 'Main View',
+            headline: architecture.modeLabel,
+            description: architecture.heroHeadline,
+            items: architecture.tiles.slice(0, 3).map((t) => ({
+              title: t.title,
+              subtitle: t.subtitle || t.priceOrMeta || 'Included',
+              badge: t.badge || t.priceOrMeta || 'Live',
+              actionLabel: t.actionLabel || 'Open',
+            })),
+          },
+          {
+            id: 'mobile',
+            label: 'Mobile',
+            headline: architecture.mobileScreen.headline,
+            description: architecture.mobileScreen.footerStatus,
+            items: architecture.mobileScreen.rows.slice(0, 3).map((r) => ({
+              title: r.label,
+              subtitle: r.value || 'Synced live',
+              badge: architecture.mobileScreen.statusRight,
+              actionLabel: 'View',
+            })),
+          },
+          {
+            id: 'admin',
+            label: 'Admin',
+            headline: 'Backend Systems',
+            description: 'Admin controls and payments connected behind the scenes.',
+            items: architecture.systemCards.slice(0, 3).map((c) => ({
+              title: c.title,
+              subtitle: c.description,
+              badge: 'Connected',
+              actionLabel: c.items[0] || 'Manage',
+            })),
+          },
+        ];
+
+  const derivedAccent: PreviewBlueprint['accentColor'] =
+    candidate.accentColor
+      ? clampAccentColor(candidate.accentColor)
+      : architecture.palette === 'navy_gold' || architecture.palette === 'royal_amber'
+      ? 'blue'
+      : architecture.palette === 'orange_charcoal'
+      ? 'amber'
+      : architecture.palette === 'crimson_slate'
+      ? 'rose'
+      : 'emerald';
+
   return {
     __type: 'aliax_preview_blueprint_v1',
-    brandName: String(candidate.brandName || fallback.brandName).trim().slice(0, 56),
-    tagline: String(candidate.tagline || fallback.tagline).trim().slice(0, 72),
-    accentColor: clampAccentColor(candidate.accentColor),
+    brandName: trimAtWord(candidate.brandName, 56, fallback.brandName),
+    tagline: trimAtWord(candidate.tagline, 72, fallback.tagline),
+    accentColor: derivedAccent,
     surfaceTheme: 'light',
-    statusBadge: String(candidate.statusBadge || fallback.statusBadge).trim().slice(0, 24),
-    scopeGuarantee: String(candidate.scopeGuarantee || fallback.scopeGuarantee).trim().slice(0, 96),
+    statusBadge: trimAtWord(candidate.statusBadge, 24, fallback.statusBadge),
+    scopeGuarantee: trimAtWord(candidate.scopeGuarantee, 96, fallback.scopeGuarantee),
     heroMetric: {
-      label: String(candidate.heroMetric?.label || fallback.heroMetric.label).trim().slice(0, 32),
-      value: String(candidate.heroMetric?.value || fallback.heroMetric.value).trim().slice(0, 24),
-      delta: String(candidate.heroMetric?.delta || fallback.heroMetric.delta).trim().slice(0, 30),
+      label: trimAtWord(candidate.heroMetric?.label, 32, architecture.pillars[0]?.title || fallback.heroMetric.label),
+      value: trimAtWord(candidate.heroMetric?.value, 24, architecture.tiles[0]?.priceOrMeta || fallback.heroMetric.value),
+      delta: trimAtWord(candidate.heroMetric?.delta, 30, architecture.pillars[0]?.subtitle || fallback.heroMetric.delta),
     },
     quickStats,
-    views: validViews.length >= 2 ? validViews : fallback.views,
+    views: derivedViews,
     primaryActionLabel: 'Proceed to Development',
     architecture,
   };
@@ -1457,103 +1521,75 @@ export async function generateFrontPreview(params: {
   const transcript = history
     .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
     .join('\n')
-    .slice(0, 3500);
+    .slice(0, 2600);
 
-  const systemPrompt = `You are a Senior Software Architect at Aliax Services designing a high-trust System Architecture Blueprint JSON for "${projectTitle}" (${projectType}).
-Return ONLY valid JSON matching the exact schema below. Keep every string short, crystal clear, plain everyday English (no corporate jargon, no big grammar), and 100% tailored to what the client described (use authentic Nigerian details like ₦, Paystack, Bank Transfer, WhatsApp, WAEC/NECO where relevant).
+  const systemPrompt = `You are a Senior Software Architect at Aliax Services generating a compact System Blueprint JSON for "${projectTitle}" (${projectType}).
+Return ONLY valid JSON. Use simple everyday English (no corporate jargon, no long phrases) tailored 100% to the client's idea (authentic Nigerian details: ₦, Paystack, Bank Transfer, WhatsApp, WAEC/NECO where relevant).
 
-ARCHETYPE SELECTION:
-- "marketplace_store": online stores, classifieds, food ordering, fashion, real estate, multi-vendor markets
-- "workspace_portal": schools/CBT, clinics/hospitals, church portals, admin tools, dashboards, internal portals
-- "service_booking": consultations, salons, hotels/shortlets, agencies, corporate/service booking sites
-- "mobile_app_suite": whenever projectType is "mobile_app" (or ride/delivery/loan/wallet mobile apps)
+ARCHETYPE:
+- "marketplace_store": online stores, food ordering, classifieds, fashion, real estate, multi-vendor markets
+- "workspace_portal": schools/CBT, clinics, churches, dashboards, internal portals
+- "service_booking": consultations, salons, hotels/shortlets, agencies, corporate booking sites
+- "mobile_app_suite": whenever projectType is "mobile_app" (or dispatch/delivery/loan/wallet mobile apps)
 
-PALETTE SELECTION:
-- "navy_gold" (schools, CBT, corporate, legal)
-- "orange_charcoal" (marketplaces, retail, gadgets, classifieds)
-- "forest_emerald" (consulting, clinics, agriculture, booking, clean modern brands)
-- "royal_amber" (finance, loans, logistics, delivery, tech)
-- "crimson_slate" (food, events, fashion, media)
+PALETTE: "navy_gold" | "orange_charcoal" | "forest_emerald" | "royal_amber" | "crimson_slate"
+ICONS: "phone","bag","tv","shoe","book","calc","flask","chart","calendar","wallet","shield","truck","home","heart","users","file","cart","grid","check","bolt","building","globe"
 
-ALLOWED ICONS:
-"phone","bag","tv","shoe","book","calc","flask","chart","calendar","wallet","shield","truck","home","heart","users","file","cart","grid","check","bolt","building","globe"
-
-JSON SCHEMA:
+JSON SCHEMA (keep every string short and complete):
 {
   "brandName": "${projectTitle}",
   "tagline": "3-6 word plain subtitle",
-  "accentColor": "emerald | blue | amber | teal | rose",
-  "surfaceTheme": "light",
-  "statusBadge": "2-3 word status e.g. Live System or Offline Ready",
-  "scopeGuarantee": "short assurance line",
-  "heroMetric": { "label": "2-3 words", "value": "realistic number e.g. 480+ or ₦2.4M", "delta": "2-3 words" },
-  "quickStats": [
-    { "label": "1-2 words", "value": "2-3 words" },
-    { "label": "1-2 words", "value": "2-3 words" }
-  ],
-  "views": [
-    {
-      "id": "v1",
-      "label": "1-2 words",
-      "headline": "2-4 words",
-      "description": "1 short plain line",
-      "items": [
-        { "title": "2-4 words", "subtitle": "5-9 words", "badge": "1-2 words", "actionLabel": "1-2 words" }
-      ]
-    }
-  ],
+  "statusBadge": "2-3 words e.g. Live System",
+  "scopeGuarantee": "1 short assurance sentence",
   "architecture": {
     "archetype": "workspace_portal | marketplace_store | service_booking | mobile_app_suite",
     "palette": "navy_gold | orange_charcoal | forest_emerald | royal_amber | crimson_slate",
-    "brandSubtitle": "UPPERCASE 3-5 WORD SUBTITLE",
+    "brandSubtitle": "UPPERCASE 3-5 WORDS",
     "blueprintTag": "UPPERCASE BRAND · SYSTEM BLUEPRINT",
-    "domainOrWindowTitle": "clean domain like clarityconsult.com or app title",
+    "domainOrWindowTitle": "clean domain e.g. brand.com or app title",
     "pillars": [
       { "title": "2-3 words", "subtitle": "3-5 words", "tone": "primary" },
       { "title": "2-3 words", "subtitle": "3-5 words", "tone": "accent" },
       { "title": "2-3 words", "subtitle": "3-5 words", "tone": "green" }
     ],
-    "sidebarItems": ["4 to 6 short menu labels"],
-    "topActionLabel": "2-3 word top CTA button",
-    "heroHeadline": "bold 6-11 word plain headline for the client's users",
+    "sidebarItems": ["4 to 5 short nav items"],
+    "topActionLabel": "2-3 word top CTA",
+    "heroHeadline": "bold 6-10 word plain headline",
     "heroTags": ["tag 1", "tag 2", "tag 3"],
-    "modeLabel": "2-5 word section title",
-    "modeTabs": ["3 to 4 short interactive tab labels"],
-    "subFilters": ["2 to 3 short sub-filter labels"],
+    "modeLabel": "2-4 word section title",
+    "modeTabs": ["3 to 4 short tab labels"],
+    "subFilters": ["2 short filters"],
     "tiles": [
-      { "title": "2-3 words", "subtitle": "2-4 words", "priceOrMeta": "₦ price or short stat", "badge": "1 WORD", "icon": "allowed icon", "actionLabel": "1-2 words" }
+      { "title": "2-3 words", "subtitle": "3-6 short words", "priceOrMeta": "₦ price or short stat", "badge": "1-2 WORDS", "icon": "allowed icon", "actionLabel": "1-2 words" }
     ],
-    "primaryCtaLabel": "2-4 word main action button",
+    "primaryCtaLabel": "2-4 word main CTA",
     "mobileScreen": {
-      "title": "UPPERCASE LIVE SCREEN TITLE",
+      "title": "UPPERCASE SCREEN TITLE",
       "statusLeft": "2-3 words",
-      "statusRight": "short stat e.g. Live or 01:45:00",
+      "statusRight": "short e.g. Live",
       "headline": "2-4 words",
       "rows": [
-        { "label": "short row label", "value": "short value", "active": true },
-        { "label": "short row label", "value": "short value", "active": false },
-        { "label": "short row label", "value": "short value", "active": false },
-        { "label": "short row label", "value": "short value", "active": false }
+        { "label": "2-3 words", "value": "2-3 short words", "active": true },
+        { "label": "2-3 words", "value": "2-3 short words", "active": false },
+        { "label": "2-3 words", "value": "2-3 short words", "active": false },
+        { "label": "2-3 words", "value": "2-3 short words", "active": false }
       ],
-      "footerStatus": "1 short plain line showing how mobile syncs to admin"
+      "footerStatus": "1 short line showing mobile-to-admin sync"
     },
     "systemCards": [
-      { "title": "UPPERCASE MODULE 1", "description": "1 short plain sentence under 15 words", "kind": "action_button | dual_tiles | approve_reject | checklist", "accent": "primary", "items": ["1 to 3 short labels"] },
-      { "title": "UPPERCASE MODULE 2", "description": "1 short plain sentence under 15 words", "kind": "dual_tiles | approve_reject | action_button | checklist", "accent": "accent", "items": ["2 short labels"] },
-      { "title": "UPPERCASE MODULE 3", "description": "1 short plain sentence under 15 words", "kind": "checklist | approve_reject | dual_tiles", "accent": "green", "items": ["2 to 3 short labels"] }
+      { "title": "UPPERCASE MODULE 1", "description": "1 short sentence under 14 words", "kind": "approve_reject | action_button | dual_tiles | checklist", "accent": "primary", "items": ["2 short labels"] },
+      { "title": "UPPERCASE MODULE 2", "description": "1 short sentence under 14 words", "kind": "dual_tiles | action_button | checklist", "accent": "accent", "items": ["2 short labels"] },
+      { "title": "UPPERCASE MODULE 3", "description": "1 short sentence under 14 words", "kind": "checklist | dual_tiles", "accent": "green", "items": ["2 to 3 short labels"] }
     ]
   }
 }
 
-RULES:
-- Provide exactly 3 views (1-2 items each), exactly 3 pillars, exactly 4 tiles, exactly 3 systemCards.
-- Use simple everyday English anyone understands immediately.
-- Zero markdown fences, zero commentary — ONLY valid JSON.`;
+Return ONLY raw JSON (exact 3 pillars, 4 tiles, 4 mobileScreen rows, 3 systemCards).`;
 
   const userPrompt = `Project Type: ${projectType}
 Spec: ${JSON.stringify(spec)}
 
-Conversation:
+Brief:
 ${transcript}`;
 
   const model = config.preview_model || 'google/gemini-3.8-flash';
@@ -1561,27 +1597,28 @@ ${transcript}`;
   try {
     let raw = '';
     try {
+      // Disable slow reasoning tokens on structured blueprint JSON for ~3x faster generation & ~45% lower credit cost
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        'low',
+        '',
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1850,
+        1150,
         true
       );
     } catch {
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        'low',
+        '',
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1850,
+        1150,
         false
       );
     }
