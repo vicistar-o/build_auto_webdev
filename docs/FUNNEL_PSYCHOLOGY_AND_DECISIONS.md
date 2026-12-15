@@ -1,0 +1,141 @@
+# Aliax Funnel — Psychology, Product Architecture & Locked Decisions
+
+> **Living decision log inside the repository (`docs/FUNNEL_PSYCHOLOGY_AND_DECISIONS.md`).**
+> Every design, copy, and psychological decision agreed upon during the funnel rebuild is recorded here in full detail so each upcoming stage is built cleanly with zero drift.
+
+---
+
+## 1. Core Objective & Audience Reality
+
+- **Primary Goal:** **Maximum conversion** on paid Facebook ads — capturing real leads (WhatsApp/email), converting serious prospects into the **₦5,000 Stage-1 commitment fee**, and closing full custom builds cleanly.
+- **Audience:** Mature Nigerian clients (business owners, founders, professionals, and individuals with serious ideas—not exclusively existing business owners) arriving **cold from Facebook ads**, predominantly on **mobile phones (`320px–430px`)** and **tablets (`768px–1024px`)**.
+- **Core Product Truth:**
+  - These visitors are hiring Aliax Services to design and build their website or mobile app. **The funnel itself is the first live proof of our engineering craft.**
+  - They are **not** looking for an American SaaS tool, an "MVP", or a half-baked "starter tier." Whatever idea they have in their head is the complete thing they want built.
+
+---
+
+## 2. Non-Negotiable Global Rules (Every Stage)
+
+1. **Abolish Dark Theme Completely:**
+   - Every customer-facing stage must use the **Aliax Light Studio** visual identity inspired by `webdev.aliax.xyz`:
+     - Soft cool mint-white canvas (`#F7FAF9` / subtle mint radial wash)
+     - Crisp pure white elevated cards (`#FFFFFF`) with delicate slate/emerald borders
+     - Deep forest-green authority headers (`#052617`) paired with vibrant emerald accents (`#00c46a` / `#059669`)
+     - Real `AX` monogram SVG (`/aliax-logo.svg` with `#060A15` solid body and transparent `A` center triangle)
+     - Self-hosted offline fonts (`@fontsource/plus-jakarta-sans` + `@fontsource/jetbrains-mono` — never pull from external Google Fonts CDN)
+2. **Zero Sparkle Icons Anywhere:**
+   - Never use `Sparkles` or AI-sparkle iconography anywhere in the codebase. It screams "AI-generated template."
+   - Use custom geometric engineering motion (such as `EngineeringMotionMark`) or crisp functional icons instead.
+3. **Plain, Direct, Mature English (Zero Grammar Fluff / Zero SaaS Jargon):**
+   - Every heading, prompt, button, and helper line must be understood **at a glance**.
+   - Ban buzzwords and American SaaS phrasing: no `"Essential Launch Build"`, no `"client dossier"`, no `"MVP"`, no `"See a live interactive preview in seconds"`, no robotic `"Preparing your next question..."`.
+   - Never assume the visitor owns a business (always stay open to personal ideas, startups, community projects, and businesses).
+4. **Mobile & Tablet First:**
+   - Must stay crisp, balanced, and overlap-free down to `320px` width and up through tablet viewports (`768px–1024px`).
+5. **Engineering & Delivery Discipline:**
+   - Always verify (`npm run typecheck`, `npm run lint`, `npm test`, `npm run build`), commit, push to Git (`origin/main`), and deploy to Cloudflare (`build.aliax.xyz` via `npx cf deploy --prebuilt`) whenever code changes are ready.
+   - Never commit `.dev.vars` or leak secrets.
+
+---
+
+## 3. Funnel Stage Status & Build Order
+
+We are dissecting and rebuilding the funnel **one stage at a time** in order:
+
+| Stage | Component(s) | Status | Notes |
+| --- | --- | --- | --- |
+| **Stage 1: Landing Page** | `PresetEntryStage.tsx` | **Done & Live** | Light studio theme, floating `aliax` pill header (`• WEBDEV`, `our terms`), CAC `BN 9763151` + `Signed Agreement` bar, rotating typewriter headline (strictly website/mobile app phrases), 3 option cards, Section 2 CAC Verification card. |
+| **Stage 2: Executive Brief** | `ScopingArchitectChat.tsx`, `worker/services/openrouter.ts` | **Done & Live** | Replaced dark chatroom with Light Executive Brief Card, `25% → 100%` endowed progress, custom geometric `EngineeringMotionMark`, `PROJECT SPEC · STRUCTURING` visualizer, typewriter reveals + spring transitions, context-smart Studio Composer, `"I don't have a name yet"` option, plain-English AI scoping prompt. |
+| **Stage 3: Build Theatre & Live Preview** | `BuildTheatreAndPreview.tsx`, `InteractivePreviewCanvas.tsx` | **NEXT UP** | Must be thoroughly dissected and rebuilt in light Aliax Studio theme before touching Stage 4. |
+| **Stage 4: Commitment Flow & Final CTA** | `ProjectCommitmentModal.tsx` | **UPCOMING (After Stage 3)** | Must be thoroughly dissected, rebuilt in light Aliax Studio theme, and integrated with the **Budget Selection & Senior Expert Review** step locked in Section 4 below. |
+
+---
+
+## 4. LOCKED DECISION FOR STAGE 4: Budget Collection & "Senior Expert" Flow
+
+> **Do NOT hack this into the old dark Stage 4 modal prematurely.**
+> Integrate this cleanly when we dissect and rebuild **Stage 4 (`ProjectCommitmentModal.tsx`)**, right after Stage 3 is completed.
+
+### 4.1 The Real-World Psychological Problem (Manual WhatsApp Experience)
+When closing clients manually on WhatsApp:
+- Asking *"What is your budget?"* in a 1-on-1 chat triggers **Zero-Sum Haggling Defense**.
+- Buyers fear two things:
+  1. Naming a high number and getting overcharged.
+  2. Naming a low number and looking broke or receiving poor work.
+- So they dodge and throw the question back (*"You are the developer, tell me your price"*) in order to anchor the developer first and price them down.
+
+### 4.2 Why We Collect Budget in Stage 4 (and Why It Boosts Conversion)
+Collecting budget inside a structured web flow—at the exact right moment—flips the psychology in our favor:
+1. **Resolves the silent money tension:** Mature buyers are already silently wondering about price; addressing it calmly signals a structured, high-trust agency.
+2. **The "Senior Expert" Authority Reframe:**
+   - Prospects hide money from a **salesperson** trying to squeeze them.
+   - Prospects share their honest range with a **Senior Expert** who will review their project properly.
+   - The phrase **`Senior Expert`** is psychologically crucial and must lead the framing.
+3. **High-Anchor Price Contrast for the ₦5,000 Commitment Fee:**
+   - Having the buyer actively tap a full-project budget between **`₦120,000`** and **`₦1,200,000`** right before seeing the **`₦5,000`** commitment step makes `₦5,000` feel tiny and effortless (less than 1–4% of what they already mentally committed to).
+4. **Lead Qualification for Aliax Services:**
+   - Victor and the engineering team immediately see every lead's real budget range inside the Admin Dashboard alongside their project brief and WhatsApp contact.
+
+### 4.3 Exact Placement in the Funnel (Option 2 — Maximum Conversion)
+- **NOT in Stage 2 (before the Live Preview):** Showing Naira figures to cold ad traffic *before* they experience the "Aha! Look at MY app/website!" Live Preview moment creates unnecessary early drop-off before we even capture their contact.
+- **YES inside Stage 4 (`ProjectCommitmentModal.tsx`):**
+  1. User completes Stage 2 Brief (zero money anxiety).
+  2. User watches Stage 3 Build Theatre and plays with their **Interactive Live Preview** (trust and emotional ownership peak).
+  3. User taps to unlock/claim their project → enters Ownership Setup & **Contact Info (WhatsApp / Email)** so their lead is safely captured in D1 first.
+  4. **NEW STEP: `budget_select`** — Immediately after contact confirmation (`notif_confirm`), and **immediately before `final_commitment` (the ₦5,000 payment screen)**.
+  5. User taps their budget range → transitions straight into **`final_commitment` (₦5,000)** while the High-Anchor Price Contrast is at peak strength.
+
+### 4.4 Exact Approved Copy vs. Strictly Rejected Copy
+
+#### Approved Copy
+- **Headline:**
+  `What budget do you have in mind for this project?`
+- **Subtext (Short, authoritative, leads directly with Senior Expert):**
+  `A Senior Expert will review this.`
+  *(Keep it tight—no defensive extra sentences.)*
+
+#### Strictly Rejected Copy & Mechanics (DO NOT USE)
+- **DO NOT write `"This does not fix your final price."`**
+  - *Why rejected:* Telling a cautious buyer that their selection doesn't affect final price backfires psychologically—it makes the choice feel consequence-free and **encourages them to randomly tap the lowest option (`₦120,000`)**.
+- **DO NOT write `"and send you the real cost — nothing is charged here."`**
+  - *Why rejected:* Wordy, defensive, and unnecessarily injects the word *"charged"* into their head.
+- **DO NOT include a `"Not sure yet — let a Senior Expert advise me"` button.**
+  - *Why rejected:* That gives Nigerian WhatsApp negotiators the **exact same dodge button** inside the app. Roughly 80% would tap it to avoid revealing their budget—destroying both qualification data and the High-Anchor Price Contrast before the ₦5,000 screen.
+- **DO NOT add SaaS tier sub-labels** (e.g., `"Essential Launch Build"`, `"Full Custom Build"`, `"Growth Plan"`, `"Starter"`).
+  - *Why rejected:* Nobody wants a "starter" version of their dream project. Show **only** clean Naira amounts.
+- **DO NOT include an `"Under ₦120,000"` button.**
+  - *Why rejected:* Invites sneaky downward anchoring from buyers who can actually afford more. Starting at `₦120,000` sets a clean, respectful floor.
+- **DO NOT use a free-text input box** for budget.
+  - *Why rejected:* Re-creates WhatsApp friction and lets prospects type `"you tell me"`.
+
+### 4.5 Approved Naira Budget Ladder
+- **Range floor:** Starts at **`₦120,000`**.
+- **Range ceiling:** Top tier around **`₦800,000 – ₦1,200,000`**.
+- **Clean 4-Option One-Tap Ladder (no sub-labels, pure Naira bands):**
+  1. `₦120,000 – ₦300,000`
+  2. `₦300,000 – ₦550,000`
+  3. `₦550,000 – ₦800,000`
+  4. `₦800,000 – ₦1,200,000`
+  *(Note: When we dissect Stage 4, confirm whether the 4th card should read `₦800,000 – ₦1,200,000` or `₦800,000 – ₦1.2M+`, and whether all project types share this 4-band ladder or shift slightly for Mobile App / Both.)*
+
+### 4.6 Stage 4 UI & Motion Spec for `budget_select`
+- Matches the exact **Aliax Light Studio** aesthetic of Stages 1–3:
+  - Deep forest `#052617` header bar with crisp progress indicator.
+  - Clean typewriter or crisp spring headline entrance (`What budget do you have in mind for this project?`).
+  - Subtle emerald authority badge/subline: **`A Senior Expert will review this.`** (paired with a crisp shield/check icon—never sparkles).
+  - 4 elevated white one-tap Naira range cards (`>= 56px` thumb height on mobile), clean `Plus Jakarta Sans` bold currency typography, smooth emerald border/fill feedback on tap, auto-advancing cleanly (or instant tactile confirm) into `final_commitment`.
+
+### 4.7 Technical Implementation Checklist (For When We Build Stage 4)
+1. **Database (`migrations/0002_add_budget_range.sql`):**
+   - `ALTER TABLE project_sessions ADD COLUMN budget_range TEXT NOT NULL DEFAULT '';`
+   - Run migration locally and on remote Cloudflare D1 `aliax-funnel-db`.
+2. **Backend (`worker/types.ts`, `worker/db.ts`, `worker/index.ts`):**
+   - Add `budgetRange: string` to `ProjectSessionDTO` and row mapper.
+   - Accept `budgetRange` in `PATCH /api/sessions/:id/funnel-state` (validated string).
+   - Surface `budgetRange` in `AdminDashboard.tsx` lead list and detail drawer so Victor sees budget at a glance.
+3. **Frontend (`src/types.ts`, `src/components/ProjectCommitmentModal.tsx`):**
+   - Add `'budget_select'` to `CommitmentStep` union type.
+   - Insert `'budget_select'` in `STEP_DEPTH_MAP` between `'notif_confirm'` and `'final_commitment'`.
+   - Persist `budgetRange` in `SavedStep4Progress` so returning users resume cleanly without re-entering.
+   - Reflect the **"Senior Expert Review"** framing seamlessly on the `final_commitment` (₦5,000) screen so Stage 4 feels like one continuous, cohesive high-trust flow.
