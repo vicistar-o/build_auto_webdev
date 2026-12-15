@@ -1597,28 +1597,27 @@ ${transcript}`;
   try {
     let raw = '';
     try {
-      // Disable slow reasoning tokens on structured blueprint JSON for ~3x faster generation & ~45% lower credit cost
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        '',
+        'low',
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1150,
+        1600,
         true
       );
     } catch {
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        '',
+        'low',
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1150,
+        1600,
         false
       );
     }
