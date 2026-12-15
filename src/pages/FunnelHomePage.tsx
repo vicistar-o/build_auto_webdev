@@ -30,6 +30,11 @@ import {
   writeLocalFunnelState,
 } from '../lib/api';
 import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flowHistoryLadder';
+import {
+  initGlobalTelemetryLifecycle,
+  recordTelemetryEvent,
+  setTelemetrySessionId,
+} from '../lib/telemetry';
 import { PresetEntryStage } from '../components/PresetEntryStage';
 import { ScopingArchitectChat } from '../components/ScopingArchitectChat';
 import { BuildTheatreAndPreview } from '../components/BuildTheatreAndPreview';
@@ -300,12 +305,34 @@ export function FunnelHomePage() {
   const needsGestureRearmRef = useRef(true);
 
   useEffect(() => {
+    initGlobalTelemetryLifecycle();
+    if (initialBoot.hydratedFromLocal && initialBoot.session) {
+      setTelemetrySessionId(initialBoot.session.id);
+      recordTelemetryEvent(
+        initialBoot.session.id,
+        'page_hydrated_from_local',
+        'lifecycle',
+        initialBoot.modalOpen ? initialBoot.modalInitialStep : initialBoot.stage,
+        {
+          stage: initialBoot.stage,
+          modalOpen: initialBoot.modalOpen,
+          step: initialBoot.modalInitialStep,
+        }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     stageRef.current = stage;
     modalOpenRef.current = modalOpen;
     sessionRef.current = session;
     messagesRef.current = messages;
     modalMaxStepRef.current = modalMaxStep;
     triggeredFeatureRef.current = triggeredFeature;
+    if (session && !session.id.startsWith('pending_')) {
+      setTelemetrySessionId(session.id);
+    }
   }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature]);
 
   const shouldArmBackGuard = stage !== 'entry' || modalOpen;
@@ -387,6 +414,15 @@ export function FunnelHomePage() {
       userInteractionVersionRef.current += 1;
 
       if (modalOpenRef.current && modalBackHandlerRef.current) {
+        recordTelemetryEvent(
+          sessionRef.current && !sessionRef.current.id.startsWith('pending_')
+            ? sessionRef.current.id
+            : null,
+          'pressed_hardware_back',
+          'navigation',
+          stageRef.current,
+          { fromStage: stageRef.current, toStage: stageRef.current, modalOpen: true }
+        );
         modalBackHandlerRef.current();
         window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
         backGuardArmedRef.current = true;
@@ -394,6 +430,15 @@ export function FunnelHomePage() {
       }
 
       if (modalOpenRef.current) {
+        recordTelemetryEvent(
+          sessionRef.current && !sessionRef.current.id.startsWith('pending_')
+            ? sessionRef.current.id
+            : null,
+          'pressed_hardware_back',
+          'navigation',
+          stageRef.current,
+          { fromStage: stageRef.current, toStage: stageRef.current, modalOpen: true }
+        );
         writeActiveModalSnapshot(null);
         setModalOpen(false);
         window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
@@ -402,6 +447,16 @@ export function FunnelHomePage() {
       }
 
       if (stageRef.current === 'preview_ready' || stageRef.current === 'building_preview') {
+        const fromStage = stageRef.current;
+        recordTelemetryEvent(
+          sessionRef.current && !sessionRef.current.id.startsWith('pending_')
+            ? sessionRef.current.id
+            : null,
+          'pressed_hardware_back',
+          'navigation',
+          fromStage,
+          { fromStage, toStage: 'scoping', modalOpen: false }
+        );
         setBuildingPreview(false);
         setCameBackFromBlueprint(true);
         setStage('scoping');
@@ -411,8 +466,15 @@ export function FunnelHomePage() {
       }
 
       if (stageRef.current === 'scoping') {
-        setCameBackFromBlueprint(false);
         const cur = sessionRef.current;
+        recordTelemetryEvent(
+          cur && !cur.id.startsWith('pending_') ? cur.id : null,
+          'pressed_hardware_back',
+          'navigation',
+          'scoping',
+          { fromStage: 'scoping', toStage: 'entry', modalOpen: false }
+        );
+        setCameBackFromBlueprint(false);
         if (!cur || (cur.turnCount === 0 && !cur.hasPreview)) {
           activeFlowTokenRef.current += 1;
           pendingSessionPromiseRef.current = null;
@@ -721,6 +783,13 @@ export function FunnelHomePage() {
     setCameBackFromBlueprint(false);
     const hasPreview = Boolean(session.hasPreview && (session.previewBlueprint || session.previewHtml));
     const peakStep = resolvePeakCommitmentStep(session, modalMaxStep);
+    recordTelemetryEvent(
+      session.id.startsWith('pending_') ? null : session.id,
+      'clicked_continue_active_project',
+      'funnel',
+      'entry',
+      { targetStage: hasPreview ? 'preview_ready' : 'scoping', peakStep: peakStep || '' }
+    );
 
     const targetStage: Stage = hasPreview ? 'preview_ready' : 'scoping';
     if (hasPreview) {
@@ -743,6 +812,13 @@ export function FunnelHomePage() {
 
   const handleClearAndStartFresh = (projectType: ProjectType) => {
     userInteractionVersionRef.current += 1;
+    recordTelemetryEvent(
+      session && !session.id.startsWith('pending_') ? session.id : null,
+      'clicked_start_fresh_project',
+      'funnel',
+      'entry',
+      { projectType }
+    );
     activeFlowTokenRef.current += 1;
     pendingSessionPromiseRef.current = null;
     saveCurrentSessionId(null);
@@ -805,6 +881,13 @@ export function FunnelHomePage() {
   const handleUpdateBlueprintWithMessage = async (changeNote: string) => {
     if (!session) return;
     userInteractionVersionRef.current += 1;
+    recordTelemetryEvent(
+      session.id.startsWith('pending_') ? null : session.id,
+      'submitted_blueprint_edit_note',
+      'funnel',
+      'scoping',
+      { length: changeNote.length }
+    );
     setErrorBanner('');
     const flowToken = activeFlowTokenRef.current;
     optimisticMsgIdRef.current -= 1;
@@ -859,6 +942,12 @@ export function FunnelHomePage() {
 
   const handleUiBackFromBlueprint = () => {
     userInteractionVersionRef.current += 1;
+    recordTelemetryEvent(
+      session && !session.id.startsWith('pending_') ? session.id : null,
+      'clicked_ui_back_from_blueprint',
+      'navigation',
+      'preview_ready'
+    );
     setBuildingPreview(false);
     setCameBackFromBlueprint(true);
     setStage('scoping');
@@ -866,6 +955,12 @@ export function FunnelHomePage() {
 
   const handleUiBackFromScoping = () => {
     userInteractionVersionRef.current += 1;
+    recordTelemetryEvent(
+      session && !session.id.startsWith('pending_') ? session.id : null,
+      'clicked_ui_back_from_scoping',
+      'navigation',
+      'scoping'
+    );
     setCameBackFromBlueprint(false);
     if (!session || (session.turnCount === 0 && !session.hasPreview)) {
       activeFlowTokenRef.current += 1;

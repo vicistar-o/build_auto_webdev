@@ -22,6 +22,12 @@ import {
   triggerReceiptDownload,
 } from '../lib/receiptCard';
 import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas';
+import {
+  initGlobalTelemetryLifecycle,
+  recordTelemetryEvent,
+  setTelemetrySessionId,
+  useScrollDepthTracker,
+} from '../lib/telemetry';
 
 export function ProjectKickoffRoom() {
   const { slug } = useParams<{ slug: string }>();
@@ -36,6 +42,12 @@ export function ProjectKickoffRoom() {
   } | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
+
+  useScrollDepthTracker(session?.id ?? null, 'kickoff_room');
+
+  useEffect(() => {
+    initGlobalTelemetryLifecycle();
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -81,6 +93,11 @@ export function ProjectKickoffRoom() {
         if (!active) return;
         setSession(res.session);
         setConfig(res.config);
+        setTelemetrySessionId(res.session.id);
+        recordTelemetryEvent(res.session.id, 'viewed_kickoff_room', 'navigation', 'kickoff_room', {
+          slug: res.session.slug,
+          paymentStatus: res.session.paymentStatus,
+        });
         if (
           res.session.paymentStatus === 'paid' ||
           res.session.paymentStatus === 'proof_uploaded'
@@ -169,6 +186,13 @@ export function ProjectKickoffRoom() {
 
   async function handleShareReceiptToWhatsApp() {
     if (!session || !config || sharingBusy) return;
+    recordTelemetryEvent(
+      session.id,
+      'clicked_kickoff_share_receipt_whatsapp',
+      'engagement',
+      'kickoff_room',
+      { slug: session.slug }
+    );
     setSharingBusy(true);
     setShareFeedback('');
     try {
@@ -187,6 +211,9 @@ export function ProjectKickoffRoom() {
 
   async function handleDownloadReceipt() {
     if (!session || !config) return;
+    recordTelemetryEvent(session.id, 'downloaded_receipt_png', 'engagement', 'kickoff_room', {
+      slug: session.slug,
+    });
     if (receiptPreview) {
       triggerReceiptDownload(receiptPreview.dataUrl, receiptPreview.filename);
       return;
@@ -252,6 +279,15 @@ export function ProjectKickoffRoom() {
           <Link
             id="back-to-home-link"
             to="/"
+            onClick={() =>
+              recordTelemetryEvent(
+                session.id,
+                'clicked_kickoff_back_home',
+                'navigation',
+                'kickoff_room',
+                { slug: session.slug }
+              )
+            }
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -377,6 +413,15 @@ export function ProjectKickoffRoom() {
                     href={waUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() =>
+                      recordTelemetryEvent(
+                        session.id,
+                        'clicked_kickoff_direct_whatsapp',
+                        'engagement',
+                        'kickoff_room',
+                        { slug: session.slug }
+                      )
+                    }
                     className="btn btn-outline"
                     style={{
                       flex: '1 1 200px',
@@ -443,6 +488,15 @@ export function ProjectKickoffRoom() {
                 <Link
                   id="open-sample-preview-btn"
                   to={`/stage1/${session.slug}`}
+                  onClick={() =>
+                    recordTelemetryEvent(
+                      session.id,
+                      'clicked_open_sample_preview',
+                      'engagement',
+                      'kickoff_room',
+                      { slug: session.slug }
+                    )
+                  }
                   className="btn"
                   style={{
                     background: '#00c46a',
@@ -584,7 +638,12 @@ export function ProjectKickoffRoom() {
             id="kickoff-tab-spec"
             type="button"
             className={`tab-btn ${activeTab === 'spec' ? 'active' : ''}`}
-            onClick={() => setActiveTab('spec')}
+            onClick={() => {
+              setActiveTab('spec');
+              recordTelemetryEvent(session.id, 'switched_kickoff_tab', 'engagement', 'kickoff_room', {
+                tab: 'spec',
+              });
+            }}
           >
             <FileCheck2 size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
             Auto-Generated System Scope
@@ -593,7 +652,12 @@ export function ProjectKickoffRoom() {
             id="kickoff-tab-preview"
             type="button"
             className={`tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
-            onClick={() => setActiveTab('preview')}
+            onClick={() => {
+              setActiveTab('preview');
+              recordTelemetryEvent(session.id, 'switched_kickoff_tab', 'engagement', 'kickoff_room', {
+                tab: 'preview',
+              });
+            }}
           >
             Interactive Blueprint
           </button>

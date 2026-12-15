@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Layers, X } from 'lucide-react';
 import type { ProjectSessionDTO } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
+import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
@@ -167,6 +168,17 @@ export function BuildTheatreAndPreview({
   const [wiringDone, setWiringDone] = useState(!animateWiring);
   const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
 
+  useScrollDepthTracker(session.id, isBuilding ? '' : 'preview_ready');
+
+  useEffect(() => {
+    if (isBuilding) return;
+    recordTelemetryEvent(session.id, 'viewed_system_blueprint', 'navigation', 'preview_ready', {
+      projectType: session.projectType,
+      hasBlueprint: Boolean(session.previewBlueprint),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id, isBuilding]);
+
   // Keep postMessage bridge active only if viewing legacy raw-HTML preview
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -183,9 +195,15 @@ export function BuildTheatreAndPreview({
     setWiringDone(true);
   }, []);
 
-  const handleInspectFeature = useCallback((featureLabel: string) => {
-    setInspectedFeature(featureLabel);
-  }, []);
+  const handleInspectFeature = useCallback(
+    (featureLabel: string) => {
+      recordTelemetryEvent(session.id, 'clicked_blueprint_tab', 'engagement', 'preview_ready', {
+        feature: featureLabel,
+      });
+      setInspectedFeature(featureLabel);
+    },
+    [session.id]
+  );
 
   const projectName =
     session.extractedSpec.businessName || session.projectTitle || 'Your Project';
@@ -285,6 +303,13 @@ export function BuildTheatreAndPreview({
                 className="bpa-inspect-go-btn"
                 onClick={() => {
                   const feature = inspectedFeature;
+                  recordTelemetryEvent(
+                    session.id,
+                    'clicked_proceed_to_development',
+                    'funnel',
+                    'preview_ready',
+                    { feature, source: 'inspect_sheet' }
+                  );
                   setInspectedFeature(null);
                   onEnterMainSystem(feature);
                 }}
@@ -308,7 +333,16 @@ export function BuildTheatreAndPreview({
             id="open-commitment-modal-btn"
             type="button"
             className="bpa-proceed-cta anim-sheen"
-            onClick={() => onEnterMainSystem('Proceed to Development')}
+            onClick={() => {
+              recordTelemetryEvent(
+                session.id,
+                'clicked_proceed_to_development',
+                'funnel',
+                'preview_ready',
+                { feature: 'Proceed to Development', source: 'sticky_dock' }
+              );
+              onEnterMainSystem('Proceed to Development');
+            }}
           >
             <span>Proceed to Development</span>
             <ArrowRight size={18} strokeWidth={2.4} />

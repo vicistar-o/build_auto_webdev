@@ -2,6 +2,43 @@ export type ProjectType = 'mobile_app' | 'website' | 'both';
 export type OwnershipMode = 'managed_business_ownership' | 'direct_code_handover';
 export type NotifMethod = 'whatsapp' | 'sms' | 'email';
 export type PaymentStatus = 'unpaid' | 'pending_transfer' | 'proof_uploaded' | 'paid';
+export type AdminFlag = '' | 'vip' | 'follow_up' | 'contacted' | 'flagged' | 'closed';
+
+export interface TelemetryEventDTO {
+  id: number;
+  eventId: string;
+  sessionId: string | null;
+  visitorId: string;
+  clientSeq: number;
+  clientTs: number;
+  actionName: string;
+  category: string;
+  step: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface FunnelDropoffStep {
+  key: string;
+  label: string;
+  count: number;
+  percentOfTotal: number;
+  dropFromPrev: number;
+}
+
+export interface SessionForensicSummary {
+  totalEvents: number;
+  durationSeconds: number;
+  furthestStep: string;
+  lastActionName: string;
+  lastActionStep: string;
+  lastActionAt: string | null;
+  hardwareBackCount: number;
+  uiBackCount: number;
+  maxScrollDepth: number;
+  maxAudioProgress: number;
+  tabHiddenCount: number;
+}
 
 export type CommitmentStep =
   | 'ownership_setup'
@@ -211,6 +248,14 @@ export interface ProjectSessionDTO {
   paidAt: string | null;
   createdAt: string;
   updatedAt: string;
+  visitorId?: string;
+  deviceSummary?: string;
+  referrerSource?: string;
+  adminFlag?: AdminFlag;
+  adminNotes?: string;
+  lastEventName?: string;
+  lastEventAt?: string | null;
+  eventCount?: number;
 }
 
 export interface ScopingMessageDTO {

@@ -29,6 +29,43 @@ export type ProjectType = 'mobile_app' | 'website' | 'both';
 export type OwnershipMode = 'managed_business_ownership' | 'direct_code_handover';
 export type NotifMethod = 'whatsapp' | 'sms' | 'email';
 export type PaymentStatus = 'unpaid' | 'pending_transfer' | 'proof_uploaded' | 'paid';
+export type AdminFlag = '' | 'vip' | 'follow_up' | 'contacted' | 'flagged' | 'closed';
+
+export interface TelemetryEventDTO {
+  id: number;
+  eventId: string;
+  sessionId: string | null;
+  visitorId: string;
+  clientSeq: number;
+  clientTs: number;
+  actionName: string;
+  category: string;
+  step: string;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface FunnelDropoffStep {
+  key: string;
+  label: string;
+  count: number;
+  percentOfTotal: number;
+  dropFromPrev: number;
+}
+
+export interface SessionForensicSummary {
+  totalEvents: number;
+  durationSeconds: number;
+  furthestStep: string;
+  lastActionName: string;
+  lastActionStep: string;
+  lastActionAt: string | null;
+  hardwareBackCount: number;
+  uiBackCount: number;
+  maxScrollDepth: number;
+  maxAudioProgress: number;
+  tabHiddenCount: number;
+}
 
 export interface ExtractedSpec {
   businessName: string;
@@ -245,6 +282,14 @@ export interface ProjectSessionRow {
   paid_at: string | null;
   created_at: string;
   updated_at: string;
+  visitor_id?: string;
+  device_summary?: string;
+  referrer_source?: string;
+  admin_flag?: AdminFlag;
+  admin_notes?: string;
+  last_event_name?: string;
+  last_event_at?: string | null;
+  event_count?: number;
 }
 
 export interface ScopingMessageRow {
@@ -283,7 +328,11 @@ export interface ExitInquiryRow {
 
 export interface TelemetryEventRow {
   id: number;
+  event_id?: string;
   session_id: string | null;
+  visitor_id?: string;
+  client_seq?: number;
+  client_ts?: number;
   action_name: string;
   category: string;
   step: string;

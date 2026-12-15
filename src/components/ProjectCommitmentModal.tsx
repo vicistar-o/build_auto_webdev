@@ -49,6 +49,7 @@ import {
 import { pickHighestCommitmentStep } from '../lib/flowHistoryLadder';
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
+import { useScrollDepthTracker } from '../lib/telemetry';
 import {
   formatPhoneDisplay,
   getDefaultDialCode,
@@ -187,6 +188,14 @@ function ProjectCommitmentModalInner({
   const [audioQualified, setAudioQualified] = useState(Boolean(session.audioQualified));
   const [audioHighlight, setAudioHighlight] = useState(false);
   const [audioNudgeText, setAudioNudgeText] = useState('');
+  const portalRef = useRef<HTMLDivElement>(null);
+  const audioMilestonesRef = useRef<Set<number>>(new Set());
+
+  useScrollDepthTracker(
+    open ? session.id : null,
+    exitView !== 'none' ? exitView : currentStep,
+    portalRef
+  );
 
   // Payment & Proof Fallback States
   const [paymentBusy, setPaymentBusy] = useState(false);
@@ -458,42 +467,86 @@ function ProjectCommitmentModalInner({
     safePauseAudio,
   ]);
 
+  const performStepBack = useCallback(
+    (source: 'ui' | 'hardware') => {
+      safePauseAudio();
+      triggerHaptic('light');
+      const fromStep = exitViewRef.current !== 'none' ? exitViewRef.current : currentStepRef.current;
+
+      if (exitViewRef.current === 'need_help' || exitViewRef.current === 'inquiry_sent') {
+        const toStep = maxVisitedStepRef.current || currentStepRef.current;
+        logFunnelTelemetry(
+          session.id,
+          source === 'hardware' ? 'pressed_hardware_back_in_modal' : 'clicked_ui_back_in_modal',
+          'navigation',
+          fromStep,
+          { fromStep, toStep }
+        );
+        handleResumeToFurthestStep();
+        return;
+      }
+
+      if (exitViewRef.current === 'exit_prompt') {
+        logFunnelTelemetry(
+          session.id,
+          source === 'hardware' ? 'pressed_hardware_back_in_modal' : 'clicked_ui_back_in_modal',
+          'navigation',
+          fromStep,
+          { fromStep, toStep: 'exit' }
+        );
+        handleForceClose();
+        return;
+      }
+
+      const prevStep = getPreviousStep(currentStepRef.current);
+      logFunnelTelemetry(
+        session.id,
+        source === 'hardware' ? 'pressed_hardware_back_in_modal' : 'clicked_ui_back_in_modal',
+        'navigation',
+        fromStep,
+        { fromStep, toStep: prevStep }
+      );
+      if (prevStep === 'exit') {
+        handleForceClose();
+        return;
+      }
+
+      setNavDirection('back');
+      currentStepRef.current = prevStep;
+      setCurrentStep(prevStep);
+      onStepChange?.(prevStep, maxVisitedStepRef.current);
+    },
+    [
+      getPreviousStep,
+      handleForceClose,
+      handleResumeToFurthestStep,
+      onStepChange,
+      safePauseAudio,
+      session.id,
+    ]
+  );
+
   const handleStepBack = useCallback(() => {
-    safePauseAudio();
-    triggerHaptic('light');
+    performStepBack('ui');
+  }, [performStepBack]);
 
-    if (exitViewRef.current === 'need_help' || exitViewRef.current === 'inquiry_sent') {
-      handleResumeToFurthestStep();
-      return;
-    }
-
-    if (exitViewRef.current === 'exit_prompt') {
-      handleForceClose();
-      return;
-    }
-
-    const prevStep = getPreviousStep(currentStepRef.current);
-    if (prevStep === 'exit') {
-      handleForceClose();
-      return;
-    }
-
-    setNavDirection('back');
-    currentStepRef.current = prevStep;
-    setCurrentStep(prevStep);
-    onStepChange?.(prevStep, maxVisitedStepRef.current);
-  }, [getPreviousStep, handleForceClose, handleResumeToFurthestStep, onStepChange, safePauseAudio]);
+  const handleHardwareBack = useCallback(() => {
+    performStepBack('hardware');
+  }, [performStepBack]);
 
   useEffect(() => {
     if (!open || !registerBackHandler) return;
-    registerBackHandler(handleStepBack);
+    registerBackHandler(handleHardwareBack);
     return () => registerBackHandler(null);
-  }, [open, registerBackHandler, handleStepBack]);
+  }, [open, registerBackHandler, handleHardwareBack]);
 
   // Beat 1: Ownership Selection
   const handleSelectOwnership = (mode: OwnershipMode) => {
     triggerHaptic('rhythmTap');
     setOwnershipMode(mode);
+    logFunnelTelemetry(session.id, 'selected_ownership_mode', 'funnel', 'ownership_setup', {
+      mode,
+    });
     void patchFunnelState(session.id, {
       ownershipMode: mode,
       triggeredFeature,
@@ -512,6 +565,9 @@ function ProjectCommitmentModalInner({
     triggerHaptic('medium');
     setProjectTitle(cleanTitle);
     setOwnerName(cleanOwner);
+    logFunnelTelemetry(session.id, 'submitted_project_file', 'funnel', 'workspace_entry', {
+      titleLength: cleanTitle.length,
+    });
     setVerificationStage(1);
     currentStepRef.current = 'workspace_verifying';
     setCurrentStep('workspace_verifying');
@@ -546,6 +602,9 @@ function ProjectCommitmentModalInner({
   const handleSelectNotifMethod = (method: NotifMethod) => {
     triggerHaptic('rhythmTap');
     setNotifMethod(method);
+    logFunnelTelemetry(session.id, 'selected_contact_channel', 'funnel', 'notif_select', {
+      channel: method,
+    });
     if (method === 'email') {
       setNotifContact(notifContact.includes('@') ? notifContact : '');
     } else if (!isNgMarket && !notifContact.trim().startsWith('+')) {
@@ -586,7 +645,7 @@ function ProjectCommitmentModalInner({
     }).catch(() => null);
 
     if (res?.session) onSessionUpdated(res.session);
-    logFunnelTelemetry(session.id, 'captured_step3_contact_lead', 'conversion', 'notif_input', {
+    logFunnelTelemetry(session.id, 'submitted_contact_line', 'conversion', 'notif_input', {
       channel: notifMethod,
       visitorCountry,
     });
@@ -596,6 +655,9 @@ function ProjectCommitmentModalInner({
   // Beat 3C: Instant Contact Confirm -> Beat 4 (launch_timeline)
   const handleConfirmNotifContact = () => {
     triggerHaptic('medium');
+    logFunnelTelemetry(session.id, 'confirmed_contact_line', 'funnel', 'notif_confirm', {
+      channel: notifMethod,
+    });
     void patchFunnelState(session.id, {
       funnelStep: 'launch_timeline',
       maxVisitedStep: 'launch_timeline',
@@ -667,6 +729,9 @@ function ProjectCommitmentModalInner({
     if (isPlayingAudio) {
       shouldBePlayingRef.current = false;
       safePauseAudio();
+      logFunnelTelemetry(session.id, 'audio_paused', 'engagement', 'final_commitment', {
+        atSec: Math.round(audioCurrentTime),
+      });
       return;
     }
 
@@ -712,7 +777,9 @@ function ProjectCommitmentModalInner({
         return;
       }
       setIsPlayingAudio(true);
-      logFunnelTelemetry(session.id, 'played_voice_note', 'engagement', 'final_commitment');
+      logFunnelTelemetry(session.id, 'audio_played', 'engagement', 'final_commitment', {
+        atSec: Math.round(audioCurrentTime),
+      });
     } catch {
       setIsPlayingAudio(false);
     } finally {
@@ -722,6 +789,9 @@ function ProjectCommitmentModalInner({
   };
 
   const handleLockedBottomTap = () => {
+    logFunnelTelemetry(session.id, 'tapped_locked_cta_early', 'engagement', 'final_commitment', {
+      audioQualified,
+    });
     setAudioHighlight(true);
     setAudioNudgeText(
       'Tap Play above to listen to the quick note from our Engineering Desk first.'
@@ -772,6 +842,12 @@ function ProjectCommitmentModalInner({
       return;
     }
 
+    logFunnelTelemetry(session.id, 'korapay_modal_opened', 'payment', 'final_commitment', {
+      reference: init.reference,
+      currency: init.currency,
+      forceNgn,
+    });
+
     await openKorapayModal({
       publicKey: init.korapayPublicKey,
       reference: init.reference,
@@ -793,6 +869,13 @@ function ProjectCommitmentModalInner({
             reference: data.reference || init.reference,
           });
           if (verified.verified && verified.session) {
+            logFunnelTelemetry(
+              session.id,
+              'korapay_payment_verified',
+              'conversion',
+              'final_commitment',
+              { reference: data.reference || init.reference, channel: 'korapay' }
+            );
             triggerHaptic('celebration');
             void finalizeToKickoffRoom(verified.session);
           } else {
@@ -816,12 +899,22 @@ function ProjectCommitmentModalInner({
         );
       },
       onFailed: () => {
+        logFunnelTelemetry(session.id, 'korapay_payment_failed', 'payment', 'final_commitment', {
+          reference: init.reference,
+        });
         setPaymentBusy(false);
         setShowTransferSheet(true);
         setPaymentStatusNote('Payment did not complete. Try again or use direct bank transfer.');
       },
       onUnsupportedCurrency: () => {
         if (!forceNgn && (init.currency || 'NGN') !== 'NGN') {
+          logFunnelTelemetry(
+            session.id,
+            'korapay_currency_fallback_ngn',
+            'payment',
+            'final_commitment',
+            { fromCurrency: init.currency, reason: 'unsupported_currency' }
+          );
           setPaymentStatusNote(
             `Switching checkout to NGN (${pricing.formattedFallbackNgn}) for card and bank processing...`
           );
@@ -839,6 +932,13 @@ function ProjectCommitmentModalInner({
       },
       onError: () => {
         if (!forceNgn && (init.currency || 'NGN') !== 'NGN') {
+          logFunnelTelemetry(
+            session.id,
+            'korapay_currency_fallback_ngn',
+            'payment',
+            'final_commitment',
+            { fromCurrency: init.currency, reason: 'checkout_error' }
+          );
           setPaymentStatusNote(
             `Switching checkout to NGN (${pricing.formattedFallbackNgn}) for card and bank processing...`
           );
@@ -858,6 +958,9 @@ function ProjectCommitmentModalInner({
         );
       },
       onClose: () => {
+        logFunnelTelemetry(session.id, 'korapay_modal_closed', 'payment', 'final_commitment', {
+          reference: init.reference,
+        });
         setPaymentBusy(false);
       },
     });
@@ -893,6 +996,13 @@ function ProjectCommitmentModalInner({
     try {
       const res = await uploadPaymentProofFile(session.id, proofFile);
       if (res.uploaded && res.session) {
+        logFunnelTelemetry(
+          session.id,
+          'uploaded_transfer_receipt',
+          'conversion',
+          'final_commitment',
+          { fileName: proofFile.name, fileSize: proofFile.size }
+        );
         triggerHaptic('celebration');
         void finalizeToKickoffRoom(res.session);
       }
@@ -914,6 +1024,13 @@ function ProjectCommitmentModalInner({
         reference: activePayReference,
       });
       if (verified.verified && verified.session) {
+        logFunnelTelemetry(
+          session.id,
+          'korapay_payment_verified',
+          'conversion',
+          'final_commitment',
+          { reference: activePayReference, channel: 'korapay_reverify' }
+        );
         closeKorapayModal();
         triggerHaptic('celebration');
         void finalizeToKickoffRoom(verified.session);
@@ -941,6 +1058,13 @@ function ProjectCommitmentModalInner({
         sandboxDemo: true,
       });
       if (verified.verified && verified.session) {
+        logFunnelTelemetry(
+          session.id,
+          'korapay_payment_verified',
+          'conversion',
+          'final_commitment',
+          { reference: ref, channel: 'sandbox_demo' }
+        );
         triggerHaptic('celebration');
         void finalizeToKickoffRoom(verified.session);
       }
@@ -970,6 +1094,10 @@ function ProjectCommitmentModalInner({
         whatsappContact: inquiryWhatsapp.trim(),
         question: inquiryQuestion.trim(),
       });
+      logFunnelTelemetry(session.id, 'submitted_exit_inquiry', 'conversion', currentStep, {
+        fromStep: currentStep,
+        inquiryId: res.inquiryId,
+      });
       setInquiryId(res.inquiryId);
       triggerHaptic('success');
       exitViewRef.current = 'inquiry_sent';
@@ -993,6 +1121,7 @@ function ProjectCommitmentModalInner({
 
   return createPortal(
     <div
+      ref={portalRef}
       className={`commitment-portal anim-fade-in ${
         exitView === 'none' && currentStep === 'final_commitment' ? 'is-final-portal' : ''
       }`}
@@ -1032,6 +1161,17 @@ function ProjectCommitmentModalInner({
             const t = audioRef.current.currentTime;
             setAudioCurrentTime(t);
             const dur = audioRef.current.duration || audioDuration || 28;
+            if (dur > 0) {
+              const pct = Math.round((t / dur) * 100);
+              for (const m of [25, 50, 75]) {
+                if (pct >= m && !audioMilestonesRef.current.has(m)) {
+                  audioMilestonesRef.current.add(m);
+                  logFunnelTelemetry(session.id, 'audio_milestone', 'engagement', 'final_commitment', {
+                    pct: m,
+                  });
+                }
+              }
+            }
             if (!audioQualified && dur > 0 && t / dur >= 0.98) {
               setAudioQualified(true);
               setAudioNudgeText('');
@@ -1050,7 +1190,8 @@ function ProjectCommitmentModalInner({
             session.id,
             'completed_voice_note',
             'engagement',
-            'final_commitment'
+            'final_commitment',
+            { pct: 100 }
           );
         }}
         onError={() => {
@@ -1146,6 +1287,9 @@ function ProjectCommitmentModalInner({
                     className="btn stage4-btn-primary btn-full"
                     onClick={() => {
                       triggerHaptic('medium');
+                      logFunnelTelemetry(session.id, 'opened_exit_inquiry', 'engagement', currentStep, {
+                        fromStep: currentStep,
+                      });
                       exitViewRef.current = 'need_help';
                       setExitView('need_help');
                     }}
@@ -1500,6 +1644,12 @@ function ProjectCommitmentModalInner({
                         className="btn stage4-btn-primary btn-full"
                         onClick={() => {
                           triggerHaptic('medium');
+                          logFunnelTelemetry(
+                            session.id,
+                            'confirmed_project_file',
+                            'funnel',
+                            'workspace_confirm'
+                          );
                           advanceToStep('notif_select');
                         }}
                       >
@@ -1511,6 +1661,12 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className="stage4-quiet-link"
                         onClick={() => {
+                          logFunnelTelemetry(
+                            session.id,
+                            'edited_project_file',
+                            'funnel',
+                            'workspace_confirm'
+                          );
                           setNavDirection('back');
                           currentStepRef.current = 'workspace_entry';
                           setCurrentStep('workspace_entry');
@@ -1717,6 +1873,13 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className="stage4-quiet-link"
                         onClick={() => {
+                          logFunnelTelemetry(
+                            session.id,
+                            'edited_contact_line',
+                            'funnel',
+                            'notif_confirm',
+                            { channel: notifMethod }
+                          );
                           setNavDirection('back');
                           currentStepRef.current = 'notif_input';
                           setCurrentStep('notif_input');
@@ -1874,6 +2037,19 @@ function ProjectCommitmentModalInner({
                                 setIsScrubbing(false);
                                 const val = parseFloat((e.target as HTMLInputElement).value);
                                 safelyApplyTime(val);
+                                logFunnelTelemetry(
+                                  session.id,
+                                  'audio_scrubbed',
+                                  'engagement',
+                                  'final_commitment',
+                                  {
+                                    toSec: Math.round(val),
+                                    pct:
+                                      audioDuration > 0
+                                        ? Math.round((val / audioDuration) * 100)
+                                        : 0,
+                                  }
+                                );
                                 if (
                                   !audioQualified &&
                                   audioDuration > 0 &&
@@ -2015,7 +2191,19 @@ function ProjectCommitmentModalInner({
                           id="toggle-transfer-sheet-btn"
                           type="button"
                           className="stage4-transfer-toggle"
-                          onClick={() => setShowTransferSheet((prev) => !prev)}
+                          onClick={() =>
+                            setShowTransferSheet((prev) => {
+                              const next = !prev;
+                              logFunnelTelemetry(
+                                session.id,
+                                'toggled_bank_transfer_sheet',
+                                'payment',
+                                'final_commitment',
+                                { open: next }
+                              );
+                              return next;
+                            })
+                          }
                         >
                           {showTransferSheet
                             ? 'Hide Direct Bank Transfer'
@@ -2059,6 +2247,12 @@ function ProjectCommitmentModalInner({
                               style={{ minHeight: 34, padding: '4px 10px', fontSize: 12 }}
                               onClick={() => {
                                 void navigator.clipboard?.writeText(config.fallbackAccountNumber);
+                                logFunnelTelemetry(
+                                  session.id,
+                                  'copied_bank_account',
+                                  'payment',
+                                  'final_commitment'
+                                );
                                 setCopiedAccount(true);
                                 setTimeout(() => setCopiedAccount(false), 1800);
                               }}

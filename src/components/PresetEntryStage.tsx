@@ -22,6 +22,7 @@ import type {
   SavedStep4Progress,
 } from '../types';
 import { formatMoney } from '../lib/stage4Pricing';
+import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 
 interface PresetEntryStageProps {
   config: PublicPlatformConfig;
@@ -99,6 +100,16 @@ export function PresetEntryStage({
   // Scroll-into-view reveal for the Certification Card
   const [certRevealed, setCertRevealed] = useState(false);
 
+  useScrollDepthTracker(activeSession?.id ?? null, 'entry');
+
+  useEffect(() => {
+    recordTelemetryEvent(activeSession?.id ?? null, 'viewed_landing', 'navigation', 'entry', {
+      paidCount: paidProjects.length,
+      hasActiveSession: Boolean(activeSession),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Typewriter loop (respects reduced motion)
   useEffect(() => {
     if (
@@ -157,12 +168,21 @@ export function PresetEntryStage({
   }, []);
 
   const handleHeaderTermsClick = () => {
+    recordTelemetryEvent(activeSession?.id ?? null, 'clicked_our_terms', 'engagement', 'entry');
     setAgreementOpen(true);
     certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handlePresetTap = (projectType: ProjectType) => {
+    recordTelemetryEvent(activeSession?.id ?? null, 'tapped_preset_card', 'funnel', 'entry', {
+      projectType,
+      hasActiveSession: Boolean(activeSession),
+    });
     if (activeSession && onContinueActiveProject && onClearAndStartFresh) {
+      recordTelemetryEvent(activeSession.id, 'opened_project_switch_modal', 'funnel', 'entry', {
+        requestedType: projectType,
+        activeType: activeSession.projectType,
+      });
       setPendingSwitchType(projectType);
       return;
     }
@@ -254,6 +274,12 @@ export function PresetEntryStage({
                   id="inspect-paid-project-btn"
                   to={`/project/${primaryPaid.slug}`}
                   className="entry-paid-primary-btn anim-sheen"
+                  onClick={() =>
+                    recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_inspect', 'engagement', 'entry', {
+                      slug: primaryPaid.slug,
+                      ref: primaryPaid.referenceCode,
+                    })
+                  }
                 >
                   <span>Inspect Project &amp; Receipt</span>
                   <ArrowRight size={15} strokeWidth={2.4} />
@@ -265,6 +291,12 @@ export function PresetEntryStage({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="entry-paid-wa-btn"
+                  onClick={() =>
+                    recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_whatsapp', 'engagement', 'entry', {
+                      slug: primaryPaid.slug,
+                      ref: primaryPaid.referenceCode,
+                    })
+                  }
                 >
                   <MessageCircle size={15} strokeWidth={2.2} />
                   <span>WhatsApp Engineer</span>
@@ -473,7 +505,19 @@ export function PresetEntryStage({
               type="button"
               className="entry-agreement-toggle"
               aria-expanded={agreementOpen}
-              onClick={() => setAgreementOpen((prev) => !prev)}
+              onClick={() =>
+                setAgreementOpen((prev) => {
+                  const next = !prev;
+                  recordTelemetryEvent(
+                    activeSession?.id ?? null,
+                    'toggled_agreement_summary',
+                    'engagement',
+                    'entry',
+                    { open: next }
+                  );
+                  return next;
+                })
+              }
             >
               <span className="entry-agreement-toggle-left">
                 <FileCheck2 size={15} strokeWidth={2.2} />

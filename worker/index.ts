@@ -33,17 +33,48 @@ import {
   timingSafeEqualStrings,
 } from './services/security';
 import type {
+  AdminFlag,
   AppEnv,
   ExitInquiryRow,
+  FunnelDropoffStep,
   NotifMethod,
   OwnershipMode,
   PaymentTransactionRow,
   ProjectSessionRow,
   ProjectType,
+  SessionForensicSummary,
+  TelemetryEventDTO,
   TelemetryEventRow,
   WorkerExecutionContext,
   WorkerHandler,
 } from './types';
+
+const FUNNEL_STEP_RANK: Record<string, number> = {
+  entry: 1,
+  scoping: 2,
+  preview_ready: 3,
+  ownership_setup: 4,
+  workspace_entry: 5,
+  workspace_verifying: 6,
+  workspace_confirm: 7,
+  notif_select: 8,
+  notif_input: 9,
+  notif_confirm: 10,
+  launch_timeline: 11,
+  budget_select: 12,
+  final_commitment: 13,
+  paid: 14,
+  paid_kickoff: 14,
+};
+
+const VALID_ADMIN_FLAGS = new Set<AdminFlag>([
+  '',
+  'vip',
+  'follow_up',
+  'contacted',
+  'flagged',
+  'closed',
+]);
 
 function jsonResponse(data: unknown, status = 200): Response {
   return Response.json(data, { status });
@@ -112,7 +143,13 @@ export default {
 
       // 3. Create new project scoping session
       if (path === '/api/sessions' && method === 'POST') {
-        const body = await readJsonBody<{ projectType?: ProjectType; sectorHint?: string }>(request);
+        const body = await readJsonBody<{
+          projectType?: ProjectType;
+          sectorHint?: string;
+          visitorId?: string;
+          deviceSummary?: string;
+          referrerSource?: string;
+        }>(request);
         const projectType: ProjectType =
           body.projectType === 'mobile_app' ||
           body.projectType === 'website' ||
@@ -125,6 +162,9 @@ export default {
         const refCode = generateSecureRefCode();
         const slug = slugifyProject(body.sectorHint || projectType, refCode);
         const sectorHint = (body.sectorHint || '').trim().slice(0, 120);
+        const visitorId = (body.visitorId || '').trim().slice(0, 120);
+        const deviceSummary = (body.deviceSummary || '').trim().slice(0, 200);
+        const referrerSource = (body.referrerSource || '').trim().slice(0, 200);
         const cfCountry = (
           (request as Request & { cf?: { country?: string } }).cf?.country ||
           request.headers.get('cf-ipcountry') ||
@@ -162,8 +202,9 @@ export default {
           env.DB.prepare(
             `INSERT INTO project_sessions (
               id, reference_code, slug, project_type, sector_hint, visitor_country, project_title,
+              visitor_id, device_summary, referrer_source,
               amount_ngn, anchor_amount_ngn, payment_currency, payment_amount, funnel_step
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
           ).bind(
             id,
             refCode,
@@ -172,6 +213,9 @@ export default {
             sectorHint,
             cfCountry,
             defaultTitle,
+            visitorId,
+            deviceSummary,
+            referrerSource,
             pricing.fallbackNgnAmount,
             config.standard_anchor_fee,
             pricing.currency,
@@ -190,6 +234,17 @@ export default {
              VALUES (?, 'assistant', ?, '[]')`
           ).bind(id, promptGreeting),
         ]);
+
+        if (visitorId) {
+          await env.DB.prepare(
+            `UPDATE telemetry_events
+             SET session_id = ?
+             WHERE visitor_id = ? AND (session_id IS NULL OR session_id = '')`
+          )
+            .bind(id, visitorId)
+            .run();
+          await syncSessionTelemetryStats(env.DB, id);
+        }
 
         const session = await findSessionByIdOrSlug(env.DB, id);
         const messages = await getSessionMessages(env.DB, id);
@@ -480,24 +535,6 @@ export default {
           .trim()
           .slice(0, 120);
 
-        const FUNNEL_STEP_RANK: Record<string, number> = {
-          entry: 1,
-          scoping: 2,
-          preview_ready: 3,
-          ownership_setup: 4,
-          workspace_entry: 5,
-          workspace_verifying: 6,
-          workspace_confirm: 7,
-          notif_select: 8,
-          notif_input: 9,
-          notif_confirm: 10,
-          launch_timeline: 11,
-          budget_select: 12,
-          final_commitment: 13,
-          paid: 14,
-          paid_kickoff: 14,
-        };
-
         let nextMaxVisitedStep = session.max_visited_step || 'entry';
         let bestMaxRank = FUNNEL_STEP_RANK[nextMaxVisitedStep] ?? 0;
         for (const candidate of [session.max_visited_step, body.maxVisitedStep, body.funnelStep]) {
@@ -629,7 +666,13 @@ export default {
         await ensureDbInitialized(env.DB);
         const body = await readJsonBody<{
           sessionId?: string | null;
+          visitorId?: string;
+          deviceSummary?: string;
+          referrerSource?: string;
           events?: Array<{
+            eventId?: string;
+            clientSeq?: number;
+            clientTs?: number;
             actionName: string;
             category?: string;
             step?: string;
@@ -637,23 +680,68 @@ export default {
           }>;
         }>(request);
 
-        const events = Array.isArray(body.events) ? body.events.slice(0, 20) : [];
+        const sessionId = (body.sessionId || '').trim() || null;
+        const visitorId = (body.visitorId || '').trim().slice(0, 120);
+        const deviceSummary = (body.deviceSummary || '').trim().slice(0, 200);
+        const referrerSource = (body.referrerSource || '').trim().slice(0, 200);
+        const events = Array.isArray(body.events) ? body.events.slice(0, 60) : [];
+
         if (events.length > 0) {
           await env.DB.batch(
-            events.map((ev) =>
-              env.DB.prepare(
-                `INSERT INTO telemetry_events (session_id, action_name, category, step, meta_json)
-                 VALUES (?, ?, ?, ?, ?)`
+            events.map((ev) => {
+              const eventId = String(ev.eventId || '').trim().slice(0, 120);
+              const clientSeq = Number.isFinite(Number(ev.clientSeq))
+                ? Math.max(0, Math.floor(Number(ev.clientSeq)))
+                : 0;
+              const clientTs = Number.isFinite(Number(ev.clientTs))
+                ? Math.max(0, Math.floor(Number(ev.clientTs)))
+                : 0;
+              return env.DB.prepare(
+                `INSERT OR IGNORE INTO telemetry_events (
+                  event_id, session_id, visitor_id, client_seq, client_ts,
+                  action_name, category, step, meta_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
               ).bind(
-                body.sessionId || null,
-                String(ev.actionName || 'event').slice(0, 120),
-                String(ev.category || 'funnel').slice(0, 60),
-                String(ev.step || '').slice(0, 60),
+                eventId,
+                sessionId,
+                visitorId,
+                clientSeq,
+                clientTs,
+                String(ev.actionName || 'event').trim().slice(0, 120),
+                String(ev.category || 'funnel').trim().slice(0, 60),
+                String(ev.step || '').trim().slice(0, 60),
                 JSON.stringify(ev.meta || {})
-              )
-            )
+              );
+            })
           );
         }
+
+        if (sessionId) {
+          if (visitorId) {
+            await env.DB.prepare(
+              `UPDATE telemetry_events
+               SET session_id = ?
+               WHERE visitor_id = ? AND (session_id IS NULL OR session_id = '')`
+            )
+              .bind(sessionId, visitorId)
+              .run();
+          }
+
+          if (visitorId || deviceSummary || referrerSource) {
+            await env.DB.prepare(
+              `UPDATE project_sessions
+               SET visitor_id = CASE WHEN visitor_id = '' THEN ? ELSE visitor_id END,
+                   device_summary = CASE WHEN device_summary = '' THEN ? ELSE device_summary END,
+                   referrer_source = CASE WHEN referrer_source = '' THEN ? ELSE referrer_source END
+               WHERE id = ?`
+            )
+              .bind(visitorId, deviceSummary, referrerSource, sessionId)
+              .run();
+          }
+
+          await syncSessionTelemetryStats(env.DB, sessionId);
+        }
+
         return jsonResponse({ ok: true, count: events.length });
       }
 
@@ -1201,8 +1289,11 @@ export default {
               .reduce((sum, s) => sum + s.amountNgn, 0),
           };
 
+          const funnelDropoff = computeFunnelDropoff(sessions);
+
           return jsonResponse({
             metrics,
+            funnelDropoff,
             sessions,
             inquiries: inquiriesRes.results || [],
             telemetryCounts: telemetryRes.results || [],
@@ -1210,6 +1301,40 @@ export default {
             hasOpenRouterKey: Boolean((env.OPENROUTER_API_KEY || '').trim()),
             hasKorapaySecretKey: Boolean((env.KORAPAY_SECRET_KEY || '').trim()),
           });
+        }
+
+        const adminManageMatch = path.match(/^\/api\/admin\/sessions\/([^/]+)\/manage$/);
+        if (adminManageMatch && method === 'PATCH') {
+          const id = decodeURIComponent(adminManageMatch[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          const body = await readJsonBody<{
+            adminFlag?: AdminFlag;
+            adminNotes?: string;
+          }>(request);
+
+          const nextFlag: AdminFlag =
+            body.adminFlag !== undefined && VALID_ADMIN_FLAGS.has(body.adminFlag)
+              ? body.adminFlag
+              : ((session.admin_flag || '') as AdminFlag);
+          const nextNotes =
+            body.adminNotes !== undefined
+              ? String(body.adminNotes).trim().slice(0, 2000)
+              : (session.admin_notes || '');
+
+          await env.DB.prepare(
+            `UPDATE project_sessions
+             SET admin_flag = ?,
+                 admin_notes = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          )
+            .bind(nextFlag, nextNotes, session.id)
+            .run();
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({ session: updated ? serializeSessionForClient(updated, false) : null });
         }
 
         const adminSessionMatch = path.match(/^\/api\/admin\/sessions\/([^/]+)$/);
@@ -1225,10 +1350,19 @@ export default {
             .bind(session.id)
             .all<PaymentTransactionRow>();
           const eventsRes = await env.DB.prepare(
-            'SELECT * FROM telemetry_events WHERE session_id = ? ORDER BY id DESC LIMIT 100'
+            `SELECT * FROM telemetry_events
+             WHERE session_id = ?
+             ORDER BY
+               CASE WHEN client_ts > 0 THEN client_ts ELSE CAST(strftime('%s', created_at) AS INTEGER) * 1000 END ASC,
+               client_seq ASC,
+               id ASC
+             LIMIT 500`
           )
             .bind(session.id)
             .all<TelemetryEventRow>();
+
+          const events = (eventsRes.results || []).map(serializeTelemetryEvent);
+          const forensicSummary = computeSessionForensicSummary(session, events);
 
           return jsonResponse({
             session: {
@@ -1243,7 +1377,8 @@ export default {
               createdAt: m.created_at,
             })),
             transactions: txRes.results || [],
-            events: eventsRes.results || [],
+            events,
+            forensicSummary,
           });
         }
 
@@ -1481,4 +1616,245 @@ function safeJsonArray(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+function safeJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function serializeTelemetryEvent(row: TelemetryEventRow): TelemetryEventDTO {
+  return {
+    id: row.id,
+    eventId: row.event_id || '',
+    sessionId: row.session_id,
+    visitorId: row.visitor_id || '',
+    clientSeq: Number(row.client_seq || 0),
+    clientTs: Number(row.client_ts || 0),
+    actionName: row.action_name,
+    category: row.category,
+    step: row.step,
+    meta: safeJsonObject(row.meta_json),
+    createdAt: row.created_at,
+  };
+}
+
+async function syncSessionTelemetryStats(db: AppEnv['DB'], sessionId: string): Promise<void> {
+  const countRow = await db
+    .prepare('SELECT COUNT(*) as total FROM telemetry_events WHERE session_id = ?')
+    .bind(sessionId)
+    .first<{ total: number }>();
+
+  const latestRow = await db
+    .prepare(
+      `SELECT action_name, client_ts, created_at
+       FROM telemetry_events
+       WHERE session_id = ?
+       ORDER BY
+         CASE WHEN client_ts > 0 THEN client_ts ELSE CAST(strftime('%s', created_at) AS INTEGER) * 1000 END DESC,
+         client_seq DESC,
+         id DESC
+       LIMIT 1`
+    )
+    .bind(sessionId)
+    .first<{ action_name: string; client_ts: number; created_at: string }>();
+
+  const totalCount = Number(countRow?.total || 0);
+  const lastEventName = latestRow?.action_name || '';
+  const lastEventAt =
+    latestRow && Number(latestRow.client_ts || 0) > 0
+      ? new Date(Number(latestRow.client_ts)).toISOString()
+      : latestRow?.created_at || null;
+
+  await db
+    .prepare(
+      `UPDATE project_sessions
+       SET event_count = ?,
+           last_event_name = ?,
+           last_event_at = ?
+       WHERE id = ?`
+    )
+    .bind(totalCount, lastEventName, lastEventAt, sessionId)
+    .run();
+}
+
+function getSessionStepRank(s: ReturnType<typeof serializeSessionForClient>): number {
+  return Math.max(
+    FUNNEL_STEP_RANK[s.maxVisitedStep] ?? 0,
+    FUNNEL_STEP_RANK[s.funnelStep] ?? 0
+  );
+}
+
+function computeFunnelDropoff(
+  sessions: Array<ReturnType<typeof serializeSessionForClient>>
+): FunnelDropoffStep[] {
+  const total = sessions.length;
+  const milestones: Array<{
+    key: string;
+    label: string;
+    match: (s: ReturnType<typeof serializeSessionForClient>) => boolean;
+  }> = [
+    { key: 'scoping', label: 'Scoping Started', match: () => true },
+    {
+      key: 'preview_ready',
+      label: 'Preview Generated',
+      match: (s) => s.hasPreview || getSessionStepRank(s) >= FUNNEL_STEP_RANK.preview_ready,
+    },
+    {
+      key: 'ownership_setup',
+      label: 'Commitment Opened',
+      match: (s) =>
+        Boolean(s.ownershipMode) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.ownership_setup,
+    },
+    {
+      key: 'workspace_entry',
+      label: 'Workspace Named',
+      match: (s) => getSessionStepRank(s) >= FUNNEL_STEP_RANK.workspace_entry,
+    },
+    {
+      key: 'notif_confirm',
+      label: 'Contact Captured',
+      match: (s) => s.contactCaptured || getSessionStepRank(s) >= FUNNEL_STEP_RANK.notif_confirm,
+    },
+    {
+      key: 'launch_timeline',
+      label: 'Timeline Selected',
+      match: (s) =>
+        Boolean(s.launchTimeline) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.launch_timeline,
+    },
+    {
+      key: 'budget_select',
+      label: 'Budget Selected',
+      match: (s) =>
+        Boolean(s.budgetRange) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.budget_select,
+    },
+    {
+      key: 'final_commitment',
+      label: 'Payment Screen',
+      match: (s) =>
+        s.paymentStatus !== 'unpaid' ||
+        getSessionStepRank(s) >= FUNNEL_STEP_RANK.final_commitment,
+    },
+    {
+      key: 'paid',
+      label: 'Paid / Proof Sent',
+      match: (s) =>
+        s.paymentStatus === 'paid' ||
+        s.paymentStatus === 'proof_uploaded' ||
+        getSessionStepRank(s) >= FUNNEL_STEP_RANK.paid,
+    },
+  ];
+
+  let prevCount = total;
+  return milestones.map((m, idx) => {
+    const count = sessions.filter(m.match).length;
+    const percentOfTotal = total > 0 ? Math.round((count / total) * 100) : 0;
+    const dropFromPrev = idx === 0 ? 0 : Math.max(0, prevCount - count);
+    prevCount = count;
+    return {
+      key: m.key,
+      label: m.label,
+      count,
+      percentOfTotal,
+      dropFromPrev,
+    };
+  });
+}
+
+function getEventTimestampMs(ev: TelemetryEventDTO): number {
+  if (ev.clientTs > 0) return ev.clientTs;
+  const parsed = Date.parse(ev.createdAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function computeSessionForensicSummary(
+  session: ProjectSessionRow,
+  events: TelemetryEventDTO[]
+): SessionForensicSummary {
+  let furthestStep = session.max_visited_step || session.funnel_step || 'entry';
+  let bestRank = FUNNEL_STEP_RANK[furthestStep] ?? 0;
+
+  let hardwareBackCount = 0;
+  let uiBackCount = 0;
+  let maxScrollDepth = 0;
+  let maxAudioProgress = 0;
+  let tabHiddenCount = 0;
+
+  for (const ev of events) {
+    const stepRank = FUNNEL_STEP_RANK[ev.step] ?? 0;
+    if (stepRank > bestRank) {
+      bestRank = stepRank;
+      furthestStep = ev.step;
+    }
+
+    const action = ev.actionName.toLowerCase();
+    if (
+      action.includes('hardware_back') ||
+      action.includes('popstate') ||
+      action === 'browser_back'
+    ) {
+      hardwareBackCount += 1;
+    } else if (
+      action.includes('ui_back') ||
+      action.includes('step_back') ||
+      action === 'back_clicked'
+    ) {
+      uiBackCount += 1;
+    }
+
+    if (
+      action === 'tab_hidden' ||
+      action === 'visibility_hidden' ||
+      action === 'page_hidden'
+    ) {
+      tabHiddenCount += 1;
+    }
+
+    const scrollCandidate = Number(
+      ev.meta.scrollDepth ?? ev.meta.depth ?? (action.includes('scroll') ? ev.meta.percent : 0) ?? 0
+    );
+    if (Number.isFinite(scrollCandidate) && scrollCandidate > maxScrollDepth) {
+      maxScrollDepth = Math.min(100, Math.round(scrollCandidate));
+    }
+
+    const audioCandidate = Number(
+      ev.meta.audioProgress ??
+        ev.meta.progress ??
+        (action.includes('audio') ? ev.meta.percent : 0) ??
+        0
+    );
+    if (Number.isFinite(audioCandidate) && audioCandidate > maxAudioProgress) {
+      maxAudioProgress = Math.min(100, Math.round(audioCandidate));
+    }
+  }
+
+  const firstTs = events.length > 0 ? getEventTimestampMs(events[0]) : 0;
+  const lastEvent = events.length > 0 ? events[events.length - 1] : null;
+  const lastTs = lastEvent ? getEventTimestampMs(lastEvent) : 0;
+  const durationSeconds =
+    firstTs > 0 && lastTs >= firstTs ? Math.round((lastTs - firstTs) / 1000) : 0;
+
+  return {
+    totalEvents: Math.max(events.length, Number(session.event_count || 0)),
+    durationSeconds,
+    furthestStep,
+    lastActionName: lastEvent?.actionName || session.last_event_name || '',
+    lastActionStep: lastEvent?.step || session.funnel_step || '',
+    lastActionAt: lastEvent
+      ? lastEvent.clientTs > 0
+        ? new Date(lastEvent.clientTs).toISOString()
+        : lastEvent.createdAt
+      : session.last_event_at || null,
+    hardwareBackCount,
+    uiBackCount,
+    maxScrollDepth,
+    maxAudioProgress,
+    tabHiddenCount,
+  };
 }

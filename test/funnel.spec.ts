@@ -1482,4 +1482,201 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(downgradedData.session.funnelStep).toBe('ownership_setup');
     expect(downgradedData.session.maxVisitedStep).toBe('final_commitment');
   });
+
+  it('backfills pre-session visitorId telemetry, deduplicates eventId, orders out-of-order batches by clientTs/clientSeq, and computes forensicSummary', async () => {
+    const visitorId = `vis_forensic_${Date.now()}`;
+    const baseTs = 1780000000000;
+
+    // 1. Pre-session telemetry event (sessionId: null, clientSeq: 1)
+    const preRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: null,
+        visitorId,
+        deviceSummary: 'Android 14 · Chrome Mobile',
+        referrerSource: 'instagram_ad',
+        events: [
+          {
+            eventId: `${visitorId}_ev1`,
+            clientSeq: 1,
+            clientTs: baseTs + 1000,
+            actionName: 'landing_viewed',
+            category: 'funnel',
+            step: 'entry',
+            meta: { scrollDepth: 30 },
+          },
+        ],
+      }),
+    });
+    expect(preRes.status).toBe(200);
+
+    // 2. Create session with same visitorId, deviceSummary, referrerSource
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectType: 'website',
+        sectorHint: 'Lagos Dental Clinic',
+        visitorId,
+        deviceSummary: 'Android 14 · Chrome Mobile',
+        referrerSource: 'instagram_ad',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as {
+      session: { id: string; visitorId: string; deviceSummary: string; referrerSource: string };
+    };
+    expect(session.visitorId).toBe(visitorId);
+    expect(session.deviceSummary).toBe('Android 14 · Chrome Mobile');
+    expect(session.referrerSource).toBe('instagram_ad');
+
+    // 3. Send Batch 2 (clientSeq 4, 5, later clientTs) BEFORE Batch 1
+    const batch2Res = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: session.id,
+        visitorId,
+        events: [
+          {
+            eventId: `${visitorId}_ev4`,
+            clientSeq: 4,
+            clientTs: baseTs + 4000,
+            actionName: 'scroll_depth_reached',
+            category: 'engagement',
+            step: 'build_preview',
+            meta: { scrollDepth: 88 },
+          },
+          {
+            eventId: `${visitorId}_ev5`,
+            clientSeq: 5,
+            clientTs: baseTs + 5000,
+            actionName: 'voice_note_progress_5',
+            category: 'audio',
+            step: 'final_commitment',
+            meta: { audioProgress: 74 },
+          },
+        ],
+      }),
+    });
+    expect(batch2Res.status).toBe(200);
+
+    // 4. Send Batch 1 (clientSeq 2, 3, earlier clientTs) + duplicate eventId for ev4
+    const batch1Res = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: session.id,
+        visitorId,
+        events: [
+          {
+            eventId: `${visitorId}_ev2`,
+            clientSeq: 2,
+            clientTs: baseTs + 2000,
+            actionName: 'hardware_back_pressed',
+            category: 'navigation',
+            step: 'scoping',
+            meta: {},
+          },
+          {
+            eventId: `${visitorId}_ev3`,
+            clientSeq: 3,
+            clientTs: baseTs + 3000,
+            actionName: 'ui_back_clicked',
+            category: 'navigation',
+            step: 'scoping',
+            meta: {},
+          },
+          {
+            eventId: `${visitorId}_ev4`,
+            clientSeq: 4,
+            clientTs: baseTs + 4000,
+            actionName: 'scroll_depth_reached',
+            category: 'engagement',
+            step: 'build_preview',
+            meta: { scrollDepth: 88 },
+          },
+        ],
+      }),
+    });
+    expect(batch1Res.status).toBe(200);
+
+    // 5. Inspect via GET /api/admin/sessions/:id
+    const adminRes = await callWorker(`/api/admin/sessions/${session.id}`, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(adminRes.status).toBe(200);
+    const adminData = (await adminRes.json()) as {
+      session: { lastEventName: string; eventCount: number };
+      events: Array<{ clientSeq: number; actionName: string; sessionId: string | null }>;
+      forensicSummary: {
+        totalEvents: number;
+        hardwareBackCount: number;
+        uiBackCount: number;
+        maxScrollDepth: number;
+        maxAudioProgress: number;
+        lastActionName: string;
+      };
+    };
+
+    expect(adminData.events).toHaveLength(5);
+    expect(adminData.events[0].sessionId).toBe(session.id);
+    expect(adminData.events.map((e) => e.clientSeq)).toEqual([1, 2, 3, 4, 5]);
+    expect(adminData.session.lastEventName).toBe('voice_note_progress_5');
+    expect(adminData.session.eventCount).toBe(5);
+    expect(adminData.forensicSummary.totalEvents).toBe(5);
+    expect(adminData.forensicSummary.hardwareBackCount).toBe(1);
+    expect(adminData.forensicSummary.uiBackCount).toBe(1);
+    expect(adminData.forensicSummary.maxScrollDepth).toBe(88);
+    expect(adminData.forensicSummary.maxAudioProgress).toBe(74);
+    expect(adminData.forensicSummary.lastActionName).toBe('voice_note_progress_5');
+  });
+
+  it('persists adminFlag and adminNotes via PATCH /api/admin/sessions/:id/manage and returns them with funnelDropoff in /api/admin/overview', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectType: 'both',
+        sectorHint: 'Lagos Specialist Clinic',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    const manageRes = await callWorker(`/api/admin/sessions/${session.id}/manage`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({
+        adminFlag: 'vip',
+        adminNotes: 'Hot Lagos clinic lead',
+      }),
+    });
+    expect(manageRes.status).toBe(200);
+    const managed = (await manageRes.json()) as {
+      session: { id: string; adminFlag: string; adminNotes: string };
+    };
+    expect(managed.session.adminFlag).toBe('vip');
+    expect(managed.session.adminNotes).toBe('Hot Lagos clinic lead');
+
+    const overviewRes = await callWorker('/api/admin/overview', {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(overviewRes.status).toBe(200);
+    const overview = (await overviewRes.json()) as {
+      funnelDropoff: Array<{ step: string; label: string; reachedCount: number }>;
+      sessions: Array<{ id: string; adminFlag: string; adminNotes: string }>;
+    };
+    expect(Array.isArray(overview.funnelDropoff)).toBe(true);
+    expect(overview.funnelDropoff.length).toBeGreaterThan(0);
+
+    const saved = overview.sessions.find((s) => s.id === session.id);
+    expect(saved).toBeDefined();
+    expect(saved?.adminFlag).toBe('vip');
+    expect(saved?.adminNotes).toBe('Hot Lagos clinic lead');
+  });
 });

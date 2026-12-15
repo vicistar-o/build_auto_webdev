@@ -1,6 +1,8 @@
 import type {
+  AdminFlag,
   CommitmentStep,
   ExitView,
+  FunnelDropoffStep,
   NotifMethod,
   OwnershipMode,
   ProjectSessionDTO,
@@ -9,8 +11,17 @@ import type {
   SavedPaidProject,
   SavedStep4Progress,
   ScopingMessageDTO,
+  SessionForensicSummary,
+  TelemetryEventDTO,
 } from '../types';
 import { getCommitmentStepRank } from './flowHistoryLadder';
+import {
+  flushTelemetryQueue,
+  getDeviceSummary,
+  getReferrerSource,
+  getVisitorId,
+  recordTelemetryEvent,
+} from './telemetry';
 
 const STORAGE_CURRENT_SESSION_KEY = 'aliax_funnel_current_session_id';
 const STORAGE_STEP4_PROGRESS_KEY = 'aliax_funnel_step4_progress';
@@ -244,7 +255,13 @@ export async function createScopingSession(
   return apiFetch('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projectType, sectorHint }),
+    body: JSON.stringify({
+      projectType,
+      sectorHint,
+      visitorId: getVisitorId(),
+      deviceSummary: getDeviceSummary(),
+      referrerSource: getReferrerSource(),
+    }),
   });
 }
 
@@ -325,15 +342,6 @@ export async function submitExitInquiry(payload: {
   });
 }
 
-const telemetryBuffer: Array<{
-  actionName: string;
-  category?: string;
-  step?: string;
-  meta?: Record<string, unknown>;
-}> = [];
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
-let lastTelemetrySessionId: string | null = null;
-
 export function logFunnelTelemetry(
   sessionId: string | null,
   actionName: string,
@@ -341,29 +349,11 @@ export function logFunnelTelemetry(
   step = '',
   meta: Record<string, unknown> = {}
 ): void {
-  lastTelemetrySessionId = sessionId;
-  telemetryBuffer.push({ actionName, category, step, meta });
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => {
-    void flushTelemetry(lastTelemetrySessionId);
-  }, 500);
+  recordTelemetryEvent(sessionId, actionName, category, step, meta);
 }
 
 export async function flushTelemetry(sessionId: string | null): Promise<void> {
-  if (telemetryBuffer.length === 0) return;
-  const batch = telemetryBuffer.splice(0, telemetryBuffer.length);
-  try {
-    await fetch('/api/telemetry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: sessionId || lastTelemetrySessionId,
-        events: batch,
-      }),
-    });
-  } catch {
-    // Non-blocking telemetry
-  }
+  await flushTelemetryQueue(sessionId, false);
 }
 
 export async function initPaymentTransaction(
@@ -465,6 +455,7 @@ export async function fetchAdminOverview(passcode: string) {
       created_at: string;
     }>;
     telemetryCounts: Array<{ action_name: string; total: number }>;
+    funnelDropoff: FunnelDropoffStep[];
     config: Record<string, string | number>;
     hasOpenRouterKey: boolean;
     hasKorapaySecretKey: boolean;
@@ -486,15 +477,25 @@ export async function fetchAdminSessionDetail(passcode: string, sessionId: strin
       created_at: string;
       verified_at: string | null;
     }>;
-    events: Array<{
-      id: number;
-      action_name: string;
-      category: string;
-      step: string;
-      created_at: string;
-    }>;
+    events: TelemetryEventDTO[];
+    forensicSummary: SessionForensicSummary;
   }>(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
     headers: { 'x-admin-passcode': passcode },
+  });
+}
+
+export async function updateAdminSessionManage(
+  passcode: string,
+  sessionId: string,
+  payload: { adminFlag?: AdminFlag; adminNotes?: string }
+): Promise<{ session: ProjectSessionDTO }> {
+  return apiFetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}/manage`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify(payload),
   });
 }
 

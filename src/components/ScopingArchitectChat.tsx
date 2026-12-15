@@ -15,6 +15,7 @@ import type {
   ScopingMessageDTO,
 } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
+import { recordTelemetryEvent } from '../lib/telemetry';
 
 interface ScopingArchitectChatProps {
   session: ProjectSessionDTO;
@@ -164,6 +165,15 @@ export function ScopingArchitectChat({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    recordTelemetryEvent(session.id, 'viewed_scoping_chat', 'navigation', 'scoping', {
+      turnCount: session.turnCount,
+      projectType: session.projectType,
+      hasPreview: session.hasPreview,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id]);
 
   const canLiveUpdateBlueprint = Boolean(
     session.hasPreview &&
@@ -316,6 +326,11 @@ export function ScopingArchitectChat({
     const cleaned = inputText.trim();
     if (!cleaned || sending) return;
     const wasPostPreviewTweak = session.hasPreview && showAddDetail;
+    recordTelemetryEvent(session.id, 'submitted_scoping_answer', 'funnel', 'scoping', {
+      length: cleaned.length,
+      turnCount: session.turnCount,
+      isPostPreviewTweak: wasPostPreviewTweak,
+    });
     setInputText('');
     setShowAddDetail(false);
     setShowCustomInput(false);
@@ -331,6 +346,10 @@ export function ScopingArchitectChat({
 
   const handleQuickChip = (chip: string) => {
     if (sending) return;
+    recordTelemetryEvent(session.id, 'tapped_suggested_chip', 'funnel', 'scoping', {
+      chip,
+      turnCount: session.turnCount,
+    });
     setInputText('');
     setShowAddDetail(false);
     setShowCustomInput(false);
@@ -389,7 +408,19 @@ export function ScopingArchitectChat({
               type="button"
               className="brief-history-toggle"
               aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen((prev) => !prev)}
+              onClick={() =>
+                setHistoryOpen((prev) => {
+                  const next = !prev;
+                  recordTelemetryEvent(
+                    session.id,
+                    'toggled_saved_brief_drawer',
+                    'engagement',
+                    'scoping',
+                    { open: next, pairCount: qaPairs.length }
+                  );
+                  return next;
+                })
+              }
             >
               <span className="brief-history-left">
                 <span className="brief-history-check">
@@ -544,7 +575,12 @@ export function ScopingArchitectChat({
                   id="generate-preview-btn"
                   type="button"
                   className="brief-submit-btn is-ready anim-sheen brief-stagger-3"
-                  onClick={onGeneratePreview}
+                  onClick={() => {
+                    recordTelemetryEvent(session.id, 'clicked_open_blueprint', 'funnel', 'scoping', {
+                      hasPreview: session.hasPreview,
+                    });
+                    onGeneratePreview();
+                  }}
                 >
                   <span>{session.hasPreview ? 'Return to Blueprint' : 'Open System Blueprint'}</span>
                   <ArrowRight size={18} strokeWidth={2.4} />

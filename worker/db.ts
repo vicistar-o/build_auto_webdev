@@ -1,5 +1,6 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import type {
+  AdminFlag,
   AppEnv,
   ExtractedSpec,
   PlatformConfigRow,
@@ -74,6 +75,14 @@ const SCHEMA_STATEMENTS = [
     stage1_prototype_html TEXT NOT NULL DEFAULT '',
     stage1_engineer_notes TEXT NOT NULL DEFAULT '',
     stage1_published INTEGER NOT NULL DEFAULT 0,
+    visitor_id TEXT NOT NULL DEFAULT '',
+    device_summary TEXT NOT NULL DEFAULT '',
+    referrer_source TEXT NOT NULL DEFAULT '',
+    admin_flag TEXT NOT NULL DEFAULT '',
+    admin_notes TEXT NOT NULL DEFAULT '',
+    last_event_name TEXT NOT NULL DEFAULT '',
+    last_event_at TEXT,
+    event_count INTEGER NOT NULL DEFAULT 0,
     paid_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -117,7 +126,11 @@ const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_exit_inquiries_created ON exit_inquiries(created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS telemetry_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL DEFAULT '',
     session_id TEXT,
+    visitor_id TEXT NOT NULL DEFAULT '',
+    client_seq INTEGER NOT NULL DEFAULT 0,
+    client_ts INTEGER NOT NULL DEFAULT 0,
     action_name TEXT NOT NULL,
     category TEXT NOT NULL,
     step TEXT NOT NULL DEFAULT '',
@@ -125,6 +138,9 @@ const SCHEMA_STATEMENTS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_telemetry_session ON telemetry_events(session_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_telemetry_visitor ON telemetry_events(visitor_id, client_ts, client_seq)`,
+  `CREATE INDEX IF NOT EXISTS idx_telemetry_session_order ON telemetry_events(session_id, client_ts, client_seq, id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_telemetry_event_id_uniq ON telemetry_events(event_id) WHERE event_id != ''`,
 ];
 
 const PROJECT_SESSIONS_MIGRATIONS: Array<{ column: string; ddl: string }> = [
@@ -148,7 +164,81 @@ const PROJECT_SESSIONS_MIGRATIONS: Array<{ column: string; ddl: string }> = [
     column: 'payment_amount',
     ddl: 'ALTER TABLE project_sessions ADD COLUMN payment_amount INTEGER NOT NULL DEFAULT 0',
   },
+  {
+    column: 'visitor_id',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN visitor_id TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'device_summary',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN device_summary TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'referrer_source',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN referrer_source TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'admin_flag',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN admin_flag TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'admin_notes',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN admin_notes TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'last_event_name',
+    ddl: "ALTER TABLE project_sessions ADD COLUMN last_event_name TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'last_event_at',
+    ddl: 'ALTER TABLE project_sessions ADD COLUMN last_event_at TEXT',
+  },
+  {
+    column: 'event_count',
+    ddl: 'ALTER TABLE project_sessions ADD COLUMN event_count INTEGER NOT NULL DEFAULT 0',
+  },
 ];
+
+const TELEMETRY_EVENTS_MIGRATIONS: Array<{ column: string; ddl: string }> = [
+  {
+    column: 'event_id',
+    ddl: "ALTER TABLE telemetry_events ADD COLUMN event_id TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'visitor_id',
+    ddl: "ALTER TABLE telemetry_events ADD COLUMN visitor_id TEXT NOT NULL DEFAULT ''",
+  },
+  {
+    column: 'client_seq',
+    ddl: 'ALTER TABLE telemetry_events ADD COLUMN client_seq INTEGER NOT NULL DEFAULT 0',
+  },
+  {
+    column: 'client_ts',
+    ddl: 'ALTER TABLE telemetry_events ADD COLUMN client_ts INTEGER NOT NULL DEFAULT 0',
+  },
+];
+
+const TELEMETRY_EVENTS_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_telemetry_visitor ON telemetry_events(visitor_id, client_ts, client_seq)',
+  'CREATE INDEX IF NOT EXISTS idx_telemetry_session_order ON telemetry_events(session_id, client_ts, client_seq, id)',
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_telemetry_event_id_uniq ON telemetry_events(event_id) WHERE event_id != ''",
+];
+
+async function ensureTelemetryEventsColumns(db: D1Database): Promise<void> {
+  for (const mig of TELEMETRY_EVENTS_MIGRATIONS) {
+    try {
+      await db.prepare(`SELECT ${mig.column} FROM telemetry_events LIMIT 1`).first();
+    } catch {
+      await db.prepare(mig.ddl).run();
+    }
+  }
+  for (const idxSql of TELEMETRY_EVENTS_INDEXES) {
+    try {
+      await db.prepare(idxSql).run();
+    } catch {
+      // Ignore if index creation races or cannot be applied
+    }
+  }
+}
 
 async function ensureProjectSessionsColumns(db: D1Database): Promise<void> {
   for (const mig of PROJECT_SESSIONS_MIGRATIONS) {
@@ -176,6 +266,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
     const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
     if (row) {
       await ensureProjectSessionsColumns(db);
+      await ensureTelemetryEventsColumns(db);
       await ensurePlatformConfigDefaults(db);
       return;
     }
@@ -188,6 +279,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
           .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
           .run();
         await ensureProjectSessionsColumns(db);
+        await ensureTelemetryEventsColumns(db);
         await ensurePlatformConfigDefaults(db);
         return;
       }
@@ -364,5 +456,13 @@ export function serializeSessionForClient(row: ProjectSessionRow, includePreview
     paidAt: row.paid_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    visitorId: row.visitor_id || '',
+    deviceSummary: row.device_summary || '',
+    referrerSource: row.referrer_source || '',
+    adminFlag: (row.admin_flag || '') as AdminFlag,
+    adminNotes: row.admin_notes || '',
+    lastEventName: row.last_event_name || '',
+    lastEventAt: row.last_event_at || null,
+    eventCount: Number(row.event_count || 0),
   };
 }
