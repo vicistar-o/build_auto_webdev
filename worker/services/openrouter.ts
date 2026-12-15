@@ -473,6 +473,7 @@ export async function runScopingTurn(params: {
     }
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
+    const signals = extractClientSignals(history, userMessage, prevSpec, projectType);
     const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
     const forceReady = userTurnNumber >= 4;
 
@@ -530,6 +531,21 @@ export async function runScopingTurn(params: {
           30,
           Math.min(95, Number(parsed.p ?? parsed.readinessPercent) || userTurnNumber * 28)
         );
+
+    if (
+      userTurnNumber === 2 &&
+      !isReady &&
+      signals.domain === 'lending_fintech' &&
+      signals.subVariant !== 'ajo_thrift' &&
+      !/fccpc|play store|pwa|installable/i.test(finalReplies.join(' '))
+    ) {
+      const fccpcInsight =
+        'Google Play blocks private loan apps without an FCCPC license, so an installable mobile web app keeps you live.';
+      finalReplies =
+        finalReplies.length >= 2
+          ? [fccpcInsight, finalReplies[1]]
+          : [fccpcInsight, finalReplies[0]];
+    }
 
     if (userTurnNumber === 3) {
       const nameQuestion = `What name should appear on this ${productLabel}?`;
@@ -626,13 +642,16 @@ export async function runScopingTurn(params: {
         error: err instanceof Error ? err.message : String(err),
       })
     );
+    const hasKnownBrandOnT3 =
+      userTurnNumber === 3 &&
+      Boolean(prevSpec.businessName || extractClientSignals(history, userMessage, prevSpec, projectType).brandName);
     const fallbackTurn = runInstantScopingTurn({
       userMessage,
       history,
       projectType,
       prevSpec,
       visitorCountry,
-      forceFinalizeNameOnly: userTurnNumber >= 4,
+      forceFinalizeNameOnly: userTurnNumber >= 4 || hasKnownBrandOnT3,
     });
     const preservedSummary =
       prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fallbackTurn.extractedSpec.coreSummary.trim().length
@@ -1073,8 +1092,8 @@ Rules:
 - If payment=bank_transfer: NEVER mention Paystack or Stripe.
 - Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
 Exact JSON keys:
-{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","tag":"4-7w plain tagline","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"pil":[{"t":"2-3w","s":"3-5w"}],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1-2w verb e.g. Open|Book|Verify|Track|Apply"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}],"sc":[{"t":"UPPERCASE 2-4W","d":"6-10w","i":["2-3w","2-3w"]}]}
-If client_change is provided, apply every requested change while keeping the rest accurate. Exact counts: 3 tags, 3 pil, 3 tabs, 4 tiles, 4 rows, 2 sc (approval/access gate & records/alerts).`;
+{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","tag":"4-7w plain tagline","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"pil":[{"t":"2-3w","s":"3-5w"}],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1-2w verb e.g. Open|Book|Verify|Track|Apply"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}],"sc":[{"t":"UPPERCASE 2-4W","d":"6-10w","items":["Approve","Hold"]}]}
+If client_change is provided, apply every requested change while keeping the rest accurate. Exact counts: 3 tags, 3 pil, 3 tabs, 4 tiles, 4 rows, 2 sc (sc[0] approval/access gate with 2 button labels e.g. ["Approve","Hold"]; sc[1] records/alerts with 2-3 labels e.g. ["Entry History","WhatsApp Alert"]).`;
 
 interface LeanBlueprintOverlay {
   pal?: string;
@@ -1089,7 +1108,7 @@ interface LeanBlueprintOverlay {
   tiles?: Array<{ t?: string; s?: string; p?: string; b?: string; i?: string; a?: string }>;
   mh?: string;
   rows?: Array<{ l?: string; v?: string }>;
-  sc?: Array<{ t?: string; d?: string; i?: string[] }>;
+  sc?: Array<{ t?: string; d?: string; items?: string[]; i?: string[] }>;
 }
 
 function stripTagsClean(raw: unknown, fallback = ''): string {
@@ -1263,20 +1282,21 @@ function applyLeanBlueprintOverlay(
         })
       : baseArch.mobileScreen.rows;
 
+  const ICON_KEY_RE = /^(users|check|file|chart|shield|book|bell|lock|wallet|truck|history|user|calendar|globe|bolt)$/i;
   const mergeSystemCard = (
-    cand: { t?: string; d?: string; i?: string[] } | undefined,
+    cand: { t?: string; d?: string; items?: string[]; i?: string[] } | undefined,
     fb: BlueprintSystemCard
   ): BlueprintSystemCard => {
     if (!cand || typeof cand !== 'object') return fb;
     const title = stripTagsClean(cand.t, fb.title).toUpperCase();
     const description = stripTagsClean(cand.d, fb.description);
-    const items =
-      Array.isArray(cand.i) && cand.i.length > 0
-        ? cand.i
-            .map((it) => stripTagsClean(it))
-            .filter((it) => it && !violatesPaymentRule(it, paymentPref))
-            .slice(0, 4)
-        : fb.items;
+    const rawItems = Array.isArray(cand.items) ? cand.items : Array.isArray(cand.i) ? cand.i : [];
+    const cleanedItems = rawItems
+      .map((it) => stripTagsClean(it))
+      .filter((it) => it && !violatesPaymentRule(it, paymentPref))
+      .slice(0, 4);
+    const hasIconKeyLeak = cleanedItems.some((it) => ICON_KEY_RE.test(it));
+    const items = cleanedItems.length > 0 && !hasIconKeyLeak ? cleanedItems : fb.items;
     if (
       !cand.t ||
       violatesPaymentRule(`${title} ${description}`, paymentPref) ||
@@ -1288,7 +1308,7 @@ function applyLeanBlueprintOverlay(
       ...fb,
       title,
       description,
-      items: items.length > 0 ? items : fb.items,
+      items,
     };
   };
 
