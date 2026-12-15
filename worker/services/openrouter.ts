@@ -18,6 +18,7 @@ import {
   buildInstantBlueprint,
   detectPreferredPalette,
   extractClientSignals,
+  resolveTargetMarket,
   runInstantScopingTurn,
 } from './instantEngine';
 
@@ -29,6 +30,7 @@ export interface ScopingTurnResult {
   isReadyForPreview: boolean;
   extractedSpec: ExtractedSpec;
   usedFallback: boolean;
+  engineSource?: 'openrouter' | 'fast_path' | 'fallback';
 }
 
 interface OpenRouterCompletionResponse {
@@ -209,19 +211,26 @@ const FAST_PATH_CHIP_REPLIES = new Set([
   'scratch pins only',
   "i don't have a name yet",
   'i dont have a name yet',
+  'nigeria (₦)',
+  'international ($)',
 ]);
 
-// 100% STATIC cacheable system prompt (~260 tokens) — zero per-user variables inside system message!
-const COMPACT_SCOPING_SYSTEM = `You are a calm software engineer at Aliax Services (Awka, Nigeria) scoping a mobile/web project in a short brief.
+function isFastPathChip(normalized: string): boolean {
+  return FAST_PATH_CHIP_REPLIES.has(normalized) || /^local\s*\(/i.test(normalized);
+}
+
+// 100% STATIC cacheable system prompt (~275 tokens) — zero per-user variables inside system message!
+const COMPACT_SCOPING_SYSTEM = `You are a calm software engineer at Aliax Services scoping a mobile/web project in a short brief.
 Rules:
 - Straight everyday English. No jargon, no em-dashes, no bullets, no "Great idea/Awesome/Perfect/Understood/sir/boss".
 - Never assume they own a business; say "your project/app/site". Never ask budget or quote prices.
+- Use geo/mkt silently for context (never say "I see you are in X"). Match local examples/currency to mkt (₦ for NG, £ for GB, $ for US/INTL, GH₵ for GH, KSh for KE).
 - Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-sentence plain summary","m":["3-5 short modules"]}
 - r: 1 or 2 items, each 7-18 words. If 2 items: [0]=short plain ack, [1]=ONE simple question.
 - q: 0-3 very short tap options only for simple choice questions (e.g. ["Phones only","Phones & laptops"] or ["Pay online","Bank transfer","No payment needed"] or ["I don't have a name yet"]).
 - Turn plan (see T in user msg):
   T=1: ack idea + ask devices (phones/laptops/both). p=45, ok=false.
-  T=2: optional 1-sentence NG tip (CBT offline lab sync; loan apps need installable web app due to Play Store FCCPC rule; Paystack/bank transfer) + ask payment/access. p=72, ok=false.
+  T=2: if mkt needs clarification (non-NG visitor who didn't name a country), ask who will mainly use and pay on it (Local/Nigeria/International). Otherwise optional 1-sentence local tip + ask payment/access. p=72, ok=false.
   T=3: if brand name empty, ask "What name should we put on this project?" with q=["I don't have a name yet"], p=88, ok=false. If name known, confirm ready (p=100, ok=true, q=[]).
   T>=4: force ok=true, p=100, q=[]. If no name, invent a realistic name in "n". Tell them to tap View System Blueprint.`;
 
@@ -232,15 +241,19 @@ export async function runScopingTurn(params: {
   history: ScopingMessageRow[];
   userMessage: string;
   prevSpec: ExtractedSpec;
+  visitorCountry?: string;
 }): Promise<ScopingTurnResult> {
-  const { apiKey, config, projectType, history, userMessage, prevSpec } = params;
+  const { apiKey, config, projectType, history, userMessage, prevSpec, visitorCountry = 'NG' } = params;
   const substantivePriorTurns = history.filter(
     (m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim())
   ).length;
   const userTurnNumber = substantivePriorTurns + 1;
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
-    return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+    return {
+      ...runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry }),
+      engineSource: 'fallback',
+    };
   }
 
   // Zero-cost deterministic fast-path for simple tap-chip turns & Turn 3/4 brand-name answers
@@ -256,10 +269,15 @@ export async function runScopingTurn(params: {
     );
 
   if (
-    (userTurnNumber >= 2 && (FAST_PATH_CHIP_REPLIES.has(normalizedInput) || isAnsweringNamePrompt)) ||
+    (userTurnNumber >= 2 && (isFastPathChip(normalizedInput) || isAnsweringNamePrompt)) ||
     (userTurnNumber >= 5 && Boolean(prevSpec.businessName))
   ) {
-    return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+    const fast = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
+    return {
+      ...fast,
+      usedFallback: false,
+      engineSource: 'fast_path',
+    };
   }
 
   const typeLabel =
@@ -268,6 +286,11 @@ export async function runScopingTurn(params: {
       : projectType === 'website'
       ? 'Website'
       : 'Website + Mobile App';
+
+  const market = resolveTargetMarket(visitorCountry, [
+    ...history,
+    { role: 'user', content: userMessage },
+  ]);
 
   // Keep only concise recent user/assistant lines to minimize prompt tokens
   const recentHistory = history
@@ -278,7 +301,7 @@ export async function runScopingTurn(params: {
       content: m.content.slice(0, 260),
     }));
 
-  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -329,7 +352,7 @@ export async function runScopingTurn(params: {
     const cleanedReplies = rawReplies.map(normalizeHighStatusBubble).filter(Boolean);
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
-    const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+    const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
     const aiPatch: Partial<ExtractedSpec> = parsed.extractedSpec
       ? parsed.extractedSpec
       : {
@@ -378,6 +401,7 @@ export async function runScopingTurn(params: {
       isReadyForPreview: isReady,
       extractedSpec: merged,
       usedFallback: false,
+      engineSource: 'openrouter',
     };
   } catch (err) {
     console.error(
@@ -386,7 +410,10 @@ export async function runScopingTurn(params: {
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+    return {
+      ...runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry }),
+      engineSource: 'fallback',
+    };
   }
 }
 
@@ -798,17 +825,18 @@ function normalizePreviewBlueprint(
 // instantEngine supplies the rock-solid structural skeleton (archetype, palette, blueprintTag,
 // domainOrWindowTitle, 360px bottom nav <=11 chars, Device pillar, exact Payment/NoPayment card, Admin gate).
 // AI ONLY writes the hyper-tailored hero, 4 custom tiles, and 4 live mobile rows!
-const LEAN_BLUEPRINT_SYSTEM = `Senior Architect at Aliax Services (Nigeria). Return ONLY valid minified JSON customizing wireframe copy for the client's exact idea.
+const LEAN_BLUEPRINT_SYSTEM = `Senior Architect at Aliax Services. Return ONLY valid minified JSON customizing wireframe copy for the client's exact idea.
 Rules:
 - Plain everyday English, NO HTML tags, NO markdown, NO old dates (use Today/Tomorrow/Fri).
+- Use the currency in cur= (e.g. ₦ for NG, £ for GB, $ for US/INTL, GH₵ for GH, KSh for KE) and match local terms/payments to mkt=.
 - Tiles MUST be 4 concrete items, services, routes, or subjects specific to the user's exact idea (never generic words like "Support" or "Offline Access").
-- Tile "p" MUST be a short ₦ price (e.g. "₦2,500", "₦45,000") OR short stat ("30 Mins", "Open").
+- Tile "p" MUST be a short price in cur= OR short stat ("30 Mins", "Open").
 - Rows MUST be realistic live activity status entries (never placeholder words like "Phone Number", "Links", or "080 XXX").
-- If payment=no_payment: NEVER use ₦, Paystack, transfer, or payment anywhere; use words like "Open", "Daily", "Live", "Free".
-- If payment=bank_transfer: NEVER mention Paystack.
+- If payment=no_payment: NEVER use currency symbols (₦/£/$), Paystack, Stripe, transfer, or payment anywhere; use words like "Open", "Daily", "Live", "Free".
+- If payment=bank_transfer: NEVER mention Paystack or Stripe.
 - Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
 Exact JSON keys:
-{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"₦ price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
+{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
 If client_change is provided, apply every requested change (including color/palette, new features, or sections) while keeping the rest accurate. Exact counts: 3 tags, 3 tabs, 4 tiles, 4 rows.`;
 
 interface LeanBlueprintOverlay {
@@ -832,10 +860,10 @@ function stripTagsClean(raw: unknown, fallback = ''): string {
 
 function violatesPaymentRule(text: string, paymentPref: string): boolean {
   if (paymentPref === 'no_payment') {
-    return /paystack|payment|transfer|₦|receipt/i.test(text);
+    return /paystack|stripe|m-?pesa|momo|payment|transfer|₦|£|\$|gh₵|ksh|receipt/i.test(text);
   }
   if (paymentPref === 'bank_transfer' || paymentPref === 'pins_only') {
-    return /paystack/i.test(text);
+    return /paystack|stripe/i.test(text);
   }
   return false;
 }
@@ -989,15 +1017,17 @@ export async function generateFrontPreview(params: {
   history: ScopingMessageRow[];
   spec: ExtractedSpec;
   existingBlueprint?: PreviewBlueprint | null;
+  visitorCountry?: string;
 }): Promise<{ html: string; blueprint: PreviewBlueprint; usedFallback: boolean }> {
-  const { apiKey, config, projectType, history, spec, existingBlueprint = null } = params;
-  const baseBlueprint = buildInstantBlueprint({ spec, projectType, history });
+  const { apiKey, config, projectType, history, spec, existingBlueprint = null, visitorCountry = 'NG' } = params;
+  const baseBlueprint = buildInstantBlueprint({ spec, projectType, history, visitorCountry });
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
     return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
   }
 
   const signals = extractClientSignals(history, '', spec, projectType);
+  const market = resolveTargetMarket(visitorCountry, history);
   const currentPal = existingBlueprint?.architecture?.palette || baseBlueprint.architecture?.palette || 'forest_emerald';
   const explicitPalette = detectPreferredPalette(history, currentPal);
 
@@ -1021,7 +1051,7 @@ export async function generateFrontPreview(params: {
       ? `\ncurrent: pal=${existingBlueprint.architecture.palette}|hero="${existingBlueprint.architecture.heroHeadline.slice(0, 70)}"|tiles=${existingBlueprint.architecture.tiles.map((t) => t.title).join(', ')}\nclient_change: ${latestUserNote}`
       : '';
 
-  const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|city=${signals.city || 'Nigeria'}|payment=${signals.paymentPref}
+  const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|city=${signals.city || market.label}|payment=${signals.paymentPref}
 idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${updateLines}`;
 
   const model = config.preview_model || 'google/gemini-2.5-flash-lite';

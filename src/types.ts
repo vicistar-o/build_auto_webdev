@@ -169,6 +169,7 @@ export interface ProjectSessionDTO {
   slug: string;
   projectType: ProjectType;
   sectorHint: string;
+  visitorCountry?: string;
   turnCount: number;
   readinessPercent: number;
   isReadyForPreview: boolean;

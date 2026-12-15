@@ -992,4 +992,94 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(bp2Data.session.previewBlueprint.architecture?.palette).toBe('forest_emerald');
     expect(bp2Data.session.previewBlueprint.architecture?.tiles[0]?.title).toBe('VIP Private Cabin');
   });
+
+  it('captures Cloudflare visitor geo and adapts market disambiguation, currency, and Stripe vs Paystack cleanly', async () => {
+    // Enable instant_only so we deterministically verify Turn 2 market disambiguation + UK £/Stripe blueprint
+    await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({ ai_mode: 'instant_only' }),
+    });
+
+    try {
+      const createUk = await callWorker('/api/sessions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'cf-ipcountry': 'GB',
+        },
+        body: JSON.stringify({ projectType: 'website', sectorHint: 'Food' }),
+      });
+      expect(createUk.status).toBe(201);
+      const ukSession = (await createUk.json()) as {
+        session: { id: string; visitorCountry: string };
+      };
+      expect(ukSession.session.visitorCountry).toBe('GB');
+
+      // Turn 1: UK visitor doesn't mention a city/country yet
+      await callWorker(`/api/sessions/${ukSession.session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'I want an online catering and food ordering website' }),
+      });
+
+      // Turn 2: Picks device -> non-NG visitor gets 1 crisp market disambiguation question (no extra turn!)
+      const ukT2 = await callWorker(`/api/sessions/${ukSession.session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Phones & laptops' }),
+      });
+      const ukT2Data = (await ukT2.json()) as {
+        messages: Array<{ role: string; content: string; suggestedReplies: string[] }>;
+      };
+      const lastMsg = ukT2Data.messages[ukT2Data.messages.length - 1];
+      expect(lastMsg.suggestedReplies).toEqual(['Local (UK · £)', 'Nigeria (₦)', 'International ($)']);
+
+      // Turn 3: Picks Local (UK · £)
+      await callWorker(`/api/sessions/${ukSession.session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Local (UK · £)' }),
+      });
+
+      // Turn 4: Gives brand name -> ready!
+      await callWorker(`/api/sessions/${ukSession.session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Thames Spice Kitchen' }),
+      });
+
+      const ukBpRes = await callWorker(`/api/sessions/${ukSession.session.id}/generate-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRegenerate: false }),
+      });
+      const ukBp = (await ukBpRes.json()) as {
+        session: {
+          previewBlueprint: {
+            architecture?: {
+              tiles: Array<{ priceOrMeta?: string }>;
+              systemCards: Array<{ title: string; items: string[] }>;
+            };
+          };
+        };
+      };
+      const serialized = JSON.stringify(ukBp.session.previewBlueprint);
+      expect(serialized).toContain('£');
+      expect(serialized).toContain('STRIPE & CARD CHECKOUT');
+      expect(serialized).not.toContain('₦');
+    } finally {
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': 'aliax-admin-2026',
+        },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+    }
+  });
 });

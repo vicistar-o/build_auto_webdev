@@ -41,6 +41,7 @@ const SCHEMA_STATEMENTS = [
     slug TEXT NOT NULL UNIQUE,
     project_type TEXT NOT NULL,
     sector_hint TEXT NOT NULL DEFAULT '',
+    visitor_country TEXT NOT NULL DEFAULT 'NG',
     turn_count INTEGER NOT NULL DEFAULT 0,
     readiness_percent INTEGER NOT NULL DEFAULT 15,
     is_ready_for_preview INTEGER NOT NULL DEFAULT 0,
@@ -125,7 +126,16 @@ const SCHEMA_STATEMENTS = [
 export async function ensureDbInitialized(db: D1Database): Promise<void> {
   try {
     const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
-    if (row) return;
+    if (row) {
+      try {
+        await db.prepare('SELECT visitor_country FROM project_sessions LIMIT 1').first();
+      } catch {
+        await db
+          .prepare("ALTER TABLE project_sessions ADD COLUMN visitor_country TEXT NOT NULL DEFAULT 'NG'")
+          .run();
+      }
+      return;
+    }
   } catch {
     // Either table missing on fresh D1 or ai_mode column not yet migrated
     try {
@@ -134,6 +144,13 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
         await db
           .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
           .run();
+        try {
+          await db.prepare('SELECT visitor_country FROM project_sessions LIMIT 1').first();
+        } catch {
+          await db
+            .prepare("ALTER TABLE project_sessions ADD COLUMN visitor_country TEXT NOT NULL DEFAULT 'NG'")
+            .run();
+        }
         return;
       }
     } catch {
@@ -271,6 +288,7 @@ export function serializeSessionForClient(row: ProjectSessionRow, includePreview
     slug: row.slug,
     projectType: row.project_type,
     sectorHint: row.sector_hint,
+    visitorCountry: (row.visitor_country || 'NG').toUpperCase(),
     turnCount: row.turn_count,
     readinessPercent: row.readiness_percent,
     isReadyForPreview: Boolean(row.is_ready_for_preview),

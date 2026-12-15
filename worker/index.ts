@@ -120,6 +120,15 @@ export default {
         const refCode = generateSecureRefCode();
         const slug = slugifyProject(body.sectorHint || projectType, refCode);
         const sectorHint = (body.sectorHint || '').trim().slice(0, 120);
+        const cfCountry = (
+          (request as Request & { cf?: { country?: string } }).cf?.country ||
+          request.headers.get('cf-ipcountry') ||
+          'NG'
+        )
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z]/g, '')
+          .slice(0, 2) || 'NG';
 
         const defaultTitle =
           projectType === 'mobile_app'
@@ -145,15 +154,16 @@ export default {
         await env.DB.batch([
           env.DB.prepare(
             `INSERT INTO project_sessions (
-              id, reference_code, slug, project_type, sector_hint, project_title,
+              id, reference_code, slug, project_type, sector_hint, visitor_country, project_title,
               amount_ngn, anchor_amount_ngn, funnel_step
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scoping')`
           ).bind(
             id,
             refCode,
             slug,
             projectType,
             sectorHint,
+            cfCountry,
             defaultTitle,
             config.commitment_fee,
             config.standard_anchor_fee
@@ -245,6 +255,7 @@ export default {
           history,
           userMessage,
           prevSpec,
+          visitorCountry: session.visitor_country || 'NG',
         });
 
         const OPENING_PRESETS = new Set([
@@ -315,6 +326,7 @@ export default {
             createdAt: m.created_at,
           })),
           usedFallback: aiResult.usedFallback,
+          engineSource: aiResult.engineSource || (aiResult.usedFallback ? 'fallback' : 'openrouter'),
         });
       }
 
@@ -369,6 +381,7 @@ export default {
           history,
           spec,
           existingBlueprint,
+          visitorCountry: session.visitor_country || 'NG',
         });
 
         await env.DB.prepare(

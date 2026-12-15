@@ -209,6 +209,7 @@ export interface ProjectSessionRow {
   slug: string;
   project_type: ProjectType;
   sector_hint: string;
+  visitor_country?: string;
   turn_count: number;
   readiness_percent: number;
   is_ready_for_preview: number;

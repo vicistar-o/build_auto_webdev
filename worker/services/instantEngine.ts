@@ -1465,19 +1465,208 @@ function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubV
   }
 }
 
+export type MarketCode = 'NG' | 'GB' | 'US' | 'CA' | 'EU' | 'GH' | 'KE' | 'ZA' | 'INTL';
+
+export interface MarketProfile {
+  code: MarketCode;
+  label: string;
+  currencySymbol: string;
+  currencyCode: string;
+  onlinePayTitle: string;
+  onlinePayItems: [string, string];
+  priceDivisor: number;
+  needsClarification: boolean;
+}
+
+const MARKET_PROFILES: Record<MarketCode, Omit<MarketProfile, 'needsClarification'>> = {
+  NG: {
+    code: 'NG',
+    label: 'Nigeria',
+    currencySymbol: '₦',
+    currencyCode: 'NGN',
+    onlinePayTitle: 'ONLINE PAYSTACK CHECKOUT',
+    onlinePayItems: ['Paystack Online', 'Instant Receipt'],
+    priceDivisor: 1,
+  },
+  GB: {
+    code: 'GB',
+    label: 'UK',
+    currencySymbol: '£',
+    currencyCode: 'GBP',
+    onlinePayTitle: 'STRIPE & CARD CHECKOUT',
+    onlinePayItems: ['Stripe Card', 'Apple / Google Pay'],
+    priceDivisor: 400,
+  },
+  US: {
+    code: 'US',
+    label: 'US',
+    currencySymbol: '$',
+    currencyCode: 'USD',
+    onlinePayTitle: 'STRIPE & CARD CHECKOUT',
+    onlinePayItems: ['Stripe Card', 'Apple / Google Pay'],
+    priceDivisor: 320,
+  },
+  CA: {
+    code: 'CA',
+    label: 'Canada',
+    currencySymbol: 'CA$',
+    currencyCode: 'CAD',
+    onlinePayTitle: 'STRIPE & INTERAC PAY',
+    onlinePayItems: ['Stripe Card', 'Interac e-Transfer'],
+    priceDivisor: 250,
+  },
+  EU: {
+    code: 'EU',
+    label: 'Europe',
+    currencySymbol: '€',
+    currencyCode: 'EUR',
+    onlinePayTitle: 'STRIPE & SEPA CHECKOUT',
+    onlinePayItems: ['Stripe Card', 'SEPA / Apple Pay'],
+    priceDivisor: 360,
+  },
+  GH: {
+    code: 'GH',
+    label: 'Ghana',
+    currencySymbol: 'GH₵',
+    currencyCode: 'GHS',
+    onlinePayTitle: 'MOMO & PAYSTACK CHECKOUT',
+    onlinePayItems: ['MTN MoMo', 'Paystack Card'],
+    priceDivisor: 100,
+  },
+  KE: {
+    code: 'KE',
+    label: 'Kenya',
+    currencySymbol: 'KSh',
+    currencyCode: 'KES',
+    onlinePayTitle: 'M-PESA & CARD CHECKOUT',
+    onlinePayItems: ['M-Pesa STK', 'Card Checkout'],
+    priceDivisor: 12,
+  },
+  ZA: {
+    code: 'ZA',
+    label: 'South Africa',
+    currencySymbol: 'R',
+    currencyCode: 'ZAR',
+    onlinePayTitle: 'CARD & INSTANT EFT',
+    onlinePayItems: ['Paystack / Card', 'Instant EFT'],
+    priceDivisor: 80,
+  },
+  INTL: {
+    code: 'INTL',
+    label: 'International',
+    currencySymbol: '$',
+    currencyCode: 'USD',
+    onlinePayTitle: 'MULTI-CURRENCY CHECKOUT',
+    onlinePayItems: ['Stripe ($/£/€)', 'Paystack (₦)'],
+    priceDivisor: 320,
+  },
+};
+
+const EU_COUNTRIES = new Set([
+  'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'IE', 'PT', 'AT', 'FI', 'SE', 'PL', 'GR',
+]);
+
+function visitorCountryToDefaultMarket(country: string): MarketCode {
+  const c = (country || 'NG').trim().toUpperCase();
+  if (c === 'NG' || !c) return 'NG';
+  if (c === 'GB' || c === 'UK') return 'GB';
+  if (c === 'US') return 'US';
+  if (c === 'CA') return 'CA';
+  if (c === 'GH') return 'GH';
+  if (c === 'KE') return 'KE';
+  if (c === 'ZA') return 'ZA';
+  if (EU_COUNTRIES.has(c)) return 'EU';
+  return 'INTL';
+}
+
+export function resolveTargetMarket(
+  visitorCountry: string,
+  messages: Array<{ role: string; content: string }>
+): MarketProfile {
+  const userMsgs = messages
+    .filter((m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim().toLowerCase()))
+    .map((m) => m.content.trim())
+    .filter(Boolean);
+
+  // Check newest user messages first — explicit user choice ALWAYS wins over IP geo!
+  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
+    const text = userMsgs[i];
+    if (/\b(?:international|global|worldwide|multi[\s-]?currency|diaspora|abroad|overseas|all\s+countries)\b/i.test(text)) {
+      return { ...MARKET_PROFILES.INTL, needsClarification: false };
+    }
+    if (/\b(?:nigeria|nigerian|naira|₦|paystack|waec|neco|jamb|utme)\b/i.test(text) || extractNigerianCity([text])) {
+      return { ...MARKET_PROFILES.NG, needsClarification: false };
+    }
+    if (/\b(?:uk|united\s+kingdom|london|manchester|birmingham|gbp|pounds?)\b|£/i.test(text)) {
+      return { ...MARKET_PROFILES.GB, needsClarification: false };
+    }
+    if (/\b(?:usa|united\s+states|america|houston|texas|new\s+york|atlanta|usd|dollars?)\b/i.test(text)) {
+      return { ...MARKET_PROFILES.US, needsClarification: false };
+    }
+    if (/\b(?:canada|toronto|calgary|vancouver|ontario|cad|interac)\b/i.test(text)) {
+      return { ...MARKET_PROFILES.CA, needsClarification: false };
+    }
+    if (/\b(?:ghana|accra|kumasi|momo|cedis?|ghs)\b|gh₵/i.test(text)) {
+      return { ...MARKET_PROFILES.GH, needsClarification: false };
+    }
+    if (/\b(?:kenya|nairobi|mombasa|m[\s-]?pesa|ksh|kes)\b/i.test(text)) {
+      return { ...MARKET_PROFILES.KE, needsClarification: false };
+    }
+    if (/\b(?:south\s+africa|johannesburg|cape\s+town|pretoria|rand|zar)\b/i.test(text)) {
+      return { ...MARKET_PROFILES.ZA, needsClarification: false };
+    }
+    if (/\b(?:europe|germany|france|ireland|dublin|euro|eur)\b|€/i.test(text)) {
+      return { ...MARKET_PROFILES.EU, needsClarification: false };
+    }
+    if (/^local\s*\(/i.test(text)) {
+      const localCode = visitorCountryToDefaultMarket(visitorCountry);
+      return { ...MARKET_PROFILES[localCode], needsClarification: false };
+    }
+  }
+
+  const defaultCode = visitorCountryToDefaultMarket(visitorCountry);
+  // NG visitors default silently to NG with zero extra questions!
+  // Non-NG visitors who didn't state their target market get 1 crisp market-choice chip on Turn 2.
+  return {
+    ...MARKET_PROFILES[defaultCode],
+    needsClarification: defaultCode !== 'NG',
+  };
+}
+
+function localizeCurrencyText(text: string, market: MarketProfile): string {
+  if (market.code === 'NG' || !text) return text;
+  return text.replace(/₦\s?([\d,]+)/g, (_match, numStr: string) => {
+    const ngn = Number(numStr.replace(/,/g, ''));
+    if (!Number.isFinite(ngn) || ngn <= 0) return `${market.currencySymbol}25`;
+    const raw = ngn / market.priceDivisor;
+    const rounded =
+      raw < 20
+        ? Math.max(5, Math.round(raw / 5) * 5)
+        : raw < 200
+        ? Math.round(raw / 5) * 5
+        : Math.round(raw / 10) * 10;
+    return `${market.currencySymbol}${rounded.toLocaleString('en-US')}`;
+  });
+}
+
 export function runInstantScopingTurn(params: {
   userMessage: string;
   history: ScopingMessageRow[];
   projectType: ProjectType;
   prevSpec: ExtractedSpec;
+  visitorCountry?: string;
 }): InstantScopingResult {
-  const { userMessage, history, projectType, prevSpec } = params;
+  const { userMessage, history, projectType, prevSpec, visitorCountry = 'NG' } = params;
   const substantivePriorTurns = history.filter(
     (m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim().toLowerCase())
   ).length;
   const userTurnNumber = substantivePriorTurns + 1;
 
   const signals = extractClientSignals(history, userMessage, prevSpec, projectType);
+  const market = resolveTargetMarket(visitorCountry, [
+    ...history,
+    { role: 'user', content: userMessage },
+  ]);
   const meta = getEffectiveDomainMeta(signals.domain, signals.subVariant);
 
   const platformsText =
@@ -1625,14 +1814,39 @@ export function runInstantScopingTurn(params: {
     };
   }
 
+  // Non-NG visitors who haven't specified whether their users are local, in Nigeria, or international:
+  // fold a single clean market question cleanly into Turn 2 (zero extra turns!)
+  if (market.needsClarification && userTurnNumber === 2) {
+    const localChip = `Local (${market.label} · ${market.currencySymbol})`;
+    const q = 'Who will mainly use and pay on this project?';
+    return {
+      reply: q,
+      replies: [q],
+      suggestedReplies: [localChip, 'Nigeria (₦)', 'International ($)'],
+      readinessPercent: 72,
+      isReadyForPreview: false,
+      extractedSpec,
+      usedFallback: true,
+    };
+  }
+
   // Ask payment / access preference if not already known
   if (signals.paymentPref === 'unknown' && userTurnNumber <= 3) {
     const isCbt = signals.domain === 'cbt_school' && signals.subVariant === 'default';
     const q = isCbt
       ? 'How should students unlock access: online payment, scratch PINs, or both?'
-      : 'Will people pay inside it, send bank transfers, or is no payment needed?';
+      : market.code === 'NG'
+      ? 'Will people pay inside it, send bank transfers, or is no payment needed?'
+      : `Will people pay online (${market.onlinePayItems[0]}), pay by transfer/invoice, or is no payment needed?`;
 
-    const replies = meta.turn2Tip ? [meta.turn2Tip, q] : [q];
+    const safeTurn2Tip =
+      market.code === 'NG'
+        ? meta.turn2Tip
+        : meta.turn2Tip && !/paystack|fccpc|play store/i.test(meta.turn2Tip)
+        ? meta.turn2Tip
+        : undefined;
+
+    const replies = safeTurn2Tip ? [safeTurn2Tip, q] : [q];
     return {
       reply: replies.join('\n\n'),
       replies,
@@ -3739,9 +3953,11 @@ export function buildInstantBlueprint(params: {
   spec: ExtractedSpec;
   projectType: ProjectType;
   history?: Array<{ role: string; content: string }>;
+  visitorCountry?: string;
 }): PreviewBlueprint {
-  const { spec, projectType, history = [] } = params;
+  const { spec, projectType, history = [], visitorCountry = 'NG' } = params;
   const signals = extractClientSignals(history, '', spec, projectType);
+  const market = resolveTargetMarket(visitorCountry, history);
   const seed = getDomainBlueprintSeed(signals.domain, signals.subVariant);
 
   const brand = (
@@ -3913,6 +4129,42 @@ export function buildInstantBlueprint(params: {
   const heroHeadline = seed.heroHeadline(brand, signals.city, signals.coreIdea);
   const preferredPalette = detectPreferredPalette(history, seed.palette);
 
+  // Localize currency symbols & payment gateways cleanly when target market is non-NG (UK, US, CA, GH, KE, ZA, INTL)
+  const localizedSubFilters = seed.subFilters.map((f) =>
+    market.code === 'NG' ? f : f.replace(/₦/g, market.currencySymbol)
+  );
+  const localizedTiles = seed.tiles.map((t) => ({
+    ...t,
+    priceOrMeta: t.priceOrMeta ? localizeCurrencyText(t.priceOrMeta, market) : t.priceOrMeta,
+  }));
+  mobileScreen.rows = mobileScreen.rows.map((r) => ({
+    ...r,
+    value: r.value ? localizeCurrencyText(r.value, market) : r.value,
+  }));
+
+  if (market.code !== 'NG' && signals.paymentPref !== 'no_payment' && signals.paymentPref !== 'pins_only') {
+    for (let i = 0; i < pillars.length; i += 1) {
+      if (/paystack/i.test(`${pillars[i].title} ${pillars[i].subtitle}`)) {
+        pillars[i] = {
+          ...pillars[i],
+          subtitle: pillars[i].subtitle.replace(/Paystack/gi, market.onlinePayItems[0]),
+        };
+      }
+    }
+    if (signals.paymentPref !== 'bank_transfer') {
+      systemCards[targetPayIdx] = {
+        ...systemCards[targetPayIdx],
+        title: market.onlinePayTitle,
+        description:
+          market.code === 'INTL'
+            ? 'Accept international cards (USD/GBP/EUR) alongside local payments automatically.'
+            : `Accept instant ${market.onlinePayItems[0]} and ${market.onlinePayItems[1]} payments in ${market.currencyCode}.`,
+        kind: 'dual_tiles',
+        items: [...market.onlinePayItems],
+      };
+    }
+  }
+
   const architecture: BlueprintArchitecture = {
     archetype,
     palette: preferredPalette || seed.palette,
@@ -3931,8 +4183,8 @@ export function buildInstantBlueprint(params: {
     heroTags,
     modeLabel: seed.modeLabel,
     modeTabs: [...seed.modeTabs],
-    subFilters: [...seed.subFilters],
-    tiles: seed.tiles.map((t) => ({ ...t })),
+    subFilters: localizedSubFilters,
+    tiles: localizedTiles,
     primaryCtaLabel,
     mobileScreen,
     systemCards,

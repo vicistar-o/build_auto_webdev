@@ -439,7 +439,7 @@ export function AdminDashboard() {
                       {detail.session.projectTitle} (#{detail.session.referenceCode})
                     </h2>
                     <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      Owner: {detail.session.ownerName || 'Pending'} · {detail.session.notifDisplay || detail.session.notifContact || 'No contact'}
+                      Geo: {detail.session.visitorCountry || 'NG'} · Owner: {detail.session.ownerName || 'Pending'} · {detail.session.notifDisplay || detail.session.notifContact || 'No contact'}
                     </span>
                   </div>
                   <button
