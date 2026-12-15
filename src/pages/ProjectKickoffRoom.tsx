@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,6 +25,7 @@ import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas
 
 export function ProjectKickoffRoom() {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const [session, setSession] = useState<ProjectSessionDTO | null>(null);
   const [config, setConfig] = useState<PublicPlatformConfig | null>(null);
   const [activeTab, setActiveTab] = useState<'spec' | 'preview'>('spec');
@@ -35,6 +36,42 @@ export function ProjectKickoffRoom() {
   } | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
   const [shareFeedback, setShareFeedback] = useState('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let needsGestureRearm = true;
+    const armGuard = (force = false) => {
+      const cur = (window.history.state as { aliaxKickoffGuard?: string } | null)?.aliaxKickoffGuard;
+      if (force || cur !== 'active') {
+        if (cur !== 'guard') {
+          window.history.replaceState({ aliaxKickoffGuard: 'guard' }, '');
+        }
+        window.history.pushState({ aliaxKickoffGuard: 'active', ts: Date.now() }, '');
+      }
+    };
+    armGuard(false);
+
+    const onFirstGesture = () => {
+      if (!needsGestureRearm) return;
+      needsGestureRearm = false;
+      armGuard(true);
+    };
+
+    const onPopState = () => {
+      navigate('/', { replace: true });
+    };
+
+    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture, { capture: true });
+      window.removeEventListener('touchstart', onFirstGesture, { capture: true });
+      window.removeEventListener('keydown', onFirstGesture, { capture: true });
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [navigate]);
 
   useEffect(() => {
     if (!slug) return;
