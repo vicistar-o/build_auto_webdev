@@ -80,17 +80,22 @@ async function callOpenRouterChat(
   model: string,
   reasoningEffort: string,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  maxTokens: number,
-  useJsonFormat: boolean
+  maxTokens?: number,
+  useJsonFormat = false
 ): Promise<string> {
   const body: Record<string, unknown> = {
     model,
     messages,
-    max_tokens: maxTokens,
     temperature: 0.55,
   };
 
-  if (reasoningEffort && ['low', 'medium', 'high'].includes(reasoningEffort)) {
+  if (typeof maxTokens === 'number' && maxTokens > 0) {
+    body.max_tokens = maxTokens;
+  }
+
+  if (reasoningEffort === 'none' || reasoningEffort === 'off') {
+    body.reasoning = { enabled: false };
+  } else if (reasoningEffort && ['low', 'medium', 'high'].includes(reasoningEffort)) {
     body.reasoning = { effort: reasoningEffort };
   }
   if (useJsonFormat) {
@@ -426,9 +431,9 @@ Return ONLY valid JSON:
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, 900, true);
+      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, undefined, true);
     } catch {
-      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, 900, false);
+      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, undefined, false);
     }
 
     const parsed = safeJsonParseObject<{
@@ -617,16 +622,9 @@ function clampIcon(value: unknown, fallback: BlueprintIconKey = 'grid'): Bluepri
   return fallback;
 }
 
-function trimAtWord(input: unknown, maxLen: number, fallback = ''): string {
+function cleanText(input: unknown, fallback = ''): string {
   const cleaned = typeof input === 'string' ? input.replace(/\s+/g, ' ').trim() : '';
-  const text = cleaned || fallback;
-  if (text.length <= maxLen) return text;
-  const slice = text.slice(0, maxLen).trim();
-  const lastSpace = slice.lastIndexOf(' ');
-  if (lastSpace >= Math.floor(maxLen * 0.55)) {
-    return slice.slice(0, lastSpace).replace(/[,;:\-–(]+$/, '').trim();
-  }
-  return slice.replace(/[,;:\-–(]+$/, '').trim();
+  return cleaned || fallback;
 }
 
 function makeDomainSlug(brand: string): string {
@@ -1247,8 +1245,8 @@ function normalizeBlueprintArchitecture(
   const pillars: BlueprintPillar[] =
     Array.isArray(candidate.pillars) && candidate.pillars.length >= 2
       ? candidate.pillars.slice(0, 3).map((p, idx) => ({
-          title: trimAtWord(p?.title, 30, fallback.pillars[idx]?.title || 'Key Feature'),
-          subtitle: trimAtWord(p?.subtitle, 40, fallback.pillars[idx]?.subtitle || 'Custom Built'),
+          title: cleanText(p?.title, fallback.pillars[idx]?.title || 'Key Feature'),
+          subtitle: cleanText(p?.subtitle, fallback.pillars[idx]?.subtitle || 'Custom Built'),
           tone:
             p?.tone === 'primary' || p?.tone === 'accent' || p?.tone === 'green'
               ? p.tone
@@ -1265,7 +1263,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.sidebarItems
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 6)
-          .map((s) => trimAtWord(s, 26))
+          .map((s) => cleanText(s))
       : fallback.sidebarItems;
 
   const heroTags =
@@ -1273,7 +1271,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.heroTags
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 3)
-          .map((s) => trimAtWord(s, 30))
+          .map((s) => cleanText(s))
       : fallback.heroTags;
 
   const modeTabs =
@@ -1281,7 +1279,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.modeTabs
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 4)
-          .map((s) => trimAtWord(s, 24))
+          .map((s) => cleanText(s))
       : fallback.modeTabs;
 
   const subFilters =
@@ -1289,7 +1287,7 @@ function normalizeBlueprintArchitecture(
       ? candidate.subFilters
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 3)
-          .map((s) => trimAtWord(s, 24))
+          .map((s) => cleanText(s))
       : fallback.subFilters;
 
   const tiles: BlueprintTile[] =
@@ -1297,12 +1295,12 @@ function normalizeBlueprintArchitecture(
       ? candidate.tiles.slice(0, 4).map((t, idx) => {
           const fb = fallback.tiles[idx % fallback.tiles.length];
           return {
-            title: trimAtWord(t?.title, 32, fb.title),
-            subtitle: t?.subtitle ? trimAtWord(t.subtitle, 48) : fb.subtitle,
-            priceOrMeta: t?.priceOrMeta ? trimAtWord(t.priceOrMeta, 24) : fb.priceOrMeta,
-            badge: t?.badge ? trimAtWord(t.badge, 18) : fb.badge,
+            title: cleanText(t?.title, fb.title),
+            subtitle: t?.subtitle ? cleanText(t.subtitle) : fb.subtitle,
+            priceOrMeta: t?.priceOrMeta ? cleanText(t.priceOrMeta) : fb.priceOrMeta,
+            badge: t?.badge ? cleanText(t.badge) : fb.badge,
             icon: clampIcon(t?.icon, fb.icon),
-            actionLabel: t?.actionLabel ? trimAtWord(t.actionLabel, 18) : fb.actionLabel,
+            actionLabel: t?.actionLabel ? cleanText(t.actionLabel) : fb.actionLabel,
           };
         })
       : fallback.tiles;
@@ -1311,16 +1309,16 @@ function normalizeBlueprintArchitecture(
   const mobileScreen =
     ms && typeof ms === 'object' && Array.isArray(ms.rows) && ms.rows.length >= 2
       ? {
-          title: trimAtWord(ms.title, 30, fallback.mobileScreen.title),
-          statusLeft: trimAtWord(ms.statusLeft, 30, fallback.mobileScreen.statusLeft),
-          statusRight: trimAtWord(ms.statusRight, 18, fallback.mobileScreen.statusRight),
-          headline: trimAtWord(ms.headline, 36, fallback.mobileScreen.headline),
+          title: cleanText(ms.title, fallback.mobileScreen.title),
+          statusLeft: cleanText(ms.statusLeft, fallback.mobileScreen.statusLeft),
+          statusRight: cleanText(ms.statusRight, fallback.mobileScreen.statusRight),
+          headline: cleanText(ms.headline, fallback.mobileScreen.headline),
           rows: ms.rows.slice(0, 4).map((r, idx) => ({
-            label: trimAtWord(r?.label, 42, `Step ${idx + 1}`),
-            value: r?.value ? trimAtWord(r.value, 34) : undefined,
+            label: cleanText(r?.label, `Step ${idx + 1}`),
+            value: r?.value ? cleanText(r.value) : undefined,
             active: Boolean(r?.active),
           })),
-          footerStatus: trimAtWord(ms.footerStatus, 76, fallback.mobileScreen.footerStatus),
+          footerStatus: cleanText(ms.footerStatus, fallback.mobileScreen.footerStatus),
         }
       : fallback.mobileScreen;
 
@@ -1344,11 +1342,11 @@ function normalizeBlueprintArchitecture(
               ? c.items
                   .filter((it): it is string => typeof it === 'string' && Boolean(it.trim()))
                   .slice(0, 4)
-                  .map((it) => trimAtWord(it, 32))
+                  .map((it) => cleanText(it))
               : fb.items;
           return {
-            title: trimAtWord(c?.title, 36, fb.title),
-            description: trimAtWord(c?.description, 105, fb.description),
+            title: cleanText(c?.title, fb.title),
+            description: cleanText(c?.description, fb.description),
             kind,
             accent,
             items: items.length > 0 ? items : fb.items,
@@ -1359,19 +1357,19 @@ function normalizeBlueprintArchitecture(
   return {
     archetype: clampArchetype(candidate.archetype, fallback.archetype),
     palette: clampPalette(candidate.palette, fallback.palette),
-    brandSubtitle: trimAtWord(candidate.brandSubtitle, 48, fallback.brandSubtitle),
-    blueprintTag: trimAtWord(candidate.blueprintTag, 48, fallback.blueprintTag),
-    domainOrWindowTitle: trimAtWord(candidate.domainOrWindowTitle, 44, fallback.domainOrWindowTitle),
+    brandSubtitle: cleanText(candidate.brandSubtitle, fallback.brandSubtitle),
+    blueprintTag: cleanText(candidate.blueprintTag, fallback.blueprintTag),
+    domainOrWindowTitle: cleanText(candidate.domainOrWindowTitle, fallback.domainOrWindowTitle),
     pillars,
     sidebarItems,
-    topActionLabel: trimAtWord(candidate.topActionLabel, 26, fallback.topActionLabel),
-    heroHeadline: trimAtWord(candidate.heroHeadline, 82, fallback.heroHeadline),
+    topActionLabel: cleanText(candidate.topActionLabel, fallback.topActionLabel),
+    heroHeadline: cleanText(candidate.heroHeadline, fallback.heroHeadline),
     heroTags,
-    modeLabel: trimAtWord(candidate.modeLabel, 38, fallback.modeLabel),
+    modeLabel: cleanText(candidate.modeLabel, fallback.modeLabel),
     modeTabs,
     subFilters,
     tiles,
-    primaryCtaLabel: trimAtWord(candidate.primaryCtaLabel, 36, fallback.primaryCtaLabel),
+    primaryCtaLabel: cleanText(candidate.primaryCtaLabel, fallback.primaryCtaLabel),
     mobileScreen,
     systemCards,
   };
@@ -1485,16 +1483,16 @@ function normalizePreviewBlueprint(
 
   return {
     __type: 'aliax_preview_blueprint_v1',
-    brandName: trimAtWord(candidate.brandName, 56, fallback.brandName),
-    tagline: trimAtWord(candidate.tagline, 72, fallback.tagline),
+    brandName: cleanText(candidate.brandName, fallback.brandName),
+    tagline: cleanText(candidate.tagline, fallback.tagline),
     accentColor: derivedAccent,
     surfaceTheme: 'light',
-    statusBadge: trimAtWord(candidate.statusBadge, 24, fallback.statusBadge),
-    scopeGuarantee: trimAtWord(candidate.scopeGuarantee, 96, fallback.scopeGuarantee),
+    statusBadge: cleanText(candidate.statusBadge, fallback.statusBadge),
+    scopeGuarantee: cleanText(candidate.scopeGuarantee, fallback.scopeGuarantee),
     heroMetric: {
-      label: trimAtWord(candidate.heroMetric?.label, 32, architecture.pillars[0]?.title || fallback.heroMetric.label),
-      value: trimAtWord(candidate.heroMetric?.value, 24, architecture.tiles[0]?.priceOrMeta || fallback.heroMetric.value),
-      delta: trimAtWord(candidate.heroMetric?.delta, 30, architecture.pillars[0]?.subtitle || fallback.heroMetric.delta),
+      label: cleanText(candidate.heroMetric?.label, architecture.pillars[0]?.title || fallback.heroMetric.label),
+      value: cleanText(candidate.heroMetric?.value, architecture.tiles[0]?.priceOrMeta || fallback.heroMetric.value),
+      delta: cleanText(candidate.heroMetric?.delta, architecture.pillars[0]?.subtitle || fallback.heroMetric.delta),
     },
     quickStats,
     views: derivedViews,
@@ -1577,7 +1575,7 @@ JSON SCHEMA (keep every string short and complete):
       "footerStatus": "1 short line showing mobile-to-admin sync"
     },
     "systemCards": [
-      { "title": "UPPERCASE MODULE 1", "description": "1 short sentence under 14 words", "kind": "approve_reject | action_button | dual_tiles | checklist", "accent": "primary", "items": ["2 short labels"] },
+      { "title": "UPPERCASE MODULE 1", "description": "1 short sentence under 14 words", "kind": "approve_reject | action_button | dual_tiles | checklist", "accent": "primary", "items": ["Approve", "Reject"] },
       { "title": "UPPERCASE MODULE 2", "description": "1 short sentence under 14 words", "kind": "dual_tiles | action_button | checklist", "accent": "accent", "items": ["2 short labels"] },
       { "title": "UPPERCASE MODULE 3", "description": "1 short sentence under 14 words", "kind": "checklist | dual_tiles", "accent": "green", "items": ["2 to 3 short labels"] }
     ]
@@ -1605,7 +1603,7 @@ ${transcript}`;
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1600,
+        undefined,
         true
       );
     } catch {
@@ -1617,7 +1615,7 @@ ${transcript}`;
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1600,
+        undefined,
         false
       );
     }

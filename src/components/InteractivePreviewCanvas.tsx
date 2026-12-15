@@ -206,31 +206,50 @@ function SystemArchitectureCard({
 
       {card.kind === 'approve_reject' && (
         <div className="bpa-sys-gate-wrap">
-          <div className="bpa-sys-gate-row">
-            <button
-              type="button"
-              className={`bpa-gate-btn is-approve ${gateState === 'approved' ? 'is-active' : ''}`}
-              onClick={() => setGateState('approved')}
-            >
-              <Check size={13} strokeWidth={2.8} />
-              <span>{card.items[0] || 'Approve'}</span>
-            </button>
-            <button
-              type="button"
-              className={`bpa-gate-btn is-reject ${gateState === 'rejected' ? 'is-active' : ''}`}
-              onClick={() => setGateState('rejected')}
-            >
-              <X size={13} strokeWidth={2.8} />
-              <span>{card.items[1] || 'Reject'}</span>
-            </button>
-          </div>
-          {gateState !== 'idle' && (
-            <div className="bpa-gate-feedback">
-              {gateState === 'approved'
-                ? '✓ Live demo: Item approved & published.'
-                : '✕ Live demo: Item held from going live.'}
-            </div>
-          )}
+          {(() => {
+            const firstLabel = card.items[0] || 'Approve';
+            const secondLabel = card.items[1] || 'Reject';
+            const isNegativeSecond = /reject|decline|cancel|hold|deny|reschedule|pause/i.test(
+              secondLabel
+            );
+            return (
+              <>
+                <div className="bpa-sys-gate-row">
+                  <button
+                    type="button"
+                    className={`bpa-gate-btn is-approve ${
+                      gateState === 'approved' ? 'is-active' : ''
+                    }`}
+                    onClick={() => setGateState('approved')}
+                  >
+                    <Check size={12} strokeWidth={2.8} />
+                    <span>{firstLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`bpa-gate-btn ${
+                      isNegativeSecond ? 'is-reject' : 'is-secondary'
+                    } ${gateState === 'rejected' ? 'is-active' : ''}`}
+                    onClick={() => setGateState('rejected')}
+                  >
+                    {isNegativeSecond ? (
+                      <X size={12} strokeWidth={2.8} />
+                    ) : (
+                      <Check size={12} strokeWidth={2.6} />
+                    )}
+                    <span>{secondLabel}</span>
+                  </button>
+                </div>
+                {gateState !== 'idle' && (
+                  <div className="bpa-gate-feedback">
+                    {gateState === 'approved'
+                      ? `✓ Demo: "${firstLabel}" triggered.`
+                      : `• Demo: "${secondLabel}" triggered.`}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -762,6 +781,26 @@ export function InteractivePreviewCanvas({
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Balanced Live Summary Tiles (eliminates dead space inside tall desktop phone frame) */}
+              {!isWorkspace && (
+                <div className="bpa-phone-summary-box">
+                  <div className="bpa-phone-summary-head">
+                    <span className="bpa-live-status-dot" />
+                    <span>LIVE SYNC OVERVIEW</span>
+                  </div>
+                  <div className="bpa-phone-stats-pair">
+                    <div className="bpa-phone-stat-card">
+                      <span>{blueprint.quickStats[0]?.label || 'Access'}</span>
+                      <strong>{blueprint.quickStats[0]?.value || 'Mobile & Web'}</strong>
+                    </div>
+                    <div className="bpa-phone-stat-card">
+                      <span>{blueprint.quickStats[1]?.label || 'Admin Sync'}</span>
+                      <strong>{blueprint.quickStats[1]?.value || 'Real-Time'}</strong>
+                    </div>
+                  </div>
                 </div>
               )}
 
