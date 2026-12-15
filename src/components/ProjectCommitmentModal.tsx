@@ -1281,7 +1281,7 @@ function ProjectCommitmentModalInner({
                 <span className="step-pill">Senior Expert Desk</span>
                 <h2 className="modal-h1">Message our Senior Expert</h2>
                 <p className="modal-sub">
-                  Ask anything about your build, timeline, or Stage-1. {config.leadEngineerName} will reply directly on WhatsApp.
+                  Ask anything about your project, timeline, or sample preview. {config.leadEngineerName} will reply directly on WhatsApp.
                 </p>
                 <form onSubmit={handleSubmitInquiry}>
                   <div className="field-group">
@@ -1361,7 +1361,7 @@ function ProjectCommitmentModalInner({
                   Question Received
                 </h2>
                 <p className="modal-sub" style={{ maxWidth: 360, margin: '8px auto 20px' }}>
-                  Our engineering desk has logged your note ({inquiryId ? `#${inquiryId.slice(0, 8)}` : '#LOGGED'}). You can continue your Stage-1 setup right away.
+                  Our engineering desk has logged your note ({inquiryId ? `#${inquiryId.slice(0, 8)}` : '#LOGGED'}). You can continue your project setup right away.
                 </p>
                 <div className="stage4-btn-stack">
                   <button
@@ -1394,7 +1394,7 @@ function ProjectCommitmentModalInner({
                     <span>
                       {triggeredFeature.toLowerCase() === 'proceed to development'
                         ? `Project File · ${projectTitle || session.referenceCode}`
-                        : `Stage-1 setup: ${triggeredFeature}`}
+                        : `Project setup: ${triggeredFeature}`}
                     </span>
                   </div>
                 )}
@@ -1626,7 +1626,7 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'notif_select' && (
                   <div className={isForward ? 'anim-fade-in' : ''}>
                     <h1 className="modal-h1">
-                      Where should your Senior Expert send your Stage-1 working link?
+                      Where should your Senior Engineer send your sample preview link?
                     </h1>
 
                     <div className="choice-stack">
@@ -1649,7 +1649,7 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">WhatsApp</strong>
                             <span className="choice-desc">
-                              Direct Stage-1 link and quick updates from your Senior Expert.
+                              Direct sample preview link and quick updates from your Senior Engineer.
                             </span>
                           </div>
                         </div>
@@ -2009,12 +2009,12 @@ function ProjectCommitmentModalInner({
                       <ul className="anchor-guarantees">
                         <li>
                           <CheckCircle2 size={15} />
-                          <span>Senior Engineer reviews your brief, timeline, and budget</span>
+                          <span>Senior Engineer reviews your details, timeline, and budget</span>
                         </li>
                         <li>
                           <CheckCircle2 size={15} />
                           <span>
-                            Clickable Stage-1 preview sent to your WhatsApp or Email to test
+                            Clickable sample preview sent to your WhatsApp or Email to test
                           </span>
                         </li>
                         <li>
@@ -2044,7 +2044,7 @@ function ProjectCommitmentModalInner({
                             </>
                           ) : (
                             <>
-                              <span>Proceed to Stage-1 Setup</span>
+                              <span>Proceed to Project Setup</span>
                               <ArrowRight size={18} />
                             </>
                           )}
