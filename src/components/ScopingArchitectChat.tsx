@@ -283,7 +283,7 @@ export function ScopingArchitectChat({
         : 'Add a note for our Senior Expert'
       : 'What extra detail would you like us to include?'
     : session.isReadyForPreview
-    ? notedText || activeQuestion || 'Your project brief is ready.'
+    ? notedText || activeQuestion || 'Brief recorded.'
     : activeQuestion;
 
   const { displayed: typedHeading, isTyping: isHeadingTyping } = useTypewriterReveal(
@@ -489,7 +489,7 @@ export function ScopingArchitectChat({
               <div key="ready-state" className="brief-ready-panel brief-card-enter">
                 <div className="brief-ready-badge">
                   <CheckCircle2 size={15} strokeWidth={2.4} />
-                  <span>{session.hasPreview ? 'Blueprint ready' : 'Ready to preview'}</span>
+                  <span>{session.hasPreview ? 'Blueprint saved' : 'Brief complete'}</span>
                 </div>
 
                 {expertNoteSaved && session.hasPreview && (
@@ -512,7 +512,7 @@ export function ScopingArchitectChat({
 
                 {keyModules.length > 0 && (
                   <div className="brief-modules-box brief-stagger-2">
-                    <div className="brief-modules-label">INCLUDED IN YOUR BLUEPRINT</div>
+                    <div className="brief-modules-label">PLANNED MODULES</div>
                     <div className="brief-modules-grid">
                       {keyModules.slice(0, 4).map((mod) => (
                         <span key={mod} className="brief-module-tag">

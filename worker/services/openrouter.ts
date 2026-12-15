@@ -231,8 +231,8 @@ Rules:
 - Turn plan (see T in user msg):
   T=1: ack idea + ask devices (phones/laptops/both). p=45, ok=false.
   T=2: if mkt needs clarification (non-NG visitor who didn't name a country), ask who will mainly use and pay on it (Local/Nigeria/International). Otherwise optional 1-sentence local tip + ask payment/access. p=72, ok=false.
-  T=3: if brand name empty, ask "Your blueprint is almost ready. What name should appear on your <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, confirm ready (p=100, ok=true, q=[]).
-  T>=4: force ok=true, p=100, q=[]. If no name, invent a realistic name in "n". Tell them to tap View System Blueprint.`;
+  T=3: if brand name empty, ask "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false. If name known, state "Brief recorded for <name>." and direct them to open the system blueprint below (p=100, ok=true, q=[]).
+  T>=4: force ok=true, p=100, q=[]. If no name, set a realistic working name in "n". State calmly that the brief is recorded and direct them to open the system blueprint below. Never sound hyped or say "Your blueprint is ready".`;
 
 export async function runScopingTurn(params: {
   apiKey?: string;

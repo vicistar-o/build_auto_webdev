@@ -1870,9 +1870,9 @@ export function runInstantScopingTurn(params: {
         : 'website and app';
     const replies = signals.invalidNameAttempt
       ? [
-          `Please type a short name (2 to 4 words) to show on your ${productLabel}, or tap "I don't have a name yet" below.`,
+          `Enter a short name (2 to 4 words) for this ${productLabel}, or select "I don't have a name yet" below.`,
         ]
-      : [`Your blueprint is almost ready. What name should appear on your ${productLabel}?`];
+      : [`What name should appear on this ${productLabel}?`];
     return {
       reply: replies[0],
       replies,
@@ -1899,12 +1899,12 @@ export function runInstantScopingTurn(params: {
 
   const finalReplies = usedWorkingName
     ? [
-        `We prepared your blueprint under the working name ${extractedSpec.businessName}. You can change the name anytime with a Senior Expert.`,
-        'Tap View System Blueprint below to inspect your full layout.',
+        `Working name set to ${extractedSpec.businessName}. You can rename this later.`,
+        'Open the system blueprint below to review the layout.',
       ]
     : [
-        `${extractedSpec.businessName} is ready for your interactive system blueprint.`,
-        'Tap View System Blueprint below to see how every screen connects.',
+        `Brief recorded for ${extractedSpec.businessName}.`,
+        'Open the system blueprint below to review the layout.',
       ];
 
   return {
