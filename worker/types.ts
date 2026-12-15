@@ -174,6 +174,7 @@ export interface PlatformConfigRow {
   scoping_model: string;
   preview_model: string;
   reasoning_effort: string;
+  ai_mode?: 'hybrid' | 'instant_only';
   korapay_public_key: string;
   fallback_bank_name: string;
   fallback_account_number: string;

@@ -25,6 +25,7 @@ const SCHEMA_STATEMENTS = [
     scoping_model TEXT NOT NULL DEFAULT 'google/gemini-3.8-flash',
     preview_model TEXT NOT NULL DEFAULT 'google/gemini-3.8-flash',
     reasoning_effort TEXT NOT NULL DEFAULT 'medium',
+    ai_mode TEXT NOT NULL DEFAULT 'hybrid',
     korapay_public_key TEXT NOT NULL DEFAULT '',
     fallback_bank_name TEXT NOT NULL DEFAULT 'Access Bank',
     fallback_account_number TEXT NOT NULL DEFAULT '1483504360',
@@ -123,10 +124,21 @@ const SCHEMA_STATEMENTS = [
 
 export async function ensureDbInitialized(db: D1Database): Promise<void> {
   try {
-    const row = await db.prepare('SELECT id FROM platform_config WHERE id = 1').first();
+    const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
     if (row) return;
   } catch {
-    // Table missing on fresh local D1 instance; initialize below
+    // Either table missing on fresh D1 or ai_mode column not yet migrated
+    try {
+      const existing = await db.prepare('SELECT id FROM platform_config WHERE id = 1').first();
+      if (existing) {
+        await db
+          .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
+          .run();
+        return;
+      }
+    } catch {
+      // Fresh DB — run full schema batch below
+    }
   }
   await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
 }

@@ -188,6 +188,7 @@ export function AdminDashboard() {
         lead_engineer_name: String(configState.lead_engineer_name || 'Victor Ogazie'),
         scoping_model: String(configState.scoping_model || 'google/gemini-3.8-flash'),
         preview_model: String(configState.preview_model || 'google/gemini-3.8-flash'),
+        ai_mode: configState.ai_mode === 'instant_only' ? 'instant_only' : 'hybrid',
         reasoning_effort: String(configState.reasoning_effort || 'medium'),
         korapay_public_key: String(configState.korapay_public_key || ''),
         fallback_bank_name: String(configState.fallback_bank_name || ''),
@@ -670,6 +671,22 @@ export function AdminDashboard() {
                     value={configState.preview_model ?? 'google/gemini-3.8-flash'}
                     onChange={(e) => setConfigState((p) => ({ ...p, preview_model: e.target.value }))}
                   />
+                </div>
+                <div>
+                  <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Scoping &amp; Blueprint Engine Mode</label>
+                  <select
+                    className="admin-input"
+                    value={configState.ai_mode ?? 'hybrid'}
+                    onChange={(e) =>
+                      setConfigState((p) => ({
+                        ...p,
+                        ai_mode: e.target.value === 'instant_only' ? 'instant_only' : 'hybrid',
+                      }))
+                    }
+                  >
+                    <option value="hybrid">Hybrid (OpenRouter AI + Instant Failover)</option>
+                    <option value="instant_only">Instant Engine Only (₦0 AI Cost)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Korapay Public Key (pk_...)</label>

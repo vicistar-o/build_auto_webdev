@@ -127,7 +127,7 @@ Collecting budget inside a structured web flow—at the exact right moment—fli
   - 4 elevated white one-tap Naira range cards (`>= 56px` thumb height on mobile), clean `Plus Jakarta Sans` bold currency typography, smooth emerald border/fill feedback on tap, auto-advancing cleanly (or instant tactile confirm) into `final_commitment`.
 
 ### 4.7 Technical Implementation Checklist (For When We Build Stage 4)
-1. **Database (`migrations/0002_add_budget_range.sql`):**
+1. **Database (`migrations/0003_add_budget_range.sql`):**
    - `ALTER TABLE project_sessions ADD COLUMN budget_range TEXT NOT NULL DEFAULT '';`
    - Run migration locally and on remote Cloudflare D1 `aliax-funnel-db`.
 2. **Backend (`worker/types.ts`, `worker/db.ts`, `worker/index.ts`):**
@@ -139,3 +139,42 @@ Collecting budget inside a structured web flow—at the exact right moment—fli
    - Insert `'budget_select'` in `STEP_DEPTH_MAP` between `'notif_confirm'` and `'final_commitment'`.
    - Persist `budgetRange` in `SavedStep4Progress` so returning users resume cleanly without re-entering.
    - Reflect the **"Senior Expert Review"** framing seamlessly on the `final_commitment` (₦5,000) screen so Stage 4 feels like one continuous, cohesive high-trust flow.
+
+---
+
+## 5. LOCKED ARCHITECTURE: Zero-AI Instant Engine & Fool-Proof Failover (`worker/services/instantEngine.ts`)
+
+> **Goal:** Paid Facebook ads must NEVER break, stall, or drop conversion if OpenRouter runs out of credits (`402`), rate-limits (`429`), times out, or is intentionally turned off.
+
+### 5.1 Reliability & Admin Zero-AI Mode Switch
+- **12-Second Strict Failover Timeout (`AbortController`):** Any slow or failed OpenRouter request in Stage 2 or Stage 3 silently fails over to `instantEngine.ts` with zero user-facing errors.
+- **Admin Engine Toggle (`platform_config.ai_mode` in `/admin`):**
+  - `hybrid` *(default)*: Uses OpenRouter AI (`reasoning: { effort: 'low' }`, zero `max_tokens` cap) with instant silent failover to `instantEngine.ts`.
+  - `instant_only`: Runs 100% on `instantEngine.ts` at **₦0 AI cost** and near-zero latency.
+
+### 5.2 Smart Signal Extraction & Turn Engine (`runInstantScopingTurn`)
+- **12 Weighted Nigerian Domain Playbooks + Universal Custom System:**
+  1. School / CBT / Exams (`cbt_school`)
+  2. Food / Restaurant / Catering (`food_restaurant`)
+  3. Online Store / Marketplace (`ecommerce_market`)
+  4. Real Estate / Property / Shortlets (`real_estate`)
+  5. Clinic / Hospital / Lab (`clinic_health`)
+  6. Logistics / Dispatch Riders (`logistics_dispatch`)
+  7. Lending / Cooperative / Ajo (`lending_fintech`)
+  8. Church / Ministry / Community (`church_community`)
+  9. Payroll / Inventory / POS (`payroll_inventory`)
+  10. Events / Ticketing / Travel (`events_travel`)
+  11. Salon / Spa / Laundry / Artisans (`beauty_services`)
+  12. Consulting / Corporate / Agency (`consulting_corporate`)
+  13. Universal Custom Platform (`universal_custom`)
+- **Bulletproof Name Extraction:** Extracts inline names (`"called X"`, `"named X"`) or answers specifically following `"What name should we put on this project?"`. Strictly blocks device/payment chips (`"Phones & laptops"`, `"Pay online"`, `"No payment needed"`) and declining phrases (`"I don't have a name yet"`) from ever becoming `businessName`.
+- **Domain Working-Name Generator:** When a client doesn't have a name yet, assigns a credible domain-fitted working name (e.g., `Crestview CBT`, `FreshPot Kitchen`, `MediCare Desk`, `SwiftDrop Logistics`, `PrimeMart Hub`, `GraceHub Connect`) — never `"Aliax Project Demo"` — and clearly informs them they can change it anytime with a Senior Expert.
+- **Skip-Already-Answered Intelligence:** If the user already specified device, payment, or name in Turn 1, the engine skips redundant questions automatically.
+
+### 5.3 Dynamic Zero-AI Blueprint Synthesizer (`buildInstantBlueprint`)
+- **Project-Type Archetype Lock:** Pure `mobile_app` selections ALWAYS render the Dual-iPhone `mobile_app_suite` layout; websites & hybrid projects use the domain-optimal `workspace_portal`, `marketplace_store`, or `service_booking` blueprint.
+- **Live Answer Injection:**
+  - Injects detected **Nigerian city/location** (e.g. `Awka`, `Lagos`, `Abuja`, `Port Harcourt`, `Enugu`, `Onitsha`, `Ibadan`, `Kano`) naturally into hero/mobile labels.
+  - Adapts **Payment System Card** dynamically: `"No payment needed"` completely removes Paystack/Bank Transfer cards and swaps in **`USER ACCESS & ACCOUNTS`**; `"Bank transfer"` shows receipt upload/confirm; `"Pay online"` shows Paystack checkout.
+  - Adapts **Device Overview** (`Phones only` vs `Phones & laptops` vs `Laptops only`).
+  - Reflects rare/unique ideas cleanly on `universal_custom` without fake unrelated features.

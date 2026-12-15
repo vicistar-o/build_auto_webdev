@@ -674,4 +674,169 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(consult.architecture?.palette).toBe('forest_emerald');
     expect(consult.primaryActionLabel).toBe('Proceed to Development');
   });
+
+  it('fails over silently on OpenRouter 402 out-of-credits and respects No payment needed + working name', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Church Portal' }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { session: { id: string } };
+    const sid = created.session.id;
+
+    // Simulate OpenRouter out-of-credits (HTTP 402) on every AI call
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith('https://openrouter.ai/')) {
+        return new Response(JSON.stringify({ error: { message: 'Insufficient credits' } }), {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    // Turn 1: Church website in Enugu
+    const t1 = await callWorker(`/api/sessions/${sid}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'A church community website in Enugu where members view sermons and register for events.',
+      }),
+    });
+    expect(t1.status).toBe(200);
+    const d1 = (await t1.json()) as { usedFallback: boolean; session: { readinessPercent: number } };
+    expect(d1.usedFallback).toBe(true);
+    expect(d1.session.readinessPercent).toBe(45);
+
+    // Turn 2: Device choice — MUST NOT become businessName!
+    const t2 = await callWorker(`/api/sessions/${sid}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Phones & laptops' }),
+    });
+    expect(t2.status).toBe(200);
+    const d2 = (await t2.json()) as { session: { extractedSpec: { businessName: string } } };
+    expect(d2.session.extractedSpec.businessName).toBe('');
+
+    // Turn 3: No payment needed
+    const t3 = await callWorker(`/api/sessions/${sid}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'No payment needed' }),
+    });
+    expect(t3.status).toBe(200);
+
+    // Turn 4: Decline name -> should get clean working name (NOT "Aliax Project Demo")
+    const t4 = await callWorker(`/api/sessions/${sid}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I don't have a name yet" }),
+    });
+    expect(t4.status).toBe(200);
+    const d4 = (await t4.json()) as {
+      session: { isReadyForPreview: boolean; extractedSpec: { businessName: string } };
+    };
+    expect(d4.session.isReadyForPreview).toBe(true);
+    expect(d4.session.extractedSpec.businessName).toBe('GraceHub Connect');
+
+    // Generate Blueprint while OpenRouter is still 402
+    const prevRes = await callWorker(`/api/sessions/${sid}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prevRes.status).toBe(200);
+    const prevData = (await prevRes.json()) as {
+      usedFallback: boolean;
+      session: {
+        previewBlueprint: {
+          brandName: string;
+          architecture?: {
+            heroHeadline: string;
+            systemCards: Array<{ title: string; items: string[] }>;
+          };
+        };
+      };
+    };
+    expect(prevData.usedFallback).toBe(true);
+    expect(prevData.session.previewBlueprint.brandName).toBe('GraceHub Connect');
+    expect(prevData.session.previewBlueprint.architecture?.heroHeadline).toContain('Enugu');
+    const serializedCards = JSON.stringify(prevData.session.previewBlueprint.architecture?.systemCards || []);
+    expect(serializedCards).not.toMatch(/Paystack/i);
+    expect(serializedCards).toContain('USER ACCESS & ACCOUNTS');
+  });
+
+  it('supports Admin Instant Engine Only (0-AI) mode with zero OpenRouter network calls', async () => {
+    // Enable instant_only mode via Admin API
+    const cfgRes = await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({ ai_mode: 'instant_only' }),
+    });
+    expect(cfgRes.status).toBe(200);
+    const cfgJson = (await cfgRes.json()) as { config: { ai_mode: string } };
+    expect(cfgJson.config.ai_mode).toBe('instant_only');
+
+    try {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = typeof input === 'string' ? input : input.url;
+        throw new Error(`OpenRouter should NOT be called in instant_only mode, got: ${url}`);
+      });
+
+      const createRes = await callWorker('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Dispatch App' }),
+      });
+      const { session } = (await createRes.json()) as { session: { id: string } };
+
+      // Power-user Turn 1 provides idea + name + city + device + payment in one shot
+      const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: 'I need a dispatch delivery app called OgaDrop for Lagos riders, phones only and customers pay by bank transfer',
+        }),
+      });
+      expect(t1.status).toBe(200);
+      const d1 = (await t1.json()) as {
+        session: { isReadyForPreview: boolean; extractedSpec: { businessName: string } };
+      };
+      expect(d1.session.isReadyForPreview).toBe(true);
+      expect(d1.session.extractedSpec.businessName).toBe('OgaDrop');
+
+      const prevRes = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRegenerate: false }),
+      });
+      expect(prevRes.status).toBe(200);
+      const prevData = (await prevRes.json()) as {
+        session: {
+          previewBlueprint: {
+            brandName: string;
+            architecture?: { archetype: string; systemCards: Array<{ title: string; items: string[] }> };
+          };
+        };
+      };
+      expect(prevData.session.previewBlueprint.brandName).toBe('OgaDrop');
+      expect(prevData.session.previewBlueprint.architecture?.archetype).toBe('mobile_app_suite');
+      expect(JSON.stringify(prevData.session.previewBlueprint)).not.toMatch(/Paystack/i);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': 'aliax-admin-2026',
+        },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+    }
+  });
 });

@@ -1066,6 +1066,7 @@ export default {
             scoping_model: string;
             preview_model: string;
             reasoning_effort: string;
+            ai_mode: 'hybrid' | 'instant_only';
             korapay_public_key: string;
             fallback_bank_name: string;
             fallback_account_number: string;
@@ -1089,6 +1090,7 @@ export default {
                  scoping_model = ?,
                  preview_model = ?,
                  reasoning_effort = ?,
+                 ai_mode = ?,
                  korapay_public_key = ?,
                  fallback_bank_name = ?,
                  fallback_account_number = ?,
@@ -1120,6 +1122,11 @@ export default {
               (body.scoping_model ?? current.scoping_model).trim(),
               (body.preview_model ?? current.preview_model).trim(),
               (body.reasoning_effort ?? current.reasoning_effort).trim() || 'medium',
+              body.ai_mode === 'instant_only'
+                ? 'instant_only'
+                : body.ai_mode === 'hybrid'
+                ? 'hybrid'
+                : current.ai_mode || 'hybrid',
               (body.korapay_public_key ?? current.korapay_public_key).trim(),
               (body.fallback_bank_name ?? current.fallback_bank_name).trim(),
               (body.fallback_account_number ?? current.fallback_account_number).trim(),
