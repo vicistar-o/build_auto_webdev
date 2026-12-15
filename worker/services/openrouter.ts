@@ -207,6 +207,7 @@ Rules:
 - SUNK-COST INVESTMENT: Ask sharp, domain-specific operational questions that make the client think through how their real system runs day-to-day (user actions, staff/admin approvals, records, access, or payment rules). Do NOT ask generic "Phones or laptops?" unless hardware/labs are genuinely the main technical decision (e.g. school CBT).
 - Use geo/mkt silently for context (never say "I see you are in X"). Match local examples/currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
 - Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-2 sentence plain summary incorporating all answers so far","m":["3-6 short concrete modules"]}
+- n: ONLY fill if the user explicitly typed a brand/app name; MUST stay "" on T=1..3 when the user has not named it (never invent a placeholder name early).
 - r: 1 or 2 items, each 8-22 words. If 2 items: [0]=calm confirmation or practical engineering note, [1]=ONE clear direct question.
 - q (tap options): Return [] whenever typing builds real ownership. ONLY return 2-3 very short choices for a genuine closed choice (or ["I don't have a name yet"] on Turn 3).
 - Turn plan (see T in user msg):
@@ -321,14 +322,29 @@ export async function runScopingTurn(params: {
     { role: 'user', content: userMessage },
   ]);
 
-  // Keep full 3-turn conversational memory cleanly so Turn 2 & Turn 3 build on Turn 1 details
-  const recentHistory = history
-    .slice(-8)
-    .filter((m) => !OPENING_PRESET_MESSAGES.has(m.content.trim()))
-    .map((m) => ({
-      role: m.role,
-      content: m.content.slice(0, 280),
-    }));
+  // Keep full 3-turn conversational memory with strictly alternating roles (coalescing multi-bubble assistant rows)
+  const rawHistory = history
+    .slice(-10)
+    .filter(
+      (m) =>
+        !OPENING_PRESET_MESSAGES.has(m.content.trim()) &&
+        !(m.role === 'assistant' && m.content.trim().toLowerCase() === 'okay')
+    );
+  const recentHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of rawHistory) {
+    const cleanText = m.content.trim().slice(0, 280);
+    if (!cleanText) continue;
+    const prev = recentHistory[recentHistory.length - 1];
+    if (prev && prev.role === m.role) {
+      prev.content = `${prev.content} ${cleanText}`.slice(0, 460);
+    } else {
+      recentHistory.push({ role: m.role, content: cleanText });
+    }
+  }
+  // Ensure history starts on a user message for strict Gemini turn alternation
+  while (recentHistory.length > 0 && recentHistory[0].role !== 'user') {
+    recentHistory.shift();
+  }
 
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
@@ -385,11 +401,38 @@ export async function runScopingTurn(params: {
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
     const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
+    const forceReady = userTurnNumber >= 4;
+    const isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
+
+    // Guard against AI inventing placeholder names (e.g. "ChurchConnect") on Turns 1-3 before the user names it
+    const userCorpusLower = [
+      ...history
+        .filter((m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim()))
+        .map((m) => m.content),
+      userMessage,
+    ]
+      .join(' ')
+      .toLowerCase();
+    const rawAiName = (parsed.n || parsed.extractedSpec?.businessName || '').trim();
+    const aiNameMentionedByUser =
+      Boolean(rawAiName) &&
+      (userCorpusLower.includes(rawAiName.toLowerCase()) ||
+        (prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiName.toLowerCase()));
+    const verifiedBrandName = isReady
+      ? rawAiName || instantTurn.extractedSpec.businessName
+      : aiNameMentionedByUser
+      ? rawAiName
+      : instantTurn.extractedSpec.businessName;
+
     const aiPatch: Partial<ExtractedSpec> = parsed.extractedSpec
-      ? parsed.extractedSpec
+      ? {
+          ...parsed.extractedSpec,
+          businessName: verifiedBrandName,
+          projectTitle: parsed.extractedSpec.projectTitle || verifiedBrandName,
+        }
       : {
-          businessName: parsed.n?.trim() || instantTurn.extractedSpec.businessName,
-          projectTitle: parsed.n?.trim() || instantTurn.extractedSpec.projectTitle,
+          businessName: verifiedBrandName,
+          projectTitle: verifiedBrandName || instantTurn.extractedSpec.projectTitle,
           industry: instantTurn.extractedSpec.industry,
           coreSummary: parsed.s?.trim() || instantTurn.extractedSpec.coreSummary,
           platforms: instantTurn.extractedSpec.platforms,
@@ -402,8 +445,6 @@ export async function runScopingTurn(params: {
         };
 
     const merged = mergeSpec(prevSpec, aiPatch, projectType);
-    const forceReady = userTurnNumber >= 4;
-    const isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
     const readiness = isReady
       ? 100
       : Math.max(

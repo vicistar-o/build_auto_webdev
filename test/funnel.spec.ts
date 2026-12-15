@@ -1105,7 +1105,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             q: ['Phones only', 'Phones & laptops'], // Must be stripped on Turn 1!
             p: 45,
             ok: false,
-            n: '',
+            n: 'ChurchConnect', // Hallucinated early name — must be ignored because user never typed it!
             s: 'Church mobile app for sermons and member updates.',
             m: ['Sermon Library', 'Church Announcements'],
           });
@@ -1144,10 +1144,12 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       body: JSON.stringify({ content: 'a mobile app for my church' }),
     });
     const t1Json = (await t1.json()) as {
+      session: { extractedSpec: { businessName: string } };
       messages: Array<{ role: string; content: string; suggestedReplies: string[] }>;
       engineSource?: string;
     };
     expect(t1Json.engineSource).toBe('openrouter');
+    expect(t1Json.session.extractedSpec.businessName).toBe('');
     expect(t1Json.messages[t1Json.messages.length - 1].suggestedReplies).toEqual([]);
 
     // Turn 2: Typed operational answer hits live AI

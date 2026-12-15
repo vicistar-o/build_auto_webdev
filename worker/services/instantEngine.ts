@@ -1760,7 +1760,10 @@ export function runInstantScopingTurn(params: {
         ? 'Custom Website'
         : 'Website & Mobile App'),
     industry: preservedIndustry,
-    coreSummary: signals.coreIdea || prevSpec.coreSummary || userMessage.trim(),
+    coreSummary:
+      prevSpec.coreSummary && prevSpec.coreSummary.trim().length > (signals.coreIdea || '').trim().length
+        ? prevSpec.coreSummary.trim()
+        : signals.coreIdea || prevSpec.coreSummary || userMessage.trim(),
     targetUsers: prevSpec.targetUsers || 'Users & Admin',
     platforms: platformsText,
     keyModules: mergedModules.length > 0 ? mergedModules : meta.defaultModules,
