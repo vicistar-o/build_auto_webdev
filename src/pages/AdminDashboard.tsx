@@ -186,8 +186,8 @@ export function AdminDashboard() {
         text_gate_enabled: Boolean(Number(configState.text_gate_enabled)),
         admin_whatsapp: String(configState.admin_whatsapp || '2349037430356'),
         lead_engineer_name: String(configState.lead_engineer_name || 'Victor Ogazie'),
-        scoping_model: String(configState.scoping_model || 'google/gemini-3.8-flash'),
-        preview_model: String(configState.preview_model || 'google/gemini-3.8-flash'),
+        scoping_model: String(configState.scoping_model || 'google/gemini-2.5-flash-lite'),
+        preview_model: String(configState.preview_model || 'google/gemini-2.5-flash-lite'),
         ai_mode: configState.ai_mode === 'instant_only' ? 'instant_only' : 'hybrid',
         reasoning_effort: String(configState.reasoning_effort || 'medium'),
         korapay_public_key: String(configState.korapay_public_key || ''),
@@ -660,15 +660,17 @@ export function AdminDashboard() {
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Scoping AI Model (OpenRouter)</label>
                   <input
                     className="admin-input mono"
-                    value={configState.scoping_model ?? 'google/gemini-3.8-flash'}
+                    value={configState.scoping_model ?? 'google/gemini-2.5-flash-lite'}
+                    placeholder="google/gemini-2.5-flash-lite"
                     onChange={(e) => setConfigState((p) => ({ ...p, scoping_model: e.target.value }))}
                   />
                 </div>
                 <div>
-                  <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Preview / Stage-1 Model</label>
+                  <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Preview / Blueprint Model</label>
                   <input
                     className="admin-input mono"
-                    value={configState.preview_model ?? 'google/gemini-3.8-flash'}
+                    value={configState.preview_model ?? 'google/gemini-2.5-flash-lite'}
+                    placeholder="google/gemini-2.5-flash-lite"
                     onChange={(e) => setConfigState((p) => ({ ...p, preview_model: e.target.value }))}
                   />
                 </div>

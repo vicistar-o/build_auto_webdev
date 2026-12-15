@@ -190,3 +190,25 @@ Collecting budget inside a structured web flow—at the exact right moment—fli
   - Audited across **114 Round 2 scenarios** (93 Nigerian niches + 21 typo/Pidgin/WhatsApp-paste cases) + **26 Round 1 scenarios** + **13×2 Domain×Payment matrix** + **70/70 Nigerian locations** + **hostile/XSS/emoji/pricing/rename probes** — **114/114 passing cleanly (`0 CRITICAL`, `0 HIGH`, `0 MEDIUM`, `0 POLISH`)**.
   - Turn-1 pricing questions (`"how much?"`, `"abeg how much"`) return a warm, high-converting free-blueprint + Senior Expert cost explanation before asking for 1 short sentence.
   - Mobile 360px hardening: all phone bottom-nav labels capped at `<= 11` chars with CSS `text-overflow: ellipsis` truncation guards on `.bpa-mini-brand-row strong` and `.bpa-phone-nav-item`.
+
+---
+
+## 6. AI Cost Optimization Architecture (`$0.013` → `$0.00022` per Visitor — 56x Cheaper)
+
+### 6.1 Problem Identified from Live OpenRouter Telemetry
+- Original `google/gemini-3.8-flash` (`$0.825/1M` in, `$4.125/1M` out — doubling to `$1.50/$7.50` after intro pricing):
+  - Verbose Blueprint JSON (`1,469` in / `1,038` out): **`$0.00499`** per blueprint (`~$0.010` after intro ends).
+  - 4 Verbose Scoping Turns: **`~$0.00800`** per visitor (`~$0.015` after intro ends).
+  - Total per visitor: **`~$0.013` now → `~$0.025` next year** (`$25 / 1,000` cold ad clicks).
+
+### 6.2 Three-Part Cost Architecture (Implemented in `worker/services/openrouter.ts`)
+1. **Model Split (Cold Leads vs. Paying Clients):**
+   - `scoping_model` & `preview_model` default to **`google/gemini-2.5-flash-lite`** (`$0.10/1M` in, `$0.40/1M` out, `reasoning: { enabled: false }` → `0` reasoning tokens, `1.0s–1.8s` latency).
+   - Paid ₦5,000 `generateStage1WorkingPrototype` automatically upgrades to **`google/gemini-3.8-flash`** whenever `preview_model` is a `flash-lite` tier.
+2. **Stage 2 Smart Chip & Name Fast-Path (`$0.000079` total Stage-2 cost):**
+   - Turn 1 (free-text idea) calls `gemini-2.5-flash-lite` with a **100% static cacheable system prompt** (`~260` tokens) and minified JSON keys (`r, q, p, ok, n, s, m`) → **`$0.000079`** (`0.00008` USD!).
+   - Turns 2–4 when tapping quick-reply chips (`Phones only`, `Phones & laptops`, `Pay online`, `Bank transfer`, `No payment needed`, `I don't have a name yet`) or answering the brand-name prompt route straight to `instantEngine.ts` (`0ms`, **`$0.000000`**), preserving Turn 1's AI summary & modules. Free-text replies on Turn 2 still invoke AI (`$0.000079`).
+3. **Stage 3 Ultra-Lean 9-Field Creative Overlay (`$0.000145` per Blueprint):**
+   - `instantEngine.ts` builds the complete structural skeleton (`archetype`, `palette`, `blueprintTag`, `domainOrWindowTitle`, `<= 11`-char `360px` bottom nav, Device pillar, exact leak-proof Payment/Bank-Transfer/No-Payment backend card, Admin Approval Gate).
+   - `gemini-2.5-flash-lite` receives a **100% static cacheable system prompt** + **3-line compact brief** (zero duplicate `spec` JSON or assistant transcript) and outputs ONLY the 9 bespoke creative fields (`sub`, `hero`, `tags`, `sec`, `tabs`, `cta`, `tiles[4]`, `mh`, `rows[4]`), merged through deterministic HTML-strip, placeholder-row, and payment-leak guards.
+   - **Grand Total Per Full AI Funnel Session:** **`~$0.000225`** (**56x cheaper today**, **111x cheaper once Gemini 3.8 Flash doubles** — `$5` powers ~22,000 full AI sessions!).

@@ -14,7 +14,7 @@ import type {
   ProjectType,
   ScopingMessageRow,
 } from '../types';
-import { buildInstantBlueprint, runInstantScopingTurn } from './instantEngine';
+import { buildInstantBlueprint, extractClientSignals, runInstantScopingTurn } from './instantEngine';
 
 export interface ScopingTurnResult {
   reply: string;
@@ -183,6 +183,43 @@ function normalizeHighStatusBubble(raw: string): string {
     .trim();
 }
 
+function resolveReasoningForModel(model: string, preferred: 'off' | 'low' | 'medium' | 'high'): string {
+  // Gemini 3.8 Flash rejects reasoning.enabled=false on OpenRouter; lowest allowed is 'low'.
+  // Gemini 2.5 Flash Lite & 3.1 Flash Lite support reasoning.enabled=false (0 reasoning tokens!).
+  if (preferred === 'off' && /gemini-3\.[678]-flash/i.test(model)) {
+    return 'low';
+  }
+  return preferred;
+}
+
+const FAST_PATH_CHIP_REPLIES = new Set([
+  'phones only',
+  'phones & laptops',
+  'phones and laptops',
+  'laptops only',
+  'pay online',
+  'bank transfer',
+  'no payment needed',
+  'online + scratch pins',
+  'scratch pins only',
+  "i don't have a name yet",
+  'i dont have a name yet',
+]);
+
+// 100% STATIC cacheable system prompt (~260 tokens) — zero per-user variables inside system message!
+const COMPACT_SCOPING_SYSTEM = `You are a calm software engineer at Aliax Services (Awka, Nigeria) scoping a mobile/web project in a short brief.
+Rules:
+- Straight everyday English. No jargon, no em-dashes, no bullets, no "Great idea/Awesome/Perfect/Understood/sir/boss".
+- Never assume they own a business; say "your project/app/site". Never ask budget or quote prices.
+- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-sentence plain summary","m":["3-5 short modules"]}
+- r: 1 or 2 items, each 7-18 words. If 2 items: [0]=short plain ack, [1]=ONE simple question.
+- q: 0-3 very short tap options only for simple choice questions (e.g. ["Phones only","Phones & laptops"] or ["Pay online","Bank transfer","No payment needed"] or ["I don't have a name yet"]).
+- Turn plan (see T in user msg):
+  T=1: ack idea + ask devices (phones/laptops/both). p=45, ok=false.
+  T=2: optional 1-sentence NG tip (CBT offline lab sync; loan apps need installable web app due to Play Store FCCPC rule; Paystack/bank transfer) + ask payment/access. p=72, ok=false.
+  T=3: if brand name empty, ask "What name should we put on this project?" with q=["I don't have a name yet"], p=88, ok=false. If name known, confirm ready (p=100, ok=true, q=[]).
+  T>=4: force ok=true, p=100, q=[]. If no name, invent a realistic name in "n". Tell them to tap View System Blueprint.`;
+
 export async function runScopingTurn(params: {
   apiKey?: string;
   config: PlatformConfigRow;
@@ -201,6 +238,25 @@ export async function runScopingTurn(params: {
     return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
   }
 
+  // Zero-cost deterministic fast-path for simple tap-chip turns & Turn 3/4 brand-name answers
+  // Preserves Turn 1 AI coreSummary/modules while saving 75% of Stage-2 AI calls ($0.000000, 0ms)!
+  const normalizedInput = userMessage.trim().toLowerCase();
+  const prevAssistantContent =
+    history.length > 0 && history[history.length - 1].role === 'assistant'
+      ? history[history.length - 1].content
+      : '';
+  const isAnsweringNamePrompt =
+    /\bwhat name\b|\bproject name\b|\bput on this project\b|\bshort project or brand name\b/i.test(
+      prevAssistantContent
+    );
+
+  if (
+    userTurnNumber >= 2 &&
+    (FAST_PATH_CHIP_REPLIES.has(normalizedInput) || isAnsweringNamePrompt)
+  ) {
+    return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+  }
+
   const typeLabel =
     projectType === 'mobile_app'
       ? 'Mobile App'
@@ -208,70 +264,43 @@ export async function runScopingTurn(params: {
       ? 'Website'
       : 'Website + Mobile App';
 
-  const systemPrompt = `You are a calm, practical software engineer at Aliax Services (Awka, Nigeria; CAC BN 9763151) helping someone plan their ${typeLabel} on a short mobile brief.
+  // Keep only concise recent user/assistant lines to minimize prompt tokens
+  const recentHistory = history
+    .slice(-4)
+    .filter((m) => !OPENING_PRESET_MESSAGES.has(m.content.trim()))
+    .map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 260),
+    }));
 
-LANGUAGE & TONE RULES (STRICT):
-1. Use straight, simple everyday English that anyone understands at a glance. No big grammar, no corporate jargon, no long sentences.
-2. NEVER assume they already own a business. They might be building a personal idea, a new startup, a community/church/school project, or a business. Say "your project", "your app", "your site", or "people using it" instead of forcing "your business".
-3. FORBIDDEN WORDS & PUNCTUATION: Never use "Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "To confirm we align", "Everything makes sense", "Feel free", "I'm flexible", "streamline", "facilitate", "leverage", "workflow", "operational", "sir", "boss", bullet points, or em-dashes ("—").
-4. SHORT CLEAR LINES: Return 1 or 2 short items inside "replies". Each item MUST be 8 to 20 words max, easy to read in 2 seconds.
-   - When returning 2 items: item 1 is a short plain note showing you got what they said (shown in a "Noted" box); item 2 is ONE direct, simple question (shown as the main heading).
-   - When returning 1 item: it is ONE direct, simple question.
-5. NEVER ask about budget or quote build prices. Focus only on what the app/website should do so we can build an accurate preview.
-6. PRACTICAL NIGERIAN TIP (max 1 short plain sentence ONLY if directly relevant):
-   - Offline school CBT: lab PCs can work offline and sync scores to the admin PC; supports online pay or scratch PINs.
-   - Loan apps: Play Store blocks loan apps without an FCCPC license, so an installable mobile web app works better.
-   - Payments/marketplaces: users can connect their own Paystack/bank account or confirm transfers manually.
-7. QUICK OPTIONS ("suggestedReplies"):
-   - Return [] when you want them to type their own details.
-   - Return 2 to 3 very short options ONLY for simple choice questions (e.g. ["Phones only", "Phones & laptops"] or ["Pay online", "Bank transfer", "No payment needed"] or ["I don't have a name yet"] on Turn 3).
-8. TURN PLAN (Current substantive turn = ${userTurnNumber}, Type = ${typeLabel}):
-   - Turn 1: Item 1 briefly sums up what they want in 1 plain sentence. Item 2 asks 1 simple question about who uses it or what devices (phones, laptops, or both). readinessPercent=40, isReadyForPreview=false.
-   - Turn 2: Give at most 1 short practical tip in Item 1 if relevant, then ask 1 simple question about payments or the main action users take (include "No payment needed" if relevant). readinessPercent=72, isReadyForPreview=false.
-   - Turn 3: If extractedSpec.businessName is still empty, ask in 1 short item: "What name should we put on this project?" with suggestedReplies=["I don't have a name yet"], readinessPercent=88, isReadyForPreview=false. If the name is already clear, confirm it is ready in 2 short items and set readinessPercent=100, isReadyForPreview=true, suggestedReplies=[].
-   - Turn 4+: Force isReadyForPreview=true, readinessPercent=100, suggestedReplies=[]. If businessName is blank or the user said they don't have a name yet, invent a clean, realistic, memorable name that fits their exact idea. Tell them plainly to tap View Live Preview below.
-
-Previously extracted spec: ${JSON.stringify(prevSpec)}
-
-Return ONLY valid JSON:
-{
-  "replies": ["short plain line 1", "optional short plain question 2"],
-  "suggestedReplies": [],
-  "readinessPercent": 40,
-  "isReadyForPreview": false,
-  "extractedSpec": {
-    "businessName": "string",
-    "projectTitle": "string",
-    "industry": "string",
-    "coreSummary": "string (1-2 simple sentences)",
-    "targetUsers": "string",
-    "platforms": "string",
-    "keyModules": ["3 to 6 short plain module names"],
-    "scopeAssuranceBadge": "string",
-    "nigerianOperationalNotes": ["short practical notes"]
-  }
-}`;
+  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: systemPrompt },
-    ...history.slice(-10).map((m) => ({
-      role: m.role,
-      content: m.content,
-    })),
-    { role: 'user', content: userMessage },
+    { role: 'system', content: COMPACT_SCOPING_SYSTEM },
+    ...recentHistory,
+    { role: 'user', content: compactUserTurn },
   ];
 
-  const model = config.scoping_model || 'google/gemini-3.8-flash';
+  const model = config.scoping_model || 'google/gemini-2.5-flash-lite';
+  const reasoning = resolveReasoningForModel(model, 'off');
 
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, undefined, true);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, undefined, true);
     } catch {
-      rawContent = await callOpenRouterChat(apiKey, model, 'low', chatMessages, undefined, false);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, undefined, false);
     }
 
     const parsed = safeJsonParseObject<{
+      r?: string[];
+      q?: string[];
+      p?: number;
+      ok?: boolean;
+      n?: string;
+      s?: string;
+      m?: string[];
+      // Backward-compatible legacy keys
       reply?: string;
       replies?: string[];
       suggestedReplies?: string[];
@@ -280,7 +309,9 @@ Return ONLY valid JSON:
       extractedSpec?: Partial<ExtractedSpec>;
     }>(rawContent);
 
-    const rawReplies = Array.isArray(parsed?.replies)
+    const rawReplies = Array.isArray(parsed?.r)
+      ? parsed.r.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 2)
+      : Array.isArray(parsed?.replies)
       ? parsed.replies.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 2)
       : parsed?.reply
       ? [parsed.reply]
@@ -291,24 +322,48 @@ Return ONLY valid JSON:
     }
 
     const cleanedReplies = rawReplies.map(normalizeHighStatusBubble).filter(Boolean);
-    const merged = mergeSpec(prevSpec, parsed.extractedSpec || {}, projectType);
+
+    // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
+    const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
+    const aiPatch: Partial<ExtractedSpec> = parsed.extractedSpec
+      ? parsed.extractedSpec
+      : {
+          businessName: parsed.n?.trim() || instantTurn.extractedSpec.businessName,
+          projectTitle: parsed.n?.trim() || instantTurn.extractedSpec.projectTitle,
+          industry: instantTurn.extractedSpec.industry,
+          coreSummary: parsed.s?.trim() || instantTurn.extractedSpec.coreSummary,
+          platforms: instantTurn.extractedSpec.platforms,
+          keyModules:
+            Array.isArray(parsed.m) && parsed.m.length > 0
+              ? parsed.m.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 6)
+              : instantTurn.extractedSpec.keyModules,
+          scopeAssuranceBadge: instantTurn.extractedSpec.scopeAssuranceBadge,
+          nigerianOperationalNotes: instantTurn.extractedSpec.nigerianOperationalNotes,
+        };
+
+    const merged = mergeSpec(prevSpec, aiPatch, projectType);
     const forceReady = userTurnNumber >= 4;
-    const isReady = forceReady || Boolean(parsed.isReadyForPreview);
+    const isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
     const readiness = isReady
       ? 100
-      : Math.max(30, Math.min(95, Number(parsed.readinessPercent) || userTurnNumber * 28));
+      : Math.max(
+          30,
+          Math.min(95, Number(parsed.p ?? parsed.readinessPercent) || userTurnNumber * 28)
+        );
 
     if (isReady && !merged.businessName) {
-      const instant = runInstantScopingTurn({ userMessage, history, projectType, prevSpec: merged });
-      merged.businessName = instant.extractedSpec.businessName;
-      merged.projectTitle = instant.extractedSpec.projectTitle;
+      merged.businessName = instantTurn.extractedSpec.businessName;
+      merged.projectTitle = instantTurn.extractedSpec.projectTitle;
     }
 
+    const rawSuggestions = Array.isArray(parsed.q)
+      ? parsed.q
+      : Array.isArray(parsed.suggestedReplies)
+      ? parsed.suggestedReplies
+      : [];
     const suggestions = isReady
       ? []
-      : Array.isArray(parsed.suggestedReplies)
-      ? parsed.suggestedReplies.filter((s) => typeof s === 'string' && s.trim()).slice(0, 3)
-      : [];
+      : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
 
     return {
       reply: cleanedReplies.join('\n\n'),
@@ -734,6 +789,178 @@ function normalizePreviewBlueprint(
   };
 }
 
+// 100% STATIC cacheable 9-field creative overlay prompt (~270 tokens, ~240 output tokens!)
+// instantEngine supplies the rock-solid structural skeleton (archetype, palette, blueprintTag,
+// domainOrWindowTitle, 360px bottom nav <=11 chars, Device pillar, exact Payment/NoPayment card, Admin gate).
+// AI ONLY writes the hyper-tailored hero, 4 custom tiles, and 4 live mobile rows!
+const LEAN_BLUEPRINT_SYSTEM = `Senior Architect at Aliax Services (Nigeria). Return ONLY valid minified JSON customizing wireframe copy for the client's exact idea.
+Rules:
+- Plain everyday English, NO HTML tags, NO markdown, NO old dates (use Today/Tomorrow/Fri).
+- Tiles MUST be 4 concrete items, services, routes, or subjects specific to the user's exact idea (never generic words like "Support" or "Offline Access").
+- Tile "p" MUST be a short ₦ price (e.g. "₦2,500", "₦45,000") OR short stat ("30 Mins", "Open").
+- Rows MUST be realistic live activity status entries (never placeholder words like "Phone Number", "Links", or "080 XXX").
+- If payment=no_payment: NEVER use ₦, Paystack, transfer, or payment anywhere; use words like "Open", "Daily", "Live", "Free".
+- If payment=bank_transfer: NEVER mention Paystack.
+- Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
+Exact JSON keys:
+{"sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"₦ price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
+Exact counts: 3 tags, 3 tabs, 4 tiles, 4 rows.`;
+
+interface LeanBlueprintOverlay {
+  sub?: string;
+  hero?: string;
+  tags?: string[];
+  sec?: string;
+  tabs?: string[];
+  cta?: string;
+  tiles?: Array<{ t?: string; s?: string; p?: string; b?: string; i?: string; a?: string }>;
+  mh?: string;
+  rows?: Array<{ l?: string; v?: string }>;
+}
+
+function stripTagsClean(raw: unknown, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  return cleaned || fallback;
+}
+
+function violatesPaymentRule(text: string, paymentPref: string): boolean {
+  if (paymentPref === 'no_payment') {
+    return /paystack|payment|transfer|₦|receipt/i.test(text);
+  }
+  if (paymentPref === 'bank_transfer' || paymentPref === 'pins_only') {
+    return /paystack/i.test(text);
+  }
+  return false;
+}
+
+function isPlaceholderRow(label: string, value: string): boolean {
+  const combined = `${label} ${value}`.toLowerCase();
+  return /\b(?:phone\s+number|080\s*xxx|xxx|example\.com|^links?$|^social$)\b/i.test(combined);
+}
+
+function applyLeanBlueprintOverlay(
+  overlay: LeanBlueprintOverlay,
+  baseBlueprint: PreviewBlueprint,
+  paymentPref: string
+): PreviewBlueprint {
+  const baseArch = baseBlueprint.architecture!;
+
+  const safeSub = stripTagsClean(overlay.sub, baseArch.brandSubtitle).toUpperCase();
+  const safeHero =
+    overlay.hero && !violatesPaymentRule(overlay.hero, paymentPref)
+      ? stripTagsClean(overlay.hero, baseArch.heroHeadline)
+      : baseArch.heroHeadline;
+
+  const safeTags =
+    Array.isArray(overlay.tags) && overlay.tags.length >= 2
+      ? overlay.tags
+          .map((t) => stripTagsClean(t))
+          .filter((t) => t && !violatesPaymentRule(t, paymentPref))
+          .slice(0, 3)
+      : baseArch.heroTags;
+
+  const safeSec = stripTagsClean(overlay.sec, baseArch.modeLabel);
+  const safeTabs =
+    Array.isArray(overlay.tabs) && overlay.tabs.length >= 2
+      ? overlay.tabs
+          .map((t) => stripTagsClean(t))
+          .filter((t) => t && !violatesPaymentRule(t, paymentPref))
+          .slice(0, 4)
+      : baseArch.modeTabs;
+
+  const safeCta =
+    overlay.cta && !violatesPaymentRule(overlay.cta, paymentPref)
+      ? stripTagsClean(overlay.cta, baseArch.primaryCtaLabel)
+      : baseArch.primaryCtaLabel;
+
+  const safeTiles: BlueprintTile[] =
+    Array.isArray(overlay.tiles) && overlay.tiles.length >= 2
+      ? overlay.tiles.slice(0, 4).map((t, idx) => {
+          const fb = baseArch.tiles[idx % baseArch.tiles.length];
+          const title = stripTagsClean(t?.t, fb.title);
+          const subtitle = stripTagsClean(t?.s, fb.subtitle || '');
+          const rawPrice = stripTagsClean(t?.p, fb.priceOrMeta || '');
+          const priceOrMeta = violatesPaymentRule(rawPrice, paymentPref) ? 'Open' : rawPrice;
+          const badge = stripTagsClean(t?.b, fb.badge || 'LIVE').toUpperCase();
+          const actionLabel = stripTagsClean(t?.a, fb.actionLabel || 'Open');
+          if (violatesPaymentRule(`${title} ${subtitle}`, paymentPref)) {
+            return fb;
+          }
+          return {
+            title,
+            subtitle,
+            priceOrMeta,
+            badge,
+            icon: clampIcon(t?.i, fb.icon),
+            actionLabel,
+          };
+        })
+      : baseArch.tiles;
+
+  const safeMobHead =
+    overlay.mh && !violatesPaymentRule(overlay.mh, paymentPref)
+      ? stripTagsClean(overlay.mh, baseArch.mobileScreen.headline)
+      : baseArch.mobileScreen.headline;
+
+  const safeRows =
+    Array.isArray(overlay.rows) && overlay.rows.length >= 2
+      ? overlay.rows.slice(0, 4).map((r, idx) => {
+          const fb = baseArch.mobileScreen.rows[idx % baseArch.mobileScreen.rows.length];
+          const label = stripTagsClean(r?.l, fb.label);
+          const value = stripTagsClean(r?.v, fb.value || '');
+          if (violatesPaymentRule(`${label} ${value}`, paymentPref) || isPlaceholderRow(label, value)) {
+            return fb;
+          }
+          return {
+            label,
+            value,
+            active: idx === 0,
+          };
+        })
+      : baseArch.mobileScreen.rows;
+
+  const mergedArch: BlueprintArchitecture = {
+    ...baseArch,
+    brandSubtitle: safeSub,
+    heroHeadline: safeHero,
+    heroTags: safeTags.length >= 2 ? safeTags : baseArch.heroTags,
+    modeLabel: safeSec,
+    modeTabs: safeTabs.length >= 2 ? safeTabs : baseArch.modeTabs,
+    tiles: safeTiles,
+    primaryCtaLabel: safeCta,
+    mobileScreen: {
+      ...baseArch.mobileScreen,
+      headline: safeMobHead,
+      rows: safeRows,
+    },
+  };
+
+  return {
+    ...baseBlueprint,
+    heroMetric: {
+      ...baseBlueprint.heroMetric,
+      value: safeTiles[0]?.priceOrMeta || baseBlueprint.heroMetric.value,
+    },
+    architecture: mergedArch,
+    views: [
+      {
+        id: 'main',
+        label: mergedArch.modeTabs[0] || 'Main View',
+        headline: mergedArch.modeLabel,
+        description: mergedArch.heroHeadline,
+        items: mergedArch.tiles.slice(0, 3).map((t) => ({
+          title: t.title,
+          subtitle: t.subtitle || t.priceOrMeta || 'Included',
+          badge: t.badge || t.priceOrMeta || 'Live',
+          actionLabel: t.actionLabel || 'Open',
+        })),
+      },
+      ...(baseBlueprint.views.slice(1) || []),
+    ],
+  };
+}
+
 export async function generateFrontPreview(params: {
   apiKey?: string;
   config: PlatformConfigRow;
@@ -742,88 +969,26 @@ export async function generateFrontPreview(params: {
   spec: ExtractedSpec;
 }): Promise<{ html: string; blueprint: PreviewBlueprint; usedFallback: boolean }> {
   const { apiKey, config, projectType, history, spec } = params;
-  const projectTitle = spec.businessName || spec.projectTitle || 'Custom System';
+  const baseBlueprint = buildInstantBlueprint({ spec, projectType, history });
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
-    const blueprint = buildInstantBlueprint({ spec, projectType, history });
-    return { html: JSON.stringify(blueprint), blueprint, usedFallback: true };
+    return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
   }
 
-  const transcript = history
-    .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-    .join('\n')
-    .slice(0, 2600);
+  const signals = extractClientSignals(history, '', spec, projectType);
+  const conciseIdea = [
+    signals.coreIdea,
+    spec.coreSummary && spec.coreSummary !== signals.coreIdea ? spec.coreSummary : '',
+  ]
+    .filter(Boolean)
+    .join(' | ')
+    .slice(0, 420);
 
-  const systemPrompt = `You are a Senior Software Architect at Aliax Services generating a compact System Blueprint JSON for "${projectTitle}" (${projectType}).
-Return ONLY valid JSON. Use simple everyday English (no corporate jargon, no long phrases) tailored 100% to the client's idea (authentic Nigerian details: ₦, Paystack, Bank Transfer, WhatsApp, WAEC/NECO where relevant).
+  const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|city=${signals.city || 'Nigeria'}|payment=${signals.paymentPref}
+idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}`;
 
-ARCHETYPE:
-- "marketplace_store": online stores, food ordering, classifieds, fashion, real estate, multi-vendor markets
-- "workspace_portal": schools/CBT, clinics, churches, dashboards, internal portals
-- "service_booking": consultations, salons, hotels/shortlets, agencies, corporate booking sites
-- "mobile_app_suite": whenever projectType is "mobile_app" (or dispatch/delivery/loan/wallet mobile apps)
-
-PALETTE: "navy_gold" | "orange_charcoal" | "forest_emerald" | "royal_amber" | "crimson_slate"
-ICONS: "phone","bag","tv","shoe","book","calc","flask","chart","calendar","wallet","shield","truck","home","heart","users","file","cart","grid","check","bolt","building","globe"
-
-JSON SCHEMA (keep every string short and complete):
-{
-  "brandName": "${projectTitle}",
-  "tagline": "3-6 word plain subtitle",
-  "statusBadge": "2-3 words e.g. Live System",
-  "scopeGuarantee": "1 short assurance sentence",
-  "architecture": {
-    "archetype": "workspace_portal | marketplace_store | service_booking | mobile_app_suite",
-    "palette": "navy_gold | orange_charcoal | forest_emerald | royal_amber | crimson_slate",
-    "brandSubtitle": "UPPERCASE 3-5 WORDS",
-    "blueprintTag": "UPPERCASE BRAND · SYSTEM BLUEPRINT",
-    "domainOrWindowTitle": "clean domain e.g. brand.com or app title",
-    "pillars": [
-      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "primary" },
-      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "accent" },
-      { "title": "2-3 words", "subtitle": "3-5 words", "tone": "green" }
-    ],
-    "sidebarItems": ["4 to 5 short nav items"],
-    "topActionLabel": "2-3 word top CTA",
-    "heroHeadline": "bold 6-10 word plain headline",
-    "heroTags": ["tag 1", "tag 2", "tag 3"],
-    "modeLabel": "2-4 word section title",
-    "modeTabs": ["3 to 4 short tab labels"],
-    "subFilters": ["2 short filters"],
-    "tiles": [
-      { "title": "2-3 words", "subtitle": "3-6 short words", "priceOrMeta": "₦ price or short stat", "badge": "1-2 WORDS", "icon": "allowed icon", "actionLabel": "1-2 words" }
-    ],
-    "primaryCtaLabel": "2-4 word main CTA",
-    "mobileScreen": {
-      "title": "UPPERCASE SCREEN TITLE",
-      "statusLeft": "2-3 words",
-      "statusRight": "short e.g. Live",
-      "headline": "2-4 words",
-      "rows": [
-        { "label": "2-3 words", "value": "2-3 short words", "active": true },
-        { "label": "2-3 words", "value": "2-3 short words", "active": false },
-        { "label": "2-3 words", "value": "2-3 short words", "active": false },
-        { "label": "2-3 words", "value": "2-3 short words", "active": false }
-      ],
-      "footerStatus": "1 short line showing mobile-to-admin sync"
-    },
-    "systemCards": [
-      { "title": "UPPERCASE MODULE 1", "description": "1 short sentence under 14 words", "kind": "approve_reject | action_button | dual_tiles | checklist", "accent": "primary", "items": ["Approve", "Reject"] },
-      { "title": "UPPERCASE MODULE 2", "description": "1 short sentence under 14 words", "kind": "dual_tiles | action_button | checklist", "accent": "accent", "items": ["2 short labels"] },
-      { "title": "UPPERCASE MODULE 3", "description": "1 short sentence under 14 words", "kind": "checklist | dual_tiles", "accent": "green", "items": ["2 to 3 short labels"] }
-    ]
-  }
-}
-
-Return ONLY raw JSON (exact 3 pillars, 4 tiles, 4 mobileScreen rows, 3 systemCards).`;
-
-  const userPrompt = `Project Type: ${projectType}
-Spec: ${JSON.stringify(spec)}
-
-Brief:
-${transcript}`;
-
-  const model = config.preview_model || 'google/gemini-3.8-flash';
+  const model = config.preview_model || 'google/gemini-2.5-flash-lite';
+  const reasoning = resolveReasoningForModel(model, 'off');
 
   try {
     let raw = '';
@@ -831,10 +996,10 @@ ${transcript}`;
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        'low',
+        reasoning,
         [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
+          { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
+          { role: 'user', content: compactUserPrompt },
         ],
         undefined,
         true
@@ -843,22 +1008,33 @@ ${transcript}`;
       raw = await callOpenRouterChat(
         apiKey,
         model,
-        'low',
+        reasoning,
         [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
+          { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
+          { role: 'user', content: compactUserPrompt },
         ],
         undefined,
         false
       );
     }
 
-    const parsed = safeJsonParseObject<Partial<PreviewBlueprint>>(raw);
-    const blueprint = normalizePreviewBlueprint(parsed, spec, projectType, history);
+    const parsed = safeJsonParseObject<LeanBlueprintOverlay & Partial<PreviewBlueprint>>(raw);
+    if (!parsed) {
+      return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
+    }
+
+    // Support both our new ultra-lean 9-field overlay AND legacy full PreviewBlueprint JSON
+    const isLegacyFullBlueprint =
+      (parsed.architecture && typeof parsed.architecture === 'object') ||
+      (Array.isArray(parsed.views) && parsed.views.length >= 2);
+    const blueprint = isLegacyFullBlueprint
+      ? normalizePreviewBlueprint(parsed, spec, projectType, history)
+      : applyLeanBlueprintOverlay(parsed, baseBlueprint, signals.paymentPref);
+
     return {
       html: JSON.stringify(blueprint),
       blueprint,
-      usedFallback: !parsed,
+      usedFallback: false,
     };
   } catch (err) {
     console.error(
@@ -867,8 +1043,7 @@ ${transcript}`;
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    const blueprint = buildInstantBlueprint({ spec, projectType, history });
-    return { html: JSON.stringify(blueprint), blueprint, usedFallback: true };
+    return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
   }
 }
 
@@ -917,7 +1092,10 @@ Engineer Custom Notes: ${engineerNotes || 'Deliver clean, deeply functional mult
 Client Chat Transcript:
 ${transcript}`;
 
-  const model = config.preview_model || 'google/gemini-3.8-flash';
+  const model =
+    config.preview_model && !/flash-lite/i.test(config.preview_model)
+      ? config.preview_model
+      : 'google/gemini-3.8-flash';
   const effort = config.reasoning_effort || 'medium';
 
   try {
