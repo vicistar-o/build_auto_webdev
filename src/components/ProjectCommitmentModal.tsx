@@ -1102,7 +1102,11 @@ function ProjectCommitmentModalInner({
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="commitment-portal anim-fade-in">
+    <div
+      className={`commitment-portal anim-fade-in ${
+        exitView === 'none' && currentStep === 'final_commitment' ? 'is-final-portal' : ''
+      }`}
+    >
       {/* Self-healing WebView audio element */}
       <audio
         ref={audioRef}
@@ -1228,7 +1232,11 @@ function ProjectCommitmentModalInner({
             </div>
           )}
 
-          <div className="stage4-card-inner">
+          <div
+            className={`stage4-card-inner ${
+              exitView === 'none' && currentStep === 'final_commitment' ? 'is-final-step' : ''
+            }`}
+          >
             {/* EXIT VIEW 1: HAVE A QUESTION BEFORE STARTING? */}
             {exitView === 'exit_prompt' && (
               <div className="anim-fade-in stage4-exit-center">
@@ -1388,16 +1396,18 @@ function ProjectCommitmentModalInner({
             {/* NORMAL 6-BEAT FLOW */}
             {exitView === 'none' && (
               <>
-                {currentStep !== 'workspace_verifying' && triggeredFeature && (
-                  <div className="context-banner">
-                    <Lock size={13} />
-                    <span>
-                      {triggeredFeature.toLowerCase() === 'proceed to development'
-                        ? `Project File · ${projectTitle || session.referenceCode}`
-                        : `Project setup: ${triggeredFeature}`}
-                    </span>
-                  </div>
-                )}
+                {currentStep !== 'workspace_verifying' &&
+                  currentStep !== 'final_commitment' &&
+                  triggeredFeature && (
+                    <div className="context-banner">
+                      <Lock size={13} />
+                      <span>
+                        {triggeredFeature.toLowerCase() === 'proceed to development'
+                          ? `Project File · ${projectTitle || session.referenceCode}`
+                          : `Project setup: ${triggeredFeature}`}
+                      </span>
+                    </div>
+                  )}
 
                 {/* BEAT 1: OWNERSHIP & DELIVERY MODE (15%) */}
                 {currentStep === 'ownership_setup' && (
@@ -1888,32 +1898,56 @@ function ProjectCommitmentModalInner({
                   </div>
                 )}
 
-                {/* BEAT 6: FINAL COMMITMENT (100%) */}
+                {/* BEAT 6: FINAL COMMITMENT (100% — ZERO-SCROLL MOBILE LAYOUT) */}
                 {currentStep === 'final_commitment' && (
-                  <div className="anim-fade-in">
-                    <h1 className="modal-h1">Review &amp; start your project</h1>
+                  <div className="anim-fade-in stage4-final-wrap">
+                    <h1 className="modal-h1 stage4-final-h1">Review &amp; start your project</h1>
 
-                    {/* Always-Available Light Studio Voice Note Card */}
+                    {/* Entirely Tappable Voice Note Card */}
                     {config.audioEnabled && (
-                      <div className={`audio-card ${audioHighlight ? 'highlight' : ''}`}>
+                      <div
+                        id="audio-card-tap-target"
+                        role="button"
+                        tabIndex={0}
+                        className={`audio-card audio-card-tappable ${
+                          audioHighlight ? 'highlight' : ''
+                        } ${isPlayingAudio ? 'playing' : ''}`}
+                        onClick={handleToggleAudio}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleToggleAudio();
+                          }
+                        }}
+                        aria-label={
+                          isPlayingAudio
+                            ? 'Pause voice note'
+                            : 'Tap here to play voice note'
+                        }
+                      >
                         <button
                           id="toggle-explainer-audio-btn"
                           type="button"
                           className="audio-play-btn"
-                          onClick={handleToggleAudio}
-                          aria-label={
-                            isPlayingAudio
-                              ? 'Pause Voice Note from Aliax Engineering Desk'
-                              : 'Play Voice Note from Aliax Engineering Desk'
-                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleAudio();
+                          }}
+                          aria-label={isPlayingAudio ? 'Pause voice note' : 'Play voice note'}
                         >
-                          {isPlayingAudio ? <Pause size={19} /> : <Play size={19} />}
+                          {isPlayingAudio ? <Pause size={18} /> : <Play size={18} />}
                         </button>
 
                         <div className="audio-meta-col">
                           <div className="audio-label-row">
                             <Volume2 size={14} className="audio-vol-icon" />
-                            <span>Voice Note · Aliax Engineering Desk</span>
+                            <span>
+                              {isPlayingAudio
+                                ? 'Playing voice note...'
+                                : audioQualified
+                                ? 'Voice note heard'
+                                : 'Tap here to listen'}
+                            </span>
                             {audioQualified && (
                               <span className="audio-done-pill">
                                 <Check size={11} strokeWidth={3} />
@@ -1922,7 +1956,10 @@ function ProjectCommitmentModalInner({
                             )}
                           </div>
 
-                          <div className="audio-track-wrap">
+                          <div
+                            className="audio-track-wrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div
                               className="audio-track-fill"
                               style={{ width: `${audioProgressPct}%` }}
@@ -1935,8 +1972,13 @@ function ProjectCommitmentModalInner({
                               max={audioDuration || 28}
                               step={0.1}
                               value={Math.min(audioCurrentTime, audioDuration || 28)}
-                              onPointerDown={() => setIsScrubbing(true)}
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                setIsScrubbing(true);
+                              }}
                               onPointerUp={(e) => {
+                                e.stopPropagation();
                                 setIsScrubbing(false);
                                 const val = parseFloat((e.target as HTMLInputElement).value);
                                 safelyApplyTime(val);
@@ -1950,6 +1992,7 @@ function ProjectCommitmentModalInner({
                                 }
                               }}
                               onChange={(e) => {
+                                e.stopPropagation();
                                 const val = parseFloat(e.target.value);
                                 setIsScrubbing(true);
                                 setAudioCurrentTime(val);
@@ -1971,8 +2014,15 @@ function ProjectCommitmentModalInner({
                       <p className="audio-nudge-msg">{audioNudgeText}</p>
                     )}
 
-                    {/* Unified Green-Outlined Project File & Senior Engineer Assurance Card (Zero Price on Screen) */}
+                    {/* Sealed Green-Outlined Project File Dossier Card */}
                     <div className="receipt-summary-card receipt-summary-card-featured">
+                      <div className="receipt-card-header">
+                        <Lock size={13} />
+                        <span className="receipt-card-header-title">
+                          Project File · {projectTitle || session.referenceCode}
+                        </span>
+                      </div>
+
                       <div className="receipt-rows-block">
                         <div className="receipt-row">
                           <span>Owner</span>
@@ -2004,31 +2054,32 @@ function ProjectCommitmentModalInner({
                         )}
                       </div>
 
-                      <div className="receipt-card-divider" />
-
-                      <ul className="anchor-guarantees">
-                        <li>
-                          <CheckCircle2 size={15} />
-                          <span>Senior Engineer reviews your details, timeline, and budget</span>
-                        </li>
-                        <li>
-                          <CheckCircle2 size={15} />
-                          <span>
-                            Clickable sample preview sent to your WhatsApp or Email to test
-                          </span>
-                        </li>
-                        <li>
-                          <CheckCircle2 size={15} />
-                          <span>
-                            Backed by our Signed 1-Page Written Agreement ({config.companyName}, CAC{' '}
-                            {config.cacNumber})
-                          </span>
-                        </li>
-                      </ul>
+                      <div className="receipt-assurances-box">
+                        <ul className="anchor-guarantees anchor-guarantees-compact">
+                          <li>
+                            <CheckCircle2 size={14} />
+                            <span>
+                              <strong>Senior Engineer</strong> reviews your project details
+                            </span>
+                          </li>
+                          <li>
+                            <CheckCircle2 size={14} />
+                            <span>
+                              <strong>Sample preview</strong> via WhatsApp &amp; Email
+                            </span>
+                          </li>
+                          <li>
+                            <CheckCircle2 size={14} />
+                            <span>
+                              <strong>Signed 1-page agreement</strong> · {config.cacNumber}
+                            </span>
+                          </li>
+                        </ul>
+                      </div>
                     </div>
 
                     {/* Primary CTA Gate (Zero Price Mentioned on Button) */}
-                    <div style={{ marginTop: 16 }}>
+                    <div className="stage4-final-cta-wrap">
                       {!config.audioEnabled || audioQualified ? (
                         <button
                           id="final-pay-cta-btn"
@@ -2056,32 +2107,18 @@ function ProjectCommitmentModalInner({
                           className="locked-audio-cta"
                           onClick={handleLockedBottomTap}
                         >
-                          <Volume2 size={17} />
+                          <Volume2 size={16} />
                           <span>
                             {isPlayingAudio
-                              ? 'Listening to Aliax Engineering Desk...'
-                              : 'Listen to Voice Note above to continue'}
+                              ? 'Playing voice note...'
+                              : 'Listen to voice note above'}
                           </span>
                         </button>
                       )}
                     </div>
 
-                    <div className="stage4-post-cta-links">
-                      <button
-                        id="final-ask-expert-btn"
-                        type="button"
-                        className="stage4-quiet-link"
-                        onClick={() => {
-                          safePauseAudio();
-                          triggerHaptic('light');
-                          exitViewRef.current = 'need_help';
-                          setExitView('need_help');
-                        }}
-                      >
-                        Have a question first? Message our Senior Expert
-                      </button>
-
-                      {(!config.audioEnabled || audioQualified || showTransferSheet) && (
+                    {(!config.audioEnabled || audioQualified || showTransferSheet) && (
+                      <div className="stage4-post-cta-links">
                         <button
                           id="toggle-transfer-sheet-btn"
                           type="button"
@@ -2092,8 +2129,8 @@ function ProjectCommitmentModalInner({
                             ? 'Hide Direct Bank Transfer'
                             : 'Prefer Direct Bank Transfer or Receipt Upload?'}
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
                     {paymentStatusNote && (
                       <p className="stage4-status-note">{paymentStatusNote}</p>
@@ -2213,7 +2250,7 @@ function ProjectCommitmentModalInner({
       <footer className="modal-footer-security">
         <Lock size={12} />
         <span>
-          {config.companyName} ({config.cacNumber}) · 256-Bit Encrypted Korapay Checkout
+          {config.companyName} · CAC {config.cacNumber} · Private &amp; Encrypted
         </span>
       </footer>
     </div>,
