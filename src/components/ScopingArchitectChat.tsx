@@ -20,7 +20,9 @@ interface ScopingArchitectChatProps {
   config: PublicPlatformConfig;
   messages: ScopingMessageDTO[];
   sending: boolean;
+  returnedFromBlueprint?: boolean;
   onSendMessage: (text: string) => Promise<void> | void;
+  onUpdateBlueprint?: (changeNote: string) => Promise<void> | void;
   onGeneratePreview: () => void;
   onBackToPresets: () => void;
 }
@@ -141,18 +143,37 @@ export function ScopingArchitectChat({
   config,
   messages,
   sending,
+  returnedFromBlueprint = false,
   onSendMessage,
+  onUpdateBlueprint,
   onGeneratePreview,
   onBackToPresets,
 }: ScopingArchitectChatProps) {
   const [inputText, setInputText] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [showAddDetail, setShowAddDetail] = useState(false);
+  const [showAddDetail, setShowAddDetail] = useState(Boolean(returnedFromBlueprint && session.hasPreview));
   const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const canLiveUpdateBlueprint = Boolean(
+    session.hasPreview &&
+      config.aiUpdatesAvailable !== false &&
+      session.previewGenerationCount < 2
+  );
+
+  // When returning from the Blueprint via Back button, open straight into the update composer
+  useEffect(() => {
+    if (returnedFromBlueprint && session.hasPreview) {
+      const t = window.setTimeout(() => {
+        setShowAddDetail(true);
+        setExpertNoteSaved(false);
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+  }, [returnedFromBlueprint, session.hasPreview]);
 
   // Cycle reviewing copy smoothly while desk processes the answer
   useEffect(() => {
@@ -254,7 +275,11 @@ export function ScopingArchitectChat({
 
   const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
   const displayedHeadingSource = showAddDetail
-    ? 'What extra detail would you like us to include?'
+    ? session.hasPreview
+      ? canLiveUpdateBlueprint
+        ? 'What would you like to change or add?'
+        : 'Add a note for our Senior Expert'
+      : 'What extra detail would you like us to include?'
     : session.isReadyForPreview
     ? notedText || activeQuestion || 'Your project brief is ready.'
     : activeQuestion;
@@ -276,6 +301,10 @@ export function ScopingArchitectChat({
     const wasPostPreviewTweak = session.hasPreview && showAddDetail;
     setInputText('');
     setShowAddDetail(false);
+    if (wasPostPreviewTweak && canLiveUpdateBlueprint && onUpdateBlueprint) {
+      void onUpdateBlueprint(cleaned);
+      return;
+    }
     if (wasPostPreviewTweak) {
       setExpertNoteSaved(true);
     }
@@ -381,7 +410,11 @@ export function ScopingArchitectChat({
           <div className="brief-card-banner">
             <div className="brief-banner-left">
               <span className="brief-banner-kicker">
-                {session.isReadyForPreview
+                {showAddDetail && session.hasPreview
+                  ? canLiveUpdateBlueprint
+                    ? 'UPDATE BLUEPRINT'
+                    : 'NOTE FOR SENIOR EXPERT'
+                  : session.isReadyForPreview
                   ? 'BRIEF COMPLETE'
                   : sending
                   ? 'UPDATING BRIEF'
@@ -508,7 +541,9 @@ export function ScopingArchitectChat({
                   }}
                 >
                   {session.hasPreview
-                    ? 'Add a note for the Senior Expert'
+                    ? canLiveUpdateBlueprint
+                      ? 'Change color, sections, or add a feature'
+                      : 'Add a note for the Senior Expert'
                     : 'Add another detail before blueprint'}
                 </button>
               </div>
@@ -534,6 +569,13 @@ export function ScopingArchitectChat({
                   {isTurnZero && (
                     <p className="brief-question-helper brief-stagger-1">
                       Explain it in simple words — 1 or 2 sentences is enough.
+                    </p>
+                  )}
+                  {showAddDetail && session.hasPreview && (
+                    <p className="brief-question-helper brief-stagger-1">
+                      {canLiveUpdateBlueprint
+                        ? 'Want a different color, a new section, or an extra feature? Write it below and we will update your blueprint.'
+                        : 'Write any color, layout, or feature note below — a Senior Expert will include it in your build.'}
                     </p>
                   )}
                 </div>
@@ -581,12 +623,16 @@ export function ScopingArchitectChat({
                       id="chat-message-input"
                       className="brief-textarea"
                       rows={isTurnZero ? 3 : 2}
-                      placeholder={getContextualPlaceholder(
-                        session.projectType,
-                        activeQuestion,
-                        isTurnZero,
-                        false
-                      )}
+                      placeholder={
+                        showAddDetail && session.hasPreview
+                          ? 'e.g. Change color to green, remove red, or add a new feature...'
+                          : getContextualPlaceholder(
+                              session.projectType,
+                              activeQuestion,
+                              isTurnZero,
+                              false
+                            )
+                      }
                       value={inputText}
                       disabled={sending}
                       onChange={(e) => setInputText(e.target.value)}
@@ -628,7 +674,13 @@ export function ScopingArchitectChat({
                     className={`brief-submit-btn ${hasInput ? 'is-ready anim-sheen' : ''}`}
                     disabled={sending || !hasInput}
                   >
-                    <span>Continue</span>
+                    <span>
+                      {showAddDetail && session.hasPreview
+                        ? canLiveUpdateBlueprint
+                          ? 'Update Blueprint'
+                          : 'Save Note for Senior Expert'
+                        : 'Continue'}
+                    </span>
                     <ArrowRight size={18} strokeWidth={2.4} />
                   </button>
 
@@ -636,9 +688,15 @@ export function ScopingArchitectChat({
                     <button
                       type="button"
                       className="brief-secondary-link"
-                      onClick={() => setShowAddDetail(false)}
+                      onClick={() => {
+                        if (session.hasPreview) {
+                          onGeneratePreview();
+                        } else {
+                          setShowAddDetail(false);
+                        }
+                      }}
                     >
-                      Back to preview launch
+                      {session.hasPreview ? 'Return to Current Blueprint' : 'Back to preview launch'}
                     </button>
                   )}
                 </div>

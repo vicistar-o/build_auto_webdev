@@ -14,7 +14,12 @@ import type {
   ProjectType,
   ScopingMessageRow,
 } from '../types';
-import { buildInstantBlueprint, extractClientSignals, runInstantScopingTurn } from './instantEngine';
+import {
+  buildInstantBlueprint,
+  detectPreferredPalette,
+  extractClientSignals,
+  runInstantScopingTurn,
+} from './instantEngine';
 
 export interface ScopingTurnResult {
   reply: string;
@@ -251,8 +256,8 @@ export async function runScopingTurn(params: {
     );
 
   if (
-    userTurnNumber >= 2 &&
-    (FAST_PATH_CHIP_REPLIES.has(normalizedInput) || isAnsweringNamePrompt)
+    (userTurnNumber >= 2 && (FAST_PATH_CHIP_REPLIES.has(normalizedInput) || isAnsweringNamePrompt)) ||
+    (userTurnNumber >= 5 && Boolean(prevSpec.businessName))
   ) {
     return runInstantScopingTurn({ userMessage, history, projectType, prevSpec });
   }
@@ -803,10 +808,11 @@ Rules:
 - If payment=bank_transfer: NEVER mention Paystack.
 - Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
 Exact JSON keys:
-{"sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"₦ price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
-Exact counts: 3 tags, 3 tabs, 4 tiles, 4 rows.`;
+{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"₦ price or stat","b":"1-2W","i":"icon","a":"1w"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}]}
+If client_change is provided, apply every requested change (including color/palette, new features, or sections) while keeping the rest accurate. Exact counts: 3 tags, 3 tabs, 4 tiles, 4 rows.`;
 
 interface LeanBlueprintOverlay {
+  pal?: string;
   sub?: string;
   hero?: string;
   tags?: string[];
@@ -842,10 +848,14 @@ function isPlaceholderRow(label: string, value: string): boolean {
 function applyLeanBlueprintOverlay(
   overlay: LeanBlueprintOverlay,
   baseBlueprint: PreviewBlueprint,
-  paymentPref: string
+  paymentPref: string,
+  explicitPalette: BlueprintPaletteId | null
 ): PreviewBlueprint {
   const baseArch = baseBlueprint.architecture!;
 
+  const resolvedPalette =
+    explicitPalette ||
+    (overlay.pal ? clampPalette(overlay.pal, baseArch.palette) : baseArch.palette);
   const safeSub = stripTagsClean(overlay.sub, baseArch.brandSubtitle).toUpperCase();
   const safeHero =
     overlay.hero && !violatesPaymentRule(overlay.hero, paymentPref)
@@ -922,6 +932,7 @@ function applyLeanBlueprintOverlay(
 
   const mergedArch: BlueprintArchitecture = {
     ...baseArch,
+    palette: resolvedPalette,
     brandSubtitle: safeSub,
     heroHeadline: safeHero,
     heroTags: safeTags.length >= 2 ? safeTags : baseArch.heroTags,
@@ -936,8 +947,18 @@ function applyLeanBlueprintOverlay(
     },
   };
 
+  const derivedAccent: PreviewBlueprint['accentColor'] =
+    resolvedPalette === 'navy_gold' || resolvedPalette === 'royal_amber'
+      ? 'blue'
+      : resolvedPalette === 'orange_charcoal'
+      ? 'amber'
+      : resolvedPalette === 'crimson_slate'
+      ? 'rose'
+      : 'emerald';
+
   return {
     ...baseBlueprint,
+    accentColor: derivedAccent,
     heroMetric: {
       ...baseBlueprint.heroMetric,
       value: safeTiles[0]?.priceOrMeta || baseBlueprint.heroMetric.value,
@@ -967,8 +988,9 @@ export async function generateFrontPreview(params: {
   projectType: ProjectType;
   history: ScopingMessageRow[];
   spec: ExtractedSpec;
+  existingBlueprint?: PreviewBlueprint | null;
 }): Promise<{ html: string; blueprint: PreviewBlueprint; usedFallback: boolean }> {
-  const { apiKey, config, projectType, history, spec } = params;
+  const { apiKey, config, projectType, history, spec, existingBlueprint = null } = params;
   const baseBlueprint = buildInstantBlueprint({ spec, projectType, history });
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
@@ -976,16 +998,31 @@ export async function generateFrontPreview(params: {
   }
 
   const signals = extractClientSignals(history, '', spec, projectType);
+  const currentPal = existingBlueprint?.architecture?.palette || baseBlueprint.architecture?.palette || 'forest_emerald';
+  const explicitPalette = detectPreferredPalette(history, currentPal);
+
   const conciseIdea = [
     signals.coreIdea,
     spec.coreSummary && spec.coreSummary !== signals.coreIdea ? spec.coreSummary : '',
   ]
     .filter(Boolean)
     .join(' | ')
-    .slice(0, 420);
+    .slice(0, 360);
+
+  // Ultra-lean incremental context when updating an existing blueprint (~55 tokens, zero prompt bloat!)
+  const latestUserNote = [...history]
+    .reverse()
+    .find((m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim()))
+    ?.content.trim()
+    .slice(0, 240);
+
+  const updateLines =
+    existingBlueprint?.architecture && latestUserNote
+      ? `\ncurrent: pal=${existingBlueprint.architecture.palette}|hero="${existingBlueprint.architecture.heroHeadline.slice(0, 70)}"|tiles=${existingBlueprint.architecture.tiles.map((t) => t.title).join(', ')}\nclient_change: ${latestUserNote}`
+      : '';
 
   const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|city=${signals.city || 'Nigeria'}|payment=${signals.paymentPref}
-idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}`;
+idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${updateLines}`;
 
   const model = config.preview_model || 'google/gemini-2.5-flash-lite';
   const reasoning = resolveReasoningForModel(model, 'off');
@@ -1029,7 +1066,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}`;
       (Array.isArray(parsed.views) && parsed.views.length >= 2);
     const blueprint = isLegacyFullBlueprint
       ? normalizePreviewBlueprint(parsed, spec, projectType, history)
-      : applyLeanBlueprintOverlay(parsed, baseBlueprint, signals.paymentPref);
+      : applyLeanBlueprintOverlay(parsed, baseBlueprint, signals.paymentPref, explicitPalette);
 
     return {
       html: JSON.stringify(blueprint),

@@ -157,6 +157,7 @@ export interface PublicPlatformConfig {
   cacNumber: string;
   korapayPublicKey: string;
   hasLiveKorapayKey: boolean;
+  aiUpdatesAvailable?: boolean;
   fallbackBankName: string;
   fallbackAccountNumber: string;
   fallbackAccountName: string;

@@ -4,6 +4,7 @@ import {
   getPlatformConfig,
   getSessionMessages,
   parseExtractedSpec,
+  parsePreviewBlueprint,
   serializeSessionForClient,
   toPublicConfig,
 } from './db';
@@ -346,6 +347,18 @@ export default {
         }
 
         const config = await getPlatformConfig(env.DB);
+        const existingBlueprint = parsePreviewBlueprint(session.preview_html);
+
+        // Allow redo/regeneration ONLY when live AI is enabled (never in offline/fallback-only mode)
+        const aiRedoEnabled = config.ai_mode !== 'instant_only' && Boolean(env.OPENROUTER_API_KEY?.trim());
+        if (session.preview_html && body.forceRegenerate && !aiRedoEnabled) {
+          return jsonResponse({
+            session: serializeSessionForClient(session),
+            reusedExisting: true,
+            usedFallback: true,
+          });
+        }
+
         const history = await getSessionMessages(env.DB, session.id);
         const spec = parseExtractedSpec(session.extracted_spec_json);
 
@@ -355,6 +368,7 @@ export default {
           projectType: session.project_type,
           history,
           spec,
+          existingBlueprint,
         });
 
         await env.DB.prepare(

@@ -7,18 +7,34 @@ import {
   FileCheck2,
   Globe,
   Layers,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
+  X,
 } from 'lucide-react';
-import type { ProjectType, PublicPlatformConfig, SavedStep4Progress } from '../types';
+import type {
+  ProjectSessionDTO,
+  ProjectType,
+  PublicPlatformConfig,
+  SavedStep4Progress,
+} from '../types';
 
 interface PresetEntryStageProps {
   config: PublicPlatformConfig;
   loading?: boolean;
   savedStep4: SavedStep4Progress | null;
+  activeSession?: ProjectSessionDTO | null;
   onSelectPreset: (projectType: ProjectType) => void;
+  onContinueActiveProject?: () => void;
+  onClearAndStartFresh?: (projectType: ProjectType) => void;
   onResumeSavedStep4: () => void;
   onDismissSavedStep4: () => void;
+}
+
+function getFriendlyProjectType(projectType: ProjectType): string {
+  if (projectType === 'mobile_app') return 'Mobile App';
+  if (projectType === 'website') return 'Website';
+  return 'Website + Mobile App';
 }
 
 const TYPEWRITER_PHRASES = [
@@ -33,7 +49,10 @@ export function PresetEntryStage({
   config,
   loading = false,
   savedStep4,
+  activeSession = null,
   onSelectPreset,
+  onContinueActiveProject,
+  onClearAndStartFresh,
   onResumeSavedStep4,
   onDismissSavedStep4,
 }: PresetEntryStageProps) {
@@ -42,6 +61,7 @@ export function PresetEntryStage({
   const [phraseIndex, setPhraseIndex] = useState(0);
   const [typedText, setTypedText] = useState(TYPEWRITER_PHRASES[0]);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [pendingSwitchType, setPendingSwitchType] = useState<ProjectType | null>(null);
 
   // Expandable 1-page agreement summary inside the Certification Card
   const [agreementOpen, setAgreementOpen] = useState(false);
@@ -110,6 +130,24 @@ export function PresetEntryStage({
     setAgreementOpen(true);
     certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const handlePresetTap = (projectType: ProjectType) => {
+    if (activeSession && onContinueActiveProject && onClearAndStartFresh) {
+      setPendingSwitchType(projectType);
+      return;
+    }
+    onSelectPreset(projectType);
+  };
+
+  const existingProjectName =
+    activeSession?.extractedSpec?.businessName?.trim() ||
+    (activeSession?.projectTitle &&
+    !/^Custom (Mobile App|Business Website)|^Website & Mobile App Platform$/i.test(activeSession.projectTitle)
+      ? activeSession.projectTitle.trim()
+      : '');
+  const existingTypeLabel = activeSession ? getFriendlyProjectType(activeSession.projectType) : '';
+  const requestedTypeLabel = pendingSwitchType ? getFriendlyProjectType(pendingSwitchType) : '';
+  const isSameProjectType = Boolean(activeSession && pendingSwitchType === activeSession.projectType);
 
   return (
     <main className="entry-screen anim-stage-enter">
@@ -212,7 +250,7 @@ export function PresetEntryStage({
             type="button"
             className="entry-option-btn entry-option-btn-primary anim-sheen"
             disabled={loading}
-            onClick={() => onSelectPreset('mobile_app')}
+            onClick={() => handlePresetTap('mobile_app')}
           >
             <div className="entry-option-left">
               <div className="entry-option-icon">
@@ -231,7 +269,7 @@ export function PresetEntryStage({
             type="button"
             className="entry-option-btn"
             disabled={loading}
-            onClick={() => onSelectPreset('website')}
+            onClick={() => handlePresetTap('website')}
           >
             <div className="entry-option-left">
               <div className="entry-option-icon">
@@ -250,7 +288,7 @@ export function PresetEntryStage({
             type="button"
             className="entry-option-btn"
             disabled={loading}
-            onClick={() => onSelectPreset('both')}
+            onClick={() => handlePresetTap('both')}
           >
             <div className="entry-option-left">
               <div className="entry-option-icon">
@@ -367,6 +405,92 @@ export function PresetEntryStage({
       <footer className="entry-footer-note">
         aliax.xyz · {config.companyName} · CAC Reg: {config.cacNumber}
       </footer>
+
+      {/* Active Project Switcher Modal (Continue Existing vs. Clear & Start Fresh) */}
+      {pendingSwitchType && activeSession && (
+        <div
+          className="entry-switch-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="entry-switch-title"
+          onClick={() => setPendingSwitchType(null)}
+        >
+          <div
+            className="entry-switch-card anim-step-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="entry-switch-banner">
+              <div>
+                <span className="entry-switch-kicker">
+                  {isSameProjectType ? 'ACTIVE PROJECT FOUND' : 'OPEN PROJECT FOUND'}
+                </span>
+                <div className="entry-switch-existing-label">
+                  {existingProjectName
+                    ? `${existingProjectName} · ${existingTypeLabel}`
+                    : `${existingTypeLabel} Brief`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="entry-switch-close"
+                aria-label="Close dialog"
+                onClick={() => setPendingSwitchType(null)}
+              >
+                <X size={16} strokeWidth={2.4} />
+              </button>
+            </div>
+
+            <div className="entry-switch-body">
+              <h2 id="entry-switch-title" className="entry-switch-title">
+                {isSameProjectType
+                  ? existingProjectName
+                    ? `Continue with ${existingProjectName}?`
+                    : `Continue your ${existingTypeLabel} project?`
+                  : `You already have a ${existingTypeLabel} open`}
+              </h2>
+
+              <p className="entry-switch-desc">
+                {isSameProjectType
+                  ? `You already started this ${existingTypeLabel} project${activeSession.hasPreview ? ' and your blueprint is ready' : ''}. Would you like to continue where you stopped, or clear it and start a fresh ${requestedTypeLabel}?`
+                  : `You were working on ${existingProjectName ? `${existingProjectName} (${existingTypeLabel})` : `a ${existingTypeLabel}`}. Would you like to continue it, or clear it permanently and start fresh with a ${requestedTypeLabel}?`}
+              </p>
+
+              <div className="entry-switch-actions">
+                <button
+                  id="continue-existing-project-btn"
+                  type="button"
+                  className="entry-switch-primary anim-sheen"
+                  onClick={() => {
+                    setPendingSwitchType(null);
+                    onContinueActiveProject?.();
+                  }}
+                >
+                  <span>
+                    {existingProjectName
+                      ? `Continue ${existingProjectName}`
+                      : `Continue ${existingTypeLabel}`}
+                  </span>
+                  <ArrowRight size={17} strokeWidth={2.4} />
+                </button>
+
+                <button
+                  id="start-fresh-project-btn"
+                  type="button"
+                  className="entry-switch-secondary"
+                  onClick={() => {
+                    const nextType = pendingSwitchType;
+                    setPendingSwitchType(null);
+                    onClearAndStartFresh?.(nextType);
+                  }}
+                >
+                  <RotateCcw size={15} strokeWidth={2.3} />
+                  <span>Clear &amp; Start Fresh {requestedTypeLabel}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

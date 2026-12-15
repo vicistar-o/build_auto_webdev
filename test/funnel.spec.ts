@@ -827,6 +827,16 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       expect(prevData.session.previewBlueprint.brandName).toBe('OgaDrop');
       expect(prevData.session.previewBlueprint.architecture?.archetype).toBe('mobile_app_suite');
       expect(JSON.stringify(prevData.session.previewBlueprint)).not.toMatch(/Paystack/i);
+
+      // In instant_only (fallback) mode, forceRegenerate must NOT redo the blueprint
+      const redoInFallback = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ forceRegenerate: true }),
+      });
+      expect(redoInFallback.status).toBe(200);
+      const redoJson = (await redoInFallback.json()) as { reusedExisting?: boolean };
+      expect(redoJson.reusedExisting).toBe(true);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       await callWorker('/api/admin/config', {
@@ -838,5 +848,148 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
         body: JSON.stringify({ ai_mode: 'hybrid' }),
       });
     }
+  });
+
+  it('applies color changes and incremental context on live AI blueprint update', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Ferry' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let capturedUpdatePrompt = '';
+    let bpCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.startsWith('https://openrouter.ai/')) {
+        const body = JSON.parse(String(init?.body || '{}')) as {
+          messages?: Array<{ role: string; content: string }>;
+        };
+        const userText = body.messages?.[body.messages.length - 1]?.content || '';
+        const sysText = body.messages?.[0]?.content || '';
+
+        if (sysText.includes('customizing wireframe copy')) {
+          bpCalls += 1;
+          if (bpCalls === 2) {
+            capturedUpdatePrompt = userText;
+          }
+          const payload =
+            bpCalls === 1
+              ? {
+                  pal: 'crimson_slate',
+                  sub: 'LAGOS FERRY',
+                  hero: 'Book Your Boat Seat Fast',
+                  tags: ['Ferry', 'Lagos', 'Live'],
+                  sec: 'Routes',
+                  tabs: ['Book', 'Track', 'Trips'],
+                  cta: 'Book Seat',
+                  tiles: [
+                    { t: 'VI to Ikorodu', s: 'Fast boat crossing', p: '₦1,500', b: 'FAST', i: 'truck', a: 'Book' },
+                    { t: 'CMS Express', s: 'Morning commuter boat', p: '₦1,200', b: 'OPEN', i: 'bolt', a: 'Book' },
+                    { t: 'Live Jetty Map', s: 'Track boat departures', p: 'Live', b: 'GPS', i: 'globe', a: 'Track' },
+                    { t: 'Pass Wallet', s: 'Saved ferry passes', p: 'Ready', b: 'PASS', i: 'wallet', a: 'Open' },
+                  ],
+                  mh: 'LagFerry Pass',
+                  rows: [
+                    { l: 'Next Departure', v: '10:00 AM' },
+                    { l: 'Route', v: 'VI to Ikorodu' },
+                    { l: 'Travel Time', v: '35 Mins' },
+                    { l: 'Status', v: 'On Time' },
+                  ],
+                }
+              : {
+                  pal: 'forest_emerald',
+                  sub: 'LAGOS FERRY VIP',
+                  hero: 'Book Standard or VIP Ferry Cabins Fast',
+                  tags: ['Green Theme', 'VIP Cabin', 'Lagos'],
+                  sec: 'Routes & Cabins',
+                  tabs: ['Standard', 'VIP Cabin', 'Track'],
+                  cta: 'Book Ferry',
+                  tiles: [
+                    { t: 'VIP Private Cabin', s: 'Air-conditioned private lounge', p: '₦8,500', b: 'VIP', i: 'shield', a: 'Book' },
+                    { t: 'VI to Ikorodu', s: 'Fast boat crossing', p: '₦1,500', b: 'FAST', i: 'truck', a: 'Book' },
+                    { t: 'Live Jetty Map', s: 'Track boat departures', p: 'Live', b: 'GPS', i: 'globe', a: 'Track' },
+                    { t: 'Pass Wallet', s: 'Saved ferry passes', p: 'Ready', b: 'PASS', i: 'wallet', a: 'Open' },
+                  ],
+                  mh: 'VIP Boarding Pass',
+                  rows: [
+                    { l: 'Cabin Tier', v: 'VIP Lounge' },
+                    { l: 'Route', v: 'VI to Ikorodu' },
+                    { l: 'Departure', v: '10:00 AM' },
+                    { l: 'Status', v: 'Confirmed' },
+                  ],
+                };
+          return new Response(
+            JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        // Scoping Turn 1
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    r: ['Got it, a boat ferry booking app.', 'Phones only or laptops too?'],
+                    q: ['Phones only', 'Phones & laptops'],
+                    p: 45,
+                    ok: false,
+                    n: 'LagFerry Express',
+                    s: 'Boat ferry booking app between VI and Ikorodu',
+                    m: ['Seat Booking', 'Live Jetty Tracker'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Private boat ferry app called LagFerry Express in Lagos, phones only, pay online' }),
+    });
+
+    const bp1 = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    const bp1Data = (await bp1.json()) as {
+      session: { previewBlueprint: { architecture?: { palette: string } } };
+    };
+    expect(bp1Data.session.previewBlueprint.architecture?.palette).toBe('crimson_slate');
+
+    // User clicks Back from Blueprint and requests color change + new VIP cabin feature
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I don't like red and black, change the color to green and add VIP cabin booking" }),
+    });
+
+    const bp2 = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: true }),
+    });
+    const bp2Data = (await bp2.json()) as {
+      session: {
+        previewBlueprint: {
+          architecture?: { palette: string; tiles: Array<{ title: string }> };
+        };
+      };
+    };
+    expect(capturedUpdatePrompt).toContain('current: pal=crimson_slate');
+    expect(capturedUpdatePrompt).toContain('client_change: I don\'t like red and black, change the color to green and add VIP cabin booking');
+    expect(bp2Data.session.previewBlueprint.architecture?.palette).toBe('forest_emerald');
+    expect(bp2Data.session.previewBlueprint.architecture?.tiles[0]?.title).toBe('VIP Private Cabin');
   });
 });

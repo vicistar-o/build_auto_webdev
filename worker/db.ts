@@ -177,6 +177,7 @@ export function toPublicConfig(row: PlatformConfigRow, env: AppEnv): PublicPlatf
     cacNumber: row.cac_number || 'BN 9763151',
     korapayPublicKey: effectiveKoraPubKey,
     hasLiveKorapayKey: Boolean(effectiveKoraPubKey && hasSecret),
+    aiUpdatesAvailable: row.ai_mode !== 'instant_only' && Boolean(env.OPENROUTER_API_KEY?.trim()),
     fallbackBankName: row.fallback_bank_name,
     fallbackAccountNumber: row.fallback_account_number,
     fallbackAccountName: row.fallback_account_name,

@@ -3683,6 +3683,58 @@ function getDomainBlueprintSeed(domain: InstantDomainId, subVariant: InstantSubV
   }
 }
 
+export function detectPreferredPalette(
+  messages: Array<{ role: string; content: string }>,
+  currentOrDefault: BlueprintPaletteId
+): BlueprintPaletteId | null {
+  const userMsgs = messages
+    .filter((m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim().toLowerCase()))
+    .map((m) => m.content.trim())
+    .filter(Boolean);
+
+  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
+    const raw = userMsgs[i];
+    const lower = raw.toLowerCase();
+
+    // Only react to color words when the user is talking about colors/theme/look or explicitly requesting/rejecting a color
+    const hasColorIntent =
+      /\b(?:colou?r|theme|palette|look|style|make\s+it|change\s+(?:it\s+)?to|use\s+(?:a\s+)?|prefer|want|like|hate|don'?t\s+(?:want|like)|remove|no\s+(?:red|blue|green|orange|black|yellow|dark))\b/i.test(
+        lower
+      );
+    if (!hasColorIntent) continue;
+
+    // Strip negated color clauses first so "don't want red and black, make it green" matches green cleanly
+    const withoutNegations = lower.replace(
+      /\b(?:no|not|don'?t\s+(?:want|like|use)|hate|remove|change\s+from|instead\s+of|without)\s+(?:the\s+)?(?:red|crimson|maroon|wine|rose|black|dark|orange|blue|navy|green|emerald|yellow|amber|gold)(?:\s+(?:and|or|&)\s+(?:red|crimson|black|dark|orange|blue|navy|green|yellow|amber|gold))*/gi,
+      ' '
+    );
+
+    if (/\b(?:green|emerald|mint|forest|teal)\b/i.test(withoutNegations)) return 'forest_emerald';
+    if (/\b(?:navy|royal\s+blue|blue\s+and\s+gold|gold\s+and\s+blue)\b/i.test(withoutNegations)) return 'navy_gold';
+    if (/\b(?:blue\s+and\s+yellow|blue\s+and\s+amber|amber\s+and\s+blue|royal\s+amber|yellow)\b/i.test(withoutNegations)) {
+      return 'royal_amber';
+    }
+    if (/\b(?:blue)\b/i.test(withoutNegations)) return 'navy_gold';
+    if (/\b(?:orange)\b/i.test(withoutNegations)) return 'orange_charcoal';
+    if (/\b(?:red|crimson|wine|burgundy|maroon|rose)\b/i.test(withoutNegations)) return 'crimson_slate';
+
+    // Pure rejection without naming a replacement (e.g. "I don't like red and black") -> switch cleanly away
+    if (/\b(?:no|not|don'?t\s+(?:want|like|use)|hate|remove)\s+(?:the\s+)?(?:red|crimson|black|dark)\b/i.test(lower)) {
+      return currentOrDefault === 'forest_emerald' ? 'navy_gold' : 'forest_emerald';
+    }
+    if (/\b(?:no|not|don'?t\s+(?:want|like|use)|hate|remove)\s+(?:the\s+)?(?:green|emerald)\b/i.test(lower)) {
+      return 'navy_gold';
+    }
+    if (/\b(?:no|not|don'?t\s+(?:want|like|use)|hate|remove)\s+(?:the\s+)?(?:blue|navy)\b/i.test(lower)) {
+      return 'forest_emerald';
+    }
+    if (/\b(?:no|not|don'?t\s+(?:want|like|use)|hate|remove)\s+(?:the\s+)?(?:orange)\b/i.test(lower)) {
+      return 'navy_gold';
+    }
+  }
+  return null;
+}
+
 export function buildInstantBlueprint(params: {
   spec: ExtractedSpec;
   projectType: ProjectType;
@@ -3859,10 +3911,11 @@ export function buildInstantBlueprint(params: {
   }
 
   const heroHeadline = seed.heroHeadline(brand, signals.city, signals.coreIdea);
+  const preferredPalette = detectPreferredPalette(history, seed.palette);
 
   const architecture: BlueprintArchitecture = {
     archetype,
-    palette: seed.palette,
+    palette: preferredPalette || seed.palette,
     brandSubtitle: seed.brandSubtitle,
     blueprintTag: `${brandUpper} · SYSTEM BLUEPRINT`,
     domainOrWindowTitle:

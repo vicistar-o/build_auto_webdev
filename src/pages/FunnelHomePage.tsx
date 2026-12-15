@@ -142,6 +142,7 @@ export function FunnelHomePage() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [buildingPreview, setBuildingPreview] = useState(false);
   const [animateBlueprintWiring, setAnimateBlueprintWiring] = useState(true);
+  const [cameBackFromBlueprint, setCameBackFromBlueprint] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
 
   const [savedStep4, setSavedStep4] = useState<SavedStep4Progress | null>(null);
@@ -153,6 +154,90 @@ export function FunnelHomePage() {
   // Stores in-flight fire-and-forget session creation promise so zero UI stall occurs on click
   const pendingSessionPromiseRef = useRef<Promise<ProjectSessionDTO> | null>(null);
   const activeFlowTokenRef = useRef(0);
+  const optimisticMsgIdRef = useRef(-100);
+
+  // Refs for clean Android/iOS hardware Back button (popstate) handling
+  const stageRef = useRef<Stage>(stage);
+  const modalOpenRef = useRef<boolean>(modalOpen);
+  const sessionRef = useRef<ProjectSessionDTO | null>(session);
+  const handlingPopStateRef = useRef(false);
+
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
+
+  useEffect(() => {
+    modalOpenRef.current = modalOpen;
+  }, [modalOpen]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  const pushHistoryStep = useCallback((step: 'entry' | 'scoping' | 'preview_ready' | 'modal') => {
+    if (typeof window === 'undefined' || handlingPopStateRef.current) return;
+    const current = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
+    if (current === step) return;
+    window.history.pushState({ aliaxStage: step }, '');
+  }, []);
+
+  const seedHistoryStackForStage = useCallback((target: 'entry' | 'scoping' | 'preview_ready', withModal = false) => {
+    if (typeof window === 'undefined') return;
+    window.history.replaceState({ aliaxStage: 'entry' }, '');
+    if (target === 'scoping' || target === 'preview_ready') {
+      window.history.pushState({ aliaxStage: 'scoping' }, '');
+    }
+    if (target === 'preview_ready') {
+      window.history.pushState({ aliaxStage: 'preview_ready' }, '');
+    }
+    if (withModal) {
+      window.history.pushState({ aliaxStage: 'modal' }, '');
+    }
+  }, []);
+
+  // Unified Android/iOS/Desktop hardware Back button handler
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!(window.history.state as { aliaxStage?: string } | null)?.aliaxStage) {
+      window.history.replaceState({ aliaxStage: 'entry' }, '');
+    }
+
+    const onPopState = () => {
+      handlingPopStateRef.current = true;
+      window.setTimeout(() => {
+        handlingPopStateRef.current = false;
+      }, 0);
+
+      if (modalOpenRef.current) {
+        writeActiveModalSnapshot(null);
+        setModalOpen(false);
+        return;
+      }
+
+      if (stageRef.current === 'preview_ready' || stageRef.current === 'building_preview') {
+        setBuildingPreview(false);
+        setCameBackFromBlueprint(true);
+        setStage('scoping');
+        return;
+      }
+
+      if (stageRef.current === 'scoping') {
+        setCameBackFromBlueprint(false);
+        const cur = sessionRef.current;
+        if (!cur || (cur.turnCount === 0 && !cur.hasPreview)) {
+          activeFlowTokenRef.current += 1;
+          pendingSessionPromiseRef.current = null;
+          saveCurrentSessionId(null);
+          setSession(null);
+          setMessages([]);
+        }
+        setStage('entry');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Hydrate config + active session / modal snapshot on mount or reload
   useEffect(() => {
@@ -198,13 +283,14 @@ export function FunnelHomePage() {
           setMessages(data.messages);
           setConfig(data.config);
 
-          if (data.session.previewBlueprint || data.session.previewHtml) {
-            setStage('preview_ready');
-          } else {
-            setStage('scoping');
-          }
+          const restoredStage: 'scoping' | 'preview_ready' =
+            data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping';
+          setStage(restoredStage);
 
-          if (activeSnapshot && activeSnapshot.modalOpen) {
+          const shouldOpenModal = Boolean(activeSnapshot && activeSnapshot.modalOpen);
+          seedHistoryStackForStage(restoredStage, shouldOpenModal);
+
+          if (shouldOpenModal && activeSnapshot) {
             setModalInitialStep(activeSnapshot.currentStep);
             setModalInitialExitView(activeSnapshot.exitView || 'none');
             setTriggeredFeature(activeSnapshot.triggeredFeature || 'Main Working System');
@@ -225,16 +311,18 @@ export function FunnelHomePage() {
     return () => {
       active = false;
     };
-  }, [navigate]);
+  }, [navigate, seedHistoryStackForStage]);
 
   // Synchronous 0-lag entry tap: transition immediately and create D1 session fire-and-forget
   const handleSelectPreset = (projectType: ProjectType) => {
     setErrorBanner('');
+    setCameBackFromBlueprint(false);
     const flowToken = ++activeFlowTokenRef.current;
     const optimistic = buildOptimisticOpening(projectType);
 
     setSession(optimistic.session);
     setMessages(optimistic.messages);
+    pushHistoryStep('scoping');
     setStage('scoping');
 
     const createPromise = createScopingSession(projectType).then((data) => {
@@ -347,20 +435,52 @@ export function FunnelHomePage() {
     }
   };
 
-  const runPreviewGeneration = async (forceRegenerate = false) => {
+  const handleContinueActiveProject = () => {
+    if (!session) return;
     setErrorBanner('');
+    setCameBackFromBlueprint(false);
+    if (session.hasPreview && (session.previewBlueprint || session.previewHtml)) {
+      setAnimateBlueprintWiring(false);
+      pushHistoryStep('scoping');
+      pushHistoryStep('preview_ready');
+      setStage('preview_ready');
+    } else {
+      pushHistoryStep('scoping');
+      setStage('scoping');
+    }
+  };
+
+  const handleClearAndStartFresh = (projectType: ProjectType) => {
+    activeFlowTokenRef.current += 1;
+    pendingSessionPromiseRef.current = null;
+    saveCurrentSessionId(null);
+    clearStep4Progress();
+    writeActiveModalSnapshot(null);
+    setSavedStep4(null);
+    setModalOpen(false);
+    setCameBackFromBlueprint(false);
+    setSession(null);
+    setMessages([]);
+    handleSelectPreset(projectType);
+  };
+
+  const runPreviewGeneration = async (forceRegenerate = false, overrideSessionId?: string) => {
+    setErrorBanner('');
+    setCameBackFromBlueprint(false);
 
     // Credit-smart return: if blueprint already exists and not forced, return straight to it
     if (!forceRegenerate && session?.hasPreview && (session.previewBlueprint || session.previewHtml)) {
       setAnimateBlueprintWiring(false);
+      pushHistoryStep('preview_ready');
       setStage('preview_ready');
       return;
     }
 
-    const targetId = await resolveActiveSessionId();
+    const targetId = overrideSessionId || (await resolveActiveSessionId());
     if (!targetId) return;
 
     setAnimateBlueprintWiring(true);
+    pushHistoryStep('preview_ready');
     setStage('building_preview');
     setBuildingPreview(true);
     logFunnelTelemetry(targetId, 'started_preview_generation', 'preview', 'building_preview');
@@ -385,12 +505,87 @@ export function FunnelHomePage() {
     }
   };
 
-  const handleEnterMainSystem = useCallback((featureLabel: string) => {
-    setTriggeredFeature(featureLabel);
-    setModalInitialStep('ownership_setup');
-    setModalInitialExitView('none');
-    setModalOpen(true);
-  }, []);
+  const handleUpdateBlueprintWithMessage = async (changeNote: string) => {
+    if (!session) return;
+    setErrorBanner('');
+    const flowToken = activeFlowTokenRef.current;
+    optimisticMsgIdRef.current -= 1;
+
+    const optimisticUser: ScopingMessageDTO = {
+      id: optimisticMsgIdRef.current,
+      role: 'user',
+      content: changeNote,
+      suggestedReplies: [],
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, optimisticUser]);
+    setSendingMessage(true);
+
+    try {
+      const targetId = await resolveActiveSessionId();
+      if (!targetId) throw new Error('Session unavailable — please restart.');
+      const res = await sendScopingMessage(targetId, changeNote);
+      if (activeFlowTokenRef.current !== flowToken) return;
+      setSession(res.session);
+      setMessages(res.messages);
+      setSendingMessage(false);
+      setCameBackFromBlueprint(false);
+      await runPreviewGeneration(true, targetId);
+    } catch (err) {
+      if (activeFlowTokenRef.current === flowToken) {
+        setSendingMessage(false);
+        setErrorBanner(err instanceof Error ? err.message : 'Update failed — please try again.');
+      }
+    }
+  };
+
+  const handleEnterMainSystem = useCallback(
+    (featureLabel: string) => {
+      setTriggeredFeature(featureLabel);
+      setModalInitialStep('ownership_setup');
+      setModalInitialExitView('none');
+      pushHistoryStep('modal');
+      setModalOpen(true);
+    },
+    [pushHistoryStep]
+  );
+
+  const handleUiBackFromBlueprint = () => {
+    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
+    if (curState === 'preview_ready') {
+      window.history.back();
+      return;
+    }
+    setCameBackFromBlueprint(true);
+    setStage('scoping');
+  };
+
+  const handleUiBackFromScoping = () => {
+    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
+    if (curState === 'scoping') {
+      window.history.back();
+      return;
+    }
+    setCameBackFromBlueprint(false);
+    if (!session || (session.turnCount === 0 && !session.hasPreview)) {
+      activeFlowTokenRef.current += 1;
+      pendingSessionPromiseRef.current = null;
+      saveCurrentSessionId(null);
+      setSession(null);
+      setMessages([]);
+    }
+    setStage('entry');
+  };
+
+  const handleUiCloseModal = () => {
+    const curState = (window.history.state as { aliaxStage?: string } | null)?.aliaxStage;
+    if (curState === 'modal') {
+      window.history.back();
+      return;
+    }
+    writeActiveModalSnapshot(null);
+    setModalOpen(false);
+  };
 
   return (
     <div
@@ -410,7 +605,10 @@ export function FunnelHomePage() {
         <PresetEntryStage
           config={config}
           savedStep4={savedStep4}
+          activeSession={session && (session.turnCount > 0 || session.hasPreview) ? session : null}
           onSelectPreset={handleSelectPreset}
+          onContinueActiveProject={handleContinueActiveProject}
+          onClearAndStartFresh={handleClearAndStartFresh}
           onResumeSavedStep4={handleResumeSavedStep4}
           onDismissSavedStep4={handleDismissSavedStep4}
         />
@@ -422,16 +620,11 @@ export function FunnelHomePage() {
           config={config}
           messages={messages}
           sending={sendingMessage}
+          returnedFromBlueprint={cameBackFromBlueprint}
           onSendMessage={handleSendMessage}
+          onUpdateBlueprint={handleUpdateBlueprintWithMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}
-          onBackToPresets={() => {
-            activeFlowTokenRef.current += 1;
-            pendingSessionPromiseRef.current = null;
-            saveCurrentSessionId(null);
-            setSession(null);
-            setMessages([]);
-            setStage('entry');
-          }}
+          onBackToPresets={handleUiBackFromScoping}
         />
       )}
 
@@ -441,7 +634,7 @@ export function FunnelHomePage() {
           isBuilding={buildingPreview}
           animateWiring={animateBlueprintWiring}
           onEnterMainSystem={handleEnterMainSystem}
-          onBackToChat={() => setStage('scoping')}
+          onBackToChat={handleUiBackFromBlueprint}
         />
       )}
 
@@ -453,10 +646,7 @@ export function FunnelHomePage() {
           initialStep={modalInitialStep}
           initialExitView={modalInitialExitView}
           triggeredFeature={triggeredFeature}
-          onClose={() => {
-            writeActiveModalSnapshot(null);
-            setModalOpen(false);
-          }}
+          onClose={handleUiCloseModal}
           onSessionUpdated={(updated) =>
             setSession((prev) =>
               prev
