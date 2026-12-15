@@ -13,7 +13,8 @@
     "test": "vitest run",
     "lint": "eslint src worker test cloudflare.config.ts vite.config.ts vitest.config.ts",
     "lint:src": "eslint src",
-    "db:migrate:local": "cf d1 migrations apply aliax-funnel-db --local"
+    "db:migrate:local": "cf d1 migrations apply aliax-funnel-db --local",
+    "capture:blueprints": "node scripts/capture-blueprints.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.1",

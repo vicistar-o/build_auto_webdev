@@ -21,3 +21,4 @@ dist/
 .gitconfig
 .gradle/
 upload/
+.screenshots/
