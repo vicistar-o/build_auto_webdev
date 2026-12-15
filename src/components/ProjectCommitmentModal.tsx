@@ -146,7 +146,9 @@ function ProjectCommitmentModalInner({
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const isForward = navDirection === 'forward';
   const sessionRef = useRef(session);
-  sessionRef.current = session;
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   const [tappedChoiceKey, setTappedChoiceKey] = useState<string | null>(null);
   const tapTimerRef = useRef<number | null>(null);
