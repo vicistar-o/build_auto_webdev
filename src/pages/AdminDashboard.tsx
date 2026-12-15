@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -182,7 +182,7 @@ function formatEventClock(ts: number, createdAt: string): string {
 }
 
 function formatDeltaGap(prevTs: number | null, currTs: number): string {
-  if (prevTs === null || currTs <= prevTs) return '';
+  if (!prevTs || prevTs <= 0 || !currTs || currTs <= prevTs) return '';
   const diffSec = (currTs - prevTs) / 1000;
   if (diffSec < 1) return '+<1s';
   if (diffSec < 60) return `+${diffSec.toFixed(1)}s`;
@@ -327,6 +327,8 @@ export function AdminDashboard() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminSessionDetailState | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const detailRequestIdRef = useRef(0);
   const [inspectorTab, setInspectorTab] = useState<InspectorSubTab>('timeline');
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
 
@@ -334,6 +336,7 @@ export function AdminDashboard() {
   const [adminNotesDraft, setAdminNotesDraft] = useState('');
   const [savingManage, setSavingManage] = useState(false);
   const [manageStatusMsg, setManageStatusMsg] = useState('');
+  const [manageStatusIsError, setManageStatusIsError] = useState(false);
 
   // Stage-1 builder state
   const [engineerNotes, setEngineerNotes] = useState('');
@@ -395,14 +398,18 @@ export function AdminDashboard() {
   }, [passcode, applyOverviewData]);
 
   const openDetail = async (sessionId: string) => {
+    const reqId = ++detailRequestIdRef.current;
     setSelectedId(sessionId);
     setDetailLoading(true);
+    setDetailError('');
     setStage1StatusMsg('');
     setManageStatusMsg('');
+    setManageStatusIsError(false);
     setInspectorTab('timeline');
     setTimelineFilter('all');
     try {
       const res = await fetchAdminSessionDetail(passcode, sessionId);
+      if (reqId !== detailRequestIdRef.current) return;
       setDetail({
         session: res.session,
         messages: res.messages,
@@ -413,9 +420,12 @@ export function AdminDashboard() {
       setEngineerNotes(res.session.stage1EngineerNotes || '');
       setAdminNotesDraft(res.session.adminNotes || '');
     } catch (err) {
-      setStage1StatusMsg(err instanceof Error ? err.message : 'Failed to load dossier');
+      if (reqId !== detailRequestIdRef.current) return;
+      setDetailError(err instanceof Error ? err.message : 'Failed to load dossier');
     } finally {
-      setDetailLoading(false);
+      if (reqId === detailRequestIdRef.current) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -423,12 +433,15 @@ export function AdminDashboard() {
     if (!detail || !passcode) return;
     setSavingManage(true);
     setManageStatusMsg('');
+    setManageStatusIsError(false);
     try {
       const res = await updateAdminSessionManage(passcode, detail.session.id, { adminFlag: flag });
       setDetail((prev) => (prev ? { ...prev, session: { ...prev.session, ...res.session } } : null));
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
+      setManageStatusIsError(false);
       setManageStatusMsg(flag ? `Flagged as ${formatFlagLabel(flag)}` : 'Flag cleared');
     } catch (err) {
+      setManageStatusIsError(true);
       setManageStatusMsg(err instanceof Error ? err.message : 'Failed to update flag');
     } finally {
       setSavingManage(false);
@@ -439,14 +452,17 @@ export function AdminDashboard() {
     if (!detail || !passcode) return;
     setSavingManage(true);
     setManageStatusMsg('');
+    setManageStatusIsError(false);
     try {
       const res = await updateAdminSessionManage(passcode, detail.session.id, {
         adminNotes: adminNotesDraft,
       });
       setDetail((prev) => (prev ? { ...prev, session: { ...prev.session, ...res.session } } : null));
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
+      setManageStatusIsError(false);
       setManageStatusMsg('Admin notes saved.');
     } catch (err) {
+      setManageStatusIsError(true);
       setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save notes');
     } finally {
       setSavingManage(false);
@@ -1013,12 +1029,44 @@ export function AdminDashboard() {
               {/* FORENSIC USER DETAIL INSPECTOR */}
               {selectedId && (
                 <div className="forensic-inspector">
-                  {detailLoading && !detail ? (
+                  {detailError && (
+                    <div
+                      role="alert"
+                      style={{
+                        marginBottom: 12,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: '#fef2f2',
+                        border: '1px solid #fecaca',
+                        color: '#dc2626',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <span>{detailError}</span>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        style={{ minHeight: 28, padding: '2px 8px', fontSize: 11 }}
+                        onClick={() => {
+                          setSelectedId(null);
+                          setDetailError('');
+                        }}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  )}
+                  {detailLoading && (!detail || detail.session.id !== selectedId) ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 20 }}>
                       <Loader2 size={16} />
                       <span>Loading forensic telemetry &amp; dossier…</span>
                     </div>
-                  ) : detail ? (
+                  ) : detail && detail.session.id === selectedId ? (
                     <>
                       <div className="forensic-header">
                         <div className="forensic-header-top">
@@ -1104,7 +1152,14 @@ export function AdminDashboard() {
                           </button>
                         </div>
                         {manageStatusMsg && (
-                          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#047857', marginTop: 6 }}>
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              color: manageStatusIsError ? '#dc2626' : '#047857',
+                              marginTop: 6,
+                            }}
+                          >
                             {manageStatusMsg}
                           </div>
                         )}
@@ -1230,7 +1285,11 @@ export function AdminDashboard() {
                                 const prevTs = idx > 0 ? sortedTimelineEvents[idx - 1].clientTs : null;
                                 const delta = formatDeltaGap(prevTs, ev.clientTs);
                                 const { cls, Icon } = getEventIconAndTone(ev);
-                                const metaEntries = Object.entries(ev.meta || {}).filter(
+                                const metaObj =
+                                  ev.meta && typeof ev.meta === 'object' && !Array.isArray(ev.meta)
+                                    ? ev.meta
+                                    : {};
+                                const metaEntries = Object.entries(metaObj).filter(
                                   ([, val]) => val !== undefined && val !== null && val !== ''
                                 );
                                 return (

@@ -31,6 +31,7 @@ import {
 } from '../lib/api';
 import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flowHistoryLadder';
 import {
+  flushTelemetryQueue,
   initGlobalTelemetryLifecycle,
   recordTelemetryEvent,
   setTelemetrySessionId,
@@ -414,15 +415,6 @@ export function FunnelHomePage() {
       userInteractionVersionRef.current += 1;
 
       if (modalOpenRef.current && modalBackHandlerRef.current) {
-        recordTelemetryEvent(
-          sessionRef.current && !sessionRef.current.id.startsWith('pending_')
-            ? sessionRef.current.id
-            : null,
-          'pressed_hardware_back',
-          'navigation',
-          stageRef.current,
-          { fromStage: stageRef.current, toStage: stageRef.current, modalOpen: true }
-        );
         modalBackHandlerRef.current();
         window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
         backGuardArmedRef.current = true;
@@ -812,13 +804,16 @@ export function FunnelHomePage() {
 
   const handleClearAndStartFresh = (projectType: ProjectType) => {
     userInteractionVersionRef.current += 1;
+    const prevSessionId = session && !session.id.startsWith('pending_') ? session.id : null;
     recordTelemetryEvent(
-      session && !session.id.startsWith('pending_') ? session.id : null,
+      prevSessionId,
       'clicked_start_fresh_project',
       'funnel',
       'entry',
       { projectType }
     );
+    void flushTelemetryQueue(prevSessionId, false);
+    setTelemetrySessionId(null);
     activeFlowTokenRef.current += 1;
     pendingSessionPromiseRef.current = null;
     saveCurrentSessionId(null);

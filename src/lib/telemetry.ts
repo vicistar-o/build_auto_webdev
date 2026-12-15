@@ -40,6 +40,14 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let lastKnownSessionId: string | null = null;
 let lifecycleInitialized = false;
 let isFlushing = false;
+let flushPending = false;
+let activeFlushPromise: Promise<void> | null = null;
+let storageWriteFailed = false;
+
+function sanitizeSessionId(id?: string | null): string | null {
+  const t = (id || '').trim();
+  return t && !t.startsWith('pending_') ? t : null;
+}
 
 function safeStorageGet(key: string): string | null {
   try {
@@ -50,12 +58,14 @@ function safeStorageGet(key: string): string | null {
   }
 }
 
-function safeStorageSet(key: string, value: string): void {
+function safeStorageSet(key: string, value: string): boolean {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined' || !window.localStorage) return false;
     window.localStorage.setItem(key, value);
+    return true;
   } catch {
     // Ignore storage quota or private mode blocks
+    return false;
   }
 }
 
@@ -168,25 +178,40 @@ export function getReferrerSource(): string {
   return source;
 }
 
+function isValidQueuedEvent(item: unknown): item is QueuedTelemetryEvent {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    !Array.isArray(item) &&
+    typeof (item as QueuedTelemetryEvent).actionName === 'string' &&
+    (item as QueuedTelemetryEvent).actionName.length > 0
+  );
+}
+
 function readQueue(): QueuedTelemetryEvent[] {
+  if (storageWriteFailed) {
+    return [...memoryQueue];
+  }
   const raw = safeStorageGet(TELEMETRY_QUEUE_KEY);
-  if (!raw) return memoryQueue;
+  if (!raw) return [...memoryQueue];
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      memoryQueue = parsed;
-      return parsed;
+      const valid = parsed.filter(isValidQueuedEvent);
+      memoryQueue = valid;
+      return [...valid];
     }
   } catch {
     // Ignore corrupt queue
   }
-  return memoryQueue;
+  return [...memoryQueue];
 }
 
 function writeQueue(queue: QueuedTelemetryEvent[]): void {
   const trimmed = queue.length > MAX_QUEUE_SIZE ? queue.slice(queue.length - MAX_QUEUE_SIZE) : queue;
   memoryQueue = trimmed;
-  safeStorageSet(TELEMETRY_QUEUE_KEY, JSON.stringify(trimmed));
+  const ok = safeStorageSet(TELEMETRY_QUEUE_KEY, JSON.stringify(trimmed));
+  storageWriteFailed = !ok;
 }
 
 function restoreBatchToFront(batch: QueuedTelemetryEvent[]): void {
@@ -198,8 +223,11 @@ function restoreBatchToFront(batch: QueuedTelemetryEvent[]): void {
 }
 
 export function setTelemetrySessionId(sessionId: string | null): void {
-  if (sessionId && sessionId.trim()) {
-    lastKnownSessionId = sessionId.trim();
+  const clean = sanitizeSessionId(sessionId);
+  if (clean) {
+    lastKnownSessionId = clean;
+  } else if (sessionId === null) {
+    lastKnownSessionId = null;
   }
 }
 
@@ -211,14 +239,15 @@ export function recordTelemetryEvent(
   meta: Record<string, unknown> = {}
 ): void {
   if (!actionName) return;
+  const explicitSessionId = sanitizeSessionId(sessionId);
   const effectiveSessionId =
-    (sessionId && sessionId.trim()) ||
-    lastKnownSessionId ||
-    safeStorageGet(CURRENT_SESSION_KEY) ||
+    explicitSessionId ||
+    sanitizeSessionId(lastKnownSessionId) ||
+    sanitizeSessionId(safeStorageGet(CURRENT_SESSION_KEY)) ||
     null;
 
-  if (sessionId && sessionId.trim()) {
-    lastKnownSessionId = sessionId.trim();
+  if (explicitSessionId) {
+    lastKnownSessionId = explicitSessionId;
   }
 
   const event: QueuedTelemetryEvent = {
@@ -254,31 +283,32 @@ export function recordTelemetryEvent(
   }, FLUSH_DEBOUNCE_MS);
 }
 
-export async function flushTelemetryQueue(
-  sessionId?: string | null,
-  useBeacon = false
-): Promise<void> {
-  if (isFlushing && !useBeacon) return;
-  const queue = readQueue();
-  if (queue.length === 0) return;
+function groupBatchBySession(
+  batch: QueuedTelemetryEvent[],
+  fallbackSessionId: string | null
+): Array<{ sessionId: string | null; events: QueuedTelemetryEvent[] }> {
+  const groups = new Map<string, { sessionId: string | null; events: QueuedTelemetryEvent[] }>();
+  for (const evt of batch) {
+    const evtSessionId =
+      evt.sessionId === null ? fallbackSessionId : sanitizeSessionId(evt.sessionId);
+    const key = evtSessionId ?? '__null__';
+    let group = groups.get(key);
+    if (!group) {
+      group = { sessionId: evtSessionId, events: [] };
+      groups.set(key, group);
+    }
+    group.events.push(evt);
+  }
+  return Array.from(groups.values());
+}
 
-  const batch = queue.slice(0, MAX_BATCH_SIZE);
-  const remaining = queue.slice(batch.length);
-  writeQueue(remaining);
-
-  const effectiveSessionId =
-    (sessionId && sessionId.trim()) ||
-    lastKnownSessionId ||
-    batch.find((e) => e.sessionId)?.sessionId ||
-    safeStorageGet(CURRENT_SESSION_KEY) ||
-    null;
-
-  const payload = {
-    sessionId: effectiveSessionId,
+function buildTelemetryPayload(sessionId: string | null, events: QueuedTelemetryEvent[]) {
+  return {
+    sessionId,
     visitorId: getVisitorId(),
     deviceSummary: getDeviceSummary(),
     referrerSource: getReferrerSource(),
-    events: batch.map((evt) => ({
+    events: events.map((evt) => ({
       eventId: evt.eventId,
       clientSeq: evt.clientSeq,
       clientTs: evt.clientTs,
@@ -288,42 +318,115 @@ export async function flushTelemetryQueue(
       meta: evt.meta,
     })),
   };
+}
 
-  if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+async function flushSingleBatch(sessionId?: string | null): Promise<boolean> {
+  const queue = readQueue();
+  if (queue.length === 0) return true;
+
+  const batch = queue.slice(0, MAX_BATCH_SIZE);
+  const remaining = queue.slice(batch.length);
+  writeQueue(remaining);
+
+  const fallbackSessionId =
+    sanitizeSessionId(sessionId) ||
+    sanitizeSessionId(lastKnownSessionId) ||
+    sanitizeSessionId(safeStorageGet(CURRENT_SESSION_KEY)) ||
+    null;
+
+  const groups = groupBatchBySession(batch, fallbackSessionId);
+  const failedEvents: QueuedTelemetryEvent[] = [];
+
+  for (const group of groups) {
+    const payload = buildTelemetryPayload(group.sessionId, group.events);
     try {
-      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-      const queued = navigator.sendBeacon('/api/telemetry', blob);
-      if (!queued) {
-        restoreBatchToFront(batch);
+      const res = await fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      });
+      if (!res.ok) {
+        throw new Error('HTTP ' + res.status);
       }
-      return;
     } catch {
-      restoreBatchToFront(batch);
-      return;
+      failedEvents.push(...group.events);
     }
   }
 
-  isFlushing = true;
-  try {
-    const res = await fetch('/api/telemetry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      keepalive: true,
-    });
-    if (!res.ok) {
-      restoreBatchToFront(batch);
-    } else if (remaining.length > 0) {
-      // Drain remaining queued items if queue exceeded single batch size
-      isFlushing = false;
-      await flushTelemetryQueue(effectiveSessionId, false);
-      return;
-    }
-  } catch {
-    restoreBatchToFront(batch);
-  } finally {
-    isFlushing = false;
+  if (failedEvents.length > 0) {
+    restoreBatchToFront(failedEvents);
+    return false;
   }
+  return true;
+}
+
+export async function flushTelemetryQueue(
+  sessionId?: string | null,
+  useBeacon = false
+): Promise<void> {
+  if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    const queue = readQueue();
+    if (queue.length === 0) return;
+
+    const batch = queue.slice(0, MAX_BATCH_SIZE);
+    const remaining = queue.slice(batch.length);
+    writeQueue(remaining);
+
+    const fallbackSessionId =
+      sanitizeSessionId(sessionId) ||
+      sanitizeSessionId(lastKnownSessionId) ||
+      sanitizeSessionId(safeStorageGet(CURRENT_SESSION_KEY)) ||
+      null;
+
+    const groups = groupBatchBySession(batch, fallbackSessionId);
+    const failedEvents: QueuedTelemetryEvent[] = [];
+
+    for (const group of groups) {
+      const payload = buildTelemetryPayload(group.sessionId, group.events);
+      try {
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        const queued = navigator.sendBeacon('/api/telemetry', blob);
+        if (!queued) {
+          failedEvents.push(...group.events);
+        }
+      } catch {
+        failedEvents.push(...group.events);
+      }
+    }
+
+    if (failedEvents.length > 0) {
+      restoreBatchToFront(failedEvents);
+    }
+    return;
+  }
+
+  if (isFlushing) {
+    flushPending = true;
+    return activeFlushPromise ?? Promise.resolve();
+  }
+
+  const runDrain = async (): Promise<void> => {
+    isFlushing = true;
+    let nextSessionId = sessionId;
+    try {
+      do {
+        flushPending = false;
+        const hadSuccess = await flushSingleBatch(nextSessionId);
+        nextSessionId = undefined;
+        if (!hadSuccess) {
+          break;
+        }
+      } while (flushPending || readQueue().length > 0);
+    } finally {
+      isFlushing = false;
+      flushPending = false;
+      activeFlushPromise = null;
+    }
+  };
+
+  activeFlushPromise = runDrain();
+  return activeFlushPromise;
 }
 
 export function initGlobalTelemetryLifecycle(): void {
@@ -333,13 +436,14 @@ export function initGlobalTelemetryLifecycle(): void {
   lifecycleInitialized = true;
 
   const resolveActiveSessionId = () =>
-    lastKnownSessionId || safeStorageGet(CURRENT_SESSION_KEY) || null;
+    sanitizeSessionId(lastKnownSessionId) ||
+    sanitizeSessionId(safeStorageGet(CURRENT_SESSION_KEY)) ||
+    null;
 
   document.addEventListener('visibilitychange', () => {
     const sid = resolveActiveSessionId();
     if (document.visibilityState === 'hidden') {
       recordTelemetryEvent(sid, 'tab_hidden', 'lifecycle', '', {});
-      void flushTelemetryQueue(sid, true);
     } else if (document.visibilityState === 'visible') {
       recordTelemetryEvent(sid, 'tab_visible', 'lifecycle', '', {});
     }
@@ -348,7 +452,6 @@ export function initGlobalTelemetryLifecycle(): void {
   window.addEventListener('pagehide', () => {
     const sid = resolveActiveSessionId();
     recordTelemetryEvent(sid, 'page_exit', 'lifecycle', '', {});
-    void flushTelemetryQueue(sid, true);
   });
 }
 
@@ -361,7 +464,7 @@ export function useScrollDepthTracker(
 
   useEffect(() => {
     firedRef.current = new Set();
-  }, [stepName]);
+  }, [sessionId, stepName]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !stepName) return;

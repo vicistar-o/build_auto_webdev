@@ -190,6 +190,14 @@ function ProjectCommitmentModalInner({
   const [audioNudgeText, setAudioNudgeText] = useState('');
   const portalRef = useRef<HTMLDivElement>(null);
   const audioMilestonesRef = useRef<Set<number>>(new Set());
+  const audioQualifiedRef = useRef(Boolean(session.audioQualified));
+  const completedVoiceLoggedRef = useRef(false);
+
+  useEffect(() => {
+    audioQualifiedRef.current = Boolean(session.audioQualified);
+    completedVoiceLoggedRef.current = false;
+    audioMilestonesRef.current = new Set();
+  }, [session.id, session.audioQualified]);
 
   useScrollDepthTracker(
     open ? session.id : null,
@@ -1172,7 +1180,8 @@ function ProjectCommitmentModalInner({
                 }
               }
             }
-            if (!audioQualified && dur > 0 && t / dur >= 0.98) {
+            if (!audioQualifiedRef.current && dur > 0 && t / dur >= 0.98) {
+              audioQualifiedRef.current = true;
               setAudioQualified(true);
               setAudioNudgeText('');
               void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
@@ -1183,16 +1192,22 @@ function ProjectCommitmentModalInner({
           shouldBePlayingRef.current = false;
           setIsPlayingAudio(false);
           setAudioCurrentTime(0);
+          if (!audioQualifiedRef.current) {
+            audioQualifiedRef.current = true;
+            void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
+          }
           setAudioQualified(true);
           setAudioNudgeText('');
-          void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
-          logFunnelTelemetry(
-            session.id,
-            'completed_voice_note',
-            'engagement',
-            'final_commitment',
-            { pct: 100 }
-          );
+          if (!completedVoiceLoggedRef.current) {
+            completedVoiceLoggedRef.current = true;
+            logFunnelTelemetry(
+              session.id,
+              'completed_voice_note',
+              'engagement',
+              'final_commitment',
+              { pct: 100 }
+            );
+          }
         }}
         onError={() => {
           isPlayPromisePendingRef.current = false;
@@ -2051,12 +2066,14 @@ function ProjectCommitmentModalInner({
                                   }
                                 );
                                 if (
-                                  !audioQualified &&
+                                  !audioQualifiedRef.current &&
                                   audioDuration > 0 &&
                                   val / audioDuration >= 0.98
                                 ) {
+                                  audioQualifiedRef.current = true;
                                   setAudioQualified(true);
                                   setAudioNudgeText('');
+                                  void patchFunnelState(session.id, { audioQualified: true }).catch(() => {});
                                 }
                               }}
                               onChange={(e) => {

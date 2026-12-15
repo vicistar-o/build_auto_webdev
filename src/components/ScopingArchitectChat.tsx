@@ -167,6 +167,7 @@ export function ScopingArchitectChat({
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!session.id || session.id.startsWith('pending_')) return;
     recordTelemetryEvent(session.id, 'viewed_scoping_chat', 'navigation', 'scoping', {
       turnCount: session.turnCount,
       projectType: session.projectType,

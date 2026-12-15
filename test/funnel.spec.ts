@@ -1679,4 +1679,254 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(saved?.adminFlag).toBe('vip');
     expect(saved?.adminNotes).toBe('Hot Lagos clinic lead');
   });
+
+  it('starts fresh sessions with maxVisitedStep=scoping, cleans legacy untouched ownership_setup rows, and reports truthful funnelDropoff', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectType: 'mobile_app',
+        sectorHint: 'Fresh Unpreviewed Clinic',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      session: { id: string; maxVisitedStep: string; funnelStep: string; hasPreview: boolean };
+    };
+    expect(created.session.funnelStep).toBe('scoping');
+    expect(created.session.maxVisitedStep).toBe('scoping');
+    expect(created.session.hasPreview).toBe(false);
+
+    // Simulate a legacy row stuck with max_visited_step='ownership_setup' despite no Stage 4 entry
+    await env.DB.prepare(
+      `UPDATE project_sessions
+       SET max_visited_step = 'ownership_setup'
+       WHERE id = ?`
+    )
+      .bind(created.session.id)
+      .run();
+
+    const overviewRes = await callWorker('/api/admin/overview', {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(overviewRes.status).toBe(200);
+    const overview = (await overviewRes.json()) as {
+      funnelDropoff: Array<{ key: string; label: string; count: number }>;
+      sessions: Array<{ id: string; maxVisitedStep: string }>;
+    };
+
+    const repaired = overview.sessions.find((s) => s.id === created.session.id);
+    expect(repaired?.maxVisitedStep).toBe('scoping');
+
+    const scopingStep = overview.funnelDropoff.find((d) => d.key === 'scoping');
+    const previewStep = overview.funnelDropoff.find((d) => d.key === 'preview_ready');
+    const ownershipStep = overview.funnelDropoff.find((d) => d.key === 'ownership_setup');
+    expect(scopingStep && previewStep && ownershipStep).toBeTruthy();
+    // Fresh unpreviewed session must be in scoping, NOT in preview_ready or ownership_setup
+    expect(scopingStep!.count).toBeGreaterThan(previewStep!.count);
+    expect(scopingStep!.count).toBeGreaterThan(ownershipStep!.count);
+
+    const detailRes = await callWorker(`/api/admin/sessions/${created.session.id}`, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as {
+      forensicSummary: { furthestStep: string };
+    };
+    expect(detail.forensicSummary.furthestStep).toBe('scoping');
+  });
+
+  it('links late null/pending_ telemetry via visitorId, rejects JSON null with 400, handles [null] & whitespace actionName, and orders 5 parallel batches', async () => {
+    const visitorId = `vis_reg_${Date.now()}`;
+
+    // 1. JSON null body -> 400 (not 500)
+    const nullBodyRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: 'null',
+    });
+    expect(nullBodyRes.status).toBe(400);
+
+    // 2. events: [null] + whitespace-only actionName -> 200 without 500, whitespace becomes 'event'
+    const sanitizedRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: null,
+        visitorId,
+        events: [
+          null,
+          {
+            eventId: `${visitorId}_ws`,
+            clientSeq: 1,
+            clientTs: 1_700_000_001_000,
+            actionName: '   ',
+            category: '   ',
+            step: 'entry',
+          },
+        ],
+      }),
+    });
+    expect(sanitizedRes.status).toBe(200);
+    const sanitizedJson = (await sanitizedRes.json()) as { ok: boolean; count: number };
+    expect(sanitizedJson.ok).toBe(true);
+    expect(sanitizedJson.count).toBe(1);
+
+    // 3. Create session with same visitorId
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectType: 'website',
+        sectorHint: 'Telemetry Regression Store',
+        visitorId,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    // 4. Late pre-session batch with sessionId: null AND optimistic pending_* sessionId
+    const lateNullRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: null,
+        visitorId,
+        events: [
+          {
+            eventId: `${visitorId}_late_null`,
+            clientSeq: 2,
+            clientTs: 1_700_000_002_000,
+            actionName: 'late_null_linked',
+            step: 'scoping',
+          },
+        ],
+      }),
+    });
+    expect(lateNullRes.status).toBe(200);
+
+    const pendingRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'pending_optimistic_123',
+        visitorId,
+        events: [
+          {
+            eventId: `${visitorId}_pending`,
+            clientSeq: 3,
+            clientTs: 1_700_000_003_000,
+            actionName: 'pending_normalized_linked',
+            step: 'scoping',
+          },
+        ],
+      }),
+    });
+    expect(pendingRes.status).toBe(200);
+
+    // 5. 5 parallel out-of-order + duplicate batches
+    const parallelPayloads = [
+      { seq: 8, ts: 1_700_000_008_000, name: 'step_8_latest', dupSeq: 4, dupTs: 1_700_000_004_000, dupName: 'step_4' },
+      { seq: 5, ts: 1_700_000_005_000, name: 'step_5', dupSeq: 8, dupTs: 1_700_000_008_000, dupName: 'step_8_latest' },
+      { seq: 4, ts: 1_700_000_004_000, name: 'step_4', dupSeq: 5, dupTs: 1_700_000_005_000, dupName: 'step_5' },
+      { seq: 7, ts: 1_700_000_007_000, name: 'step_7', dupSeq: 6, dupTs: 1_700_000_006_000, dupName: 'step_6' },
+      { seq: 6, ts: 1_700_000_006_000, name: 'step_6', dupSeq: 7, dupTs: 1_700_000_007_000, dupName: 'step_7' },
+    ];
+    const parallelResponses = await Promise.all(
+      parallelPayloads.map((p) =>
+        callWorker('/api/telemetry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: session.id,
+            visitorId,
+            events: [
+              {
+                eventId: `${visitorId}_p_${p.seq}`,
+                clientSeq: p.seq,
+                clientTs: p.ts,
+                actionName: p.name,
+                step: 'scoping',
+              },
+              {
+                eventId: `${visitorId}_p_${p.dupSeq}`,
+                clientSeq: p.dupSeq,
+                clientTs: p.dupTs,
+                actionName: p.dupName,
+                step: 'scoping',
+              },
+            ],
+          }),
+        })
+      )
+    );
+    for (const res of parallelResponses) {
+      expect(res.status).toBe(200);
+    }
+
+    const adminRes = await callWorker(`/api/admin/sessions/${session.id}`, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(adminRes.status).toBe(200);
+    const adminData = (await adminRes.json()) as {
+      session: { lastEventName: string; eventCount: number };
+      events: Array<{ clientSeq: number; actionName: string; sessionId: string | null }>;
+      forensicSummary: { totalEvents: number; lastActionName: string };
+    };
+
+    expect(adminData.events.map((e) => e.clientSeq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(adminData.events[0].actionName).toBe('event');
+    expect(adminData.events.every((e) => e.sessionId === session.id)).toBe(true);
+    expect(adminData.session.eventCount).toBe(8);
+    expect(adminData.session.lastEventName).toBe('step_8_latest');
+    expect(adminData.forensicSummary.totalEvents).toBe(8);
+    expect(adminData.forensicSummary.lastActionName).toBe('step_8_latest');
+  });
+
+  it('reports accurate forensicSummary.lastActionName and totalEvents when session exceeds 500 telemetry events', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'High Volume Telemetry' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    // Insert 505 events in batches of 55
+    const baseTs = 1_700_100_000_000;
+    for (let offset = 0; offset < 505; offset += 55) {
+      const batch = [];
+      for (let i = offset; i < Math.min(505, offset + 55); i++) {
+        batch.push({
+          eventId: `${session.id}_bulk_${i + 1}`,
+          clientSeq: i + 1,
+          clientTs: baseTs + (i + 1) * 1000,
+          actionName: i === 504 ? 'final_505th_action' : `bulk_action_${i + 1}`,
+          step: 'scoping',
+        });
+      }
+      const res = await callWorker('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: session.id, events: batch }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const adminRes = await callWorker(`/api/admin/sessions/${session.id}`, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(adminRes.status).toBe(200);
+    const adminData = (await adminRes.json()) as {
+      events: unknown[];
+      session: { eventCount: number; lastEventName: string };
+      forensicSummary: { totalEvents: number; lastActionName: string };
+    };
+
+    expect(adminData.events).toHaveLength(500);
+    expect(adminData.session.eventCount).toBe(505);
+    expect(adminData.session.lastEventName).toBe('final_505th_action');
+    expect(adminData.forensicSummary.totalEvents).toBe(505);
+    expect(adminData.forensicSummary.lastActionName).toBe('final_505th_action');
+  });
 });

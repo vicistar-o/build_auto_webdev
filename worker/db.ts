@@ -59,7 +59,7 @@ const SCHEMA_STATEMENTS = [
     derived_email TEXT NOT NULL DEFAULT '',
     contact_captured INTEGER NOT NULL DEFAULT 0,
     funnel_step TEXT NOT NULL DEFAULT 'entry',
-    max_visited_step TEXT NOT NULL DEFAULT 'ownership_setup',
+    max_visited_step TEXT NOT NULL DEFAULT 'scoping',
     launch_timeline TEXT NOT NULL DEFAULT '',
     budget_range TEXT NOT NULL DEFAULT '',
     audio_qualified INTEGER NOT NULL DEFAULT 0,
@@ -261,6 +261,20 @@ async function ensurePlatformConfigDefaults(db: D1Database): Promise<void> {
     .run();
 }
 
+async function ensureMaxVisitedStepCleanup(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE project_sessions
+       SET max_visited_step = CASE WHEN preview_html != '' THEN 'preview_ready' ELSE 'scoping' END
+       WHERE max_visited_step = 'ownership_setup'
+         AND (ownership_mode IS NULL OR ownership_mode = '')
+         AND owner_name = ''
+         AND contact_captured = 0
+         AND funnel_step IN ('entry', 'scoping', 'preview_ready')`
+    )
+    .run();
+}
+
 export async function ensureDbInitialized(db: D1Database): Promise<void> {
   try {
     const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
@@ -268,6 +282,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
       await ensureProjectSessionsColumns(db);
       await ensureTelemetryEventsColumns(db);
       await ensurePlatformConfigDefaults(db);
+      await ensureMaxVisitedStepCleanup(db);
       return;
     }
   } catch {
@@ -281,6 +296,7 @@ export async function ensureDbInitialized(db: D1Database): Promise<void> {
         await ensureProjectSessionsColumns(db);
         await ensureTelemetryEventsColumns(db);
         await ensurePlatformConfigDefaults(db);
+        await ensureMaxVisitedStepCleanup(db);
         return;
       }
     } catch {
