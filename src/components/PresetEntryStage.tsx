@@ -22,6 +22,7 @@ import type {
   SavedStep4Progress,
 } from '../types';
 import { formatMoney } from '../lib/stage4Pricing';
+import { triggerHaptic } from '../lib/haptics';
 import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 
 interface PresetEntryStageProps {
@@ -93,6 +94,16 @@ export function PresetEntryStage({
   const [typedText, setTypedText] = useState(TYPEWRITER_PHRASES[0]);
   const [isDeleting, setIsDeleting] = useState(false);
   const [pendingSwitchType, setPendingSwitchType] = useState<ProjectType | null>(null);
+  const [tappedPreset, setTappedPreset] = useState<ProjectType | null>(null);
+  const presetTapTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (presetTapTimerRef.current !== null) {
+        window.clearTimeout(presetTapTimerRef.current);
+      }
+    };
+  }, []);
 
   // Expandable 1-page agreement summary inside the Certification Card
   const [agreementOpen, setAgreementOpen] = useState(false);
@@ -174,19 +185,27 @@ export function PresetEntryStage({
   };
 
   const handlePresetTap = (projectType: ProjectType) => {
+    if (presetTapTimerRef.current !== null) return;
+    triggerHaptic('rhythmTap');
+    setTappedPreset(projectType);
     recordTelemetryEvent(activeSession?.id ?? null, 'tapped_preset_card', 'funnel', 'entry', {
       projectType,
       hasActiveSession: Boolean(activeSession),
     });
-    if (activeSession && onContinueActiveProject && onClearAndStartFresh) {
-      recordTelemetryEvent(activeSession.id, 'opened_project_switch_modal', 'funnel', 'entry', {
-        requestedType: projectType,
-        activeType: activeSession.projectType,
-      });
-      setPendingSwitchType(projectType);
-      return;
-    }
-    onSelectPreset(projectType);
+
+    presetTapTimerRef.current = window.setTimeout(() => {
+      presetTapTimerRef.current = null;
+      setTappedPreset(null);
+      if (activeSession && onContinueActiveProject && onClearAndStartFresh) {
+        recordTelemetryEvent(activeSession.id, 'opened_project_switch_modal', 'funnel', 'entry', {
+          requestedType: projectType,
+          activeType: activeSession.projectType,
+        });
+        setPendingSwitchType(projectType);
+        return;
+      }
+      onSelectPreset(projectType);
+    }, 140);
   };
 
   const existingProjectName =
@@ -389,7 +408,9 @@ export function PresetEntryStage({
           <button
             id="preset-mobile-app"
             type="button"
-            className="entry-option-btn entry-option-btn-primary anim-sheen"
+            className={`entry-option-btn entry-option-btn-primary anim-sheen ${
+              tappedPreset === 'mobile_app' ? 'is-tapped' : ''
+            }`}
             disabled={loading}
             onClick={() => handlePresetTap('mobile_app')}
           >
@@ -408,7 +429,7 @@ export function PresetEntryStage({
           <button
             id="preset-website"
             type="button"
-            className="entry-option-btn"
+            className={`entry-option-btn ${tappedPreset === 'website' ? 'is-tapped' : ''}`}
             disabled={loading}
             onClick={() => handlePresetTap('website')}
           >
@@ -427,7 +448,7 @@ export function PresetEntryStage({
           <button
             id="preset-both"
             type="button"
-            className="entry-option-btn"
+            className={`entry-option-btn ${tappedPreset === 'both' ? 'is-tapped' : ''}`}
             disabled={loading}
             onClick={() => handlePresetTap('both')}
           >

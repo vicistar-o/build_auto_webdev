@@ -806,8 +806,30 @@
   box-shadow: 0 10px 24px rgba(0, 196, 106, 0.28);
 }
 
-.entry-option-btn:active {
-  transform: scale(0.985);
+.entry-option-btn:active,
+.entry-option-btn.is-tapped {
+  transform: scale3d(0.985, 0.985, 1);
+}
+
+.entry-option-btn.is-tapped {
+  border-color: #00c46a;
+  background: #f2fbf6;
+  box-shadow: 0 0 0 3px rgba(0, 196, 106, 0.16), 0 6px 18px rgba(0, 196, 106, 0.14);
+}
+
+.entry-option-btn-primary.is-tapped {
+  background: #00b863;
+  border-color: #009e54;
+  box-shadow: 0 0 0 3px rgba(0, 196, 106, 0.28), 0 8px 22px rgba(0, 196, 106, 0.26);
+}
+
+.entry-option-btn.is-tapped .entry-option-arrow {
+  color: #00a859;
+  transform: translate3d(2px, 0, 0);
+}
+
+.entry-option-btn-primary.is-tapped .entry-option-arrow {
+  color: #042917;
 }
 
 .entry-option-left {
@@ -2055,6 +2077,7 @@ html[data-korapay-open='true'] .commitment-portal {
 
 .stage4-card-inner {
   padding: 20px 16px 24px;
+  overflow-x: hidden;
 }
 
 .stage4-card-inner.is-final-step {
@@ -2162,14 +2185,25 @@ html[data-korapay-open='true'] .commitment-portal {
   box-shadow: 0 6px 18px rgba(0, 196, 106, 0.08);
 }
 
-.choice-card.selected {
+.choice-card.selected,
+.choice-card.is-tapped {
   border-color: #00c46a;
   background: #f2fbf6;
-  box-shadow: 0 0 0 3px rgba(0, 196, 106, 0.14);
+  box-shadow: 0 0 0 3px rgba(0, 196, 106, 0.16);
 }
 
-.choice-card:active {
-  transform: scale(0.99);
+.choice-card:active,
+.choice-card.is-tapped {
+  transform: scale3d(0.985, 0.985, 1);
+}
+
+.choice-card.is-tapped .choice-check,
+.choice-card.is-tapped .choice-arrow {
+  animation: tactileCheckPulse 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.choice-card.is-tapped .choice-arrow {
+  color: #00a859;
 }
 
 .choice-card-top {
@@ -2192,7 +2226,8 @@ html[data-korapay-open='true'] .commitment-portal {
   flex-shrink: 0;
 }
 
-.choice-card.selected .choice-check {
+.choice-card.selected .choice-check,
+.choice-card.is-tapped .choice-check {
   background: #00c46a;
   border-color: #00c46a;
   color: #042416;

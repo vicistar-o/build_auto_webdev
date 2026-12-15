@@ -668,26 +668,31 @@ export function FunnelHomePage() {
     userInteractionVersionRef.current += 1;
     needsGestureRearmRef.current = false;
     setErrorBanner('');
-    try {
-      const data = await fetchSession(savedStep4.sessionId);
-      if (data.session.paymentStatus === 'paid' || data.session.paymentStatus === 'proof_uploaded') {
-        const updatedPaid = savePaidProject(data.session);
+
+    const applyResumedSession = (
+      targetSession: ProjectSessionDTO,
+      targetMessages: ScopingMessageDTO[],
+      targetConfig: PublicPlatformConfig
+    ) => {
+      if (targetSession.paymentStatus === 'paid' || targetSession.paymentStatus === 'proof_uploaded') {
+        const updatedPaid = savePaidProject(targetSession);
         setPaidProjects(updatedPaid);
         clearStep4Progress();
         clearLocalFunnelState();
         setSavedStep4(null);
-        navigate(`/project/${data.session.slug}`);
+        setModalOpen(false);
+        navigate(`/project/${targetSession.slug}`);
         return;
       }
       const peakStep =
-        resolvePeakCommitmentStep(data.session, savedStep4.maxVisitedStep || savedStep4.step) ||
+        resolvePeakCommitmentStep(targetSession, savedStep4.maxVisitedStep || savedStep4.step) ||
         'ownership_setup';
       const restoredStage: 'scoping' | 'preview_ready' =
-        data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping';
-      saveCurrentSessionId(data.session.id);
-      setSession(data.session);
-      setMessages(data.messages);
-      setConfig(data.config);
+        targetSession.previewBlueprint || targetSession.previewHtml ? 'preview_ready' : 'scoping';
+      saveCurrentSessionId(targetSession.id);
+      setSession(targetSession);
+      setMessages(targetMessages);
+      setConfig(targetConfig);
       stageRef.current = restoredStage;
       modalOpenRef.current = true;
       setStage(restoredStage);
@@ -697,9 +702,42 @@ export function FunnelHomePage() {
         pickHighestCommitmentStep(savedStep4.maxVisitedStep, savedStep4.step, peakStep) || peakStep
       );
       setModalInitialExitView('none');
-      setTriggeredFeature(data.session.triggeredFeature || 'Resume Stage-1 Setup');
+      setTriggeredFeature(targetSession.triggeredFeature || 'Resume Stage-1 Setup');
       setModalOpen(true);
       armHistoryGuard(false);
+    };
+
+    const localState = readLocalFunnelState();
+    const localSessionMatch =
+      session && session.id === savedStep4.sessionId
+        ? session
+        : localState?.session?.id === savedStep4.sessionId
+        ? localState.session
+        : null;
+
+    if (localSessionMatch) {
+      const localMessages =
+        session && session.id === savedStep4.sessionId
+          ? messages
+          : localState?.messages || [];
+      applyResumedSession(localSessionMatch, localMessages, config);
+      // Silently refresh in background without blocking the user
+      void fetchSession(savedStep4.sessionId)
+        .then((data) => {
+          if (data.session.paymentStatus === 'paid' || data.session.paymentStatus === 'proof_uploaded') {
+            applyResumedSession(data.session, data.messages, data.config);
+            return;
+          }
+          setSession((prev) => (prev && prev.id === data.session.id ? { ...prev, ...data.session } : prev));
+          setConfig(data.config);
+        })
+        .catch(() => {});
+      return;
+    }
+
+    try {
+      const data = await fetchSession(savedStep4.sessionId);
+      applyResumedSession(data.session, data.messages, data.config);
     } catch {
       clearStep4Progress();
       setSavedStep4(null);

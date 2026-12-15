@@ -145,6 +145,101 @@ function ProjectCommitmentModalInner({
 
   const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
   const isForward = navDirection === 'forward';
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const [tappedChoiceKey, setTappedChoiceKey] = useState<string | null>(null);
+  const tapTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const syncFunnelInBackground = useCallback(
+    (sessionId: string, patchPayload: Parameters<typeof patchFunnelState>[1]) => {
+      const latest = sessionRef.current;
+      const mergedMaxVisited = patchPayload.maxVisitedStep
+        ? pickHighestCommitmentStep(
+            latest.maxVisitedStep,
+            patchPayload.maxVisitedStep as CommitmentStep
+          ) || (patchPayload.maxVisitedStep as CommitmentStep)
+        : latest.maxVisitedStep;
+
+      const optimisticSession: ProjectSessionDTO = {
+        ...latest,
+        ...(patchPayload.triggeredFeature !== undefined
+          ? { triggeredFeature: patchPayload.triggeredFeature }
+          : {}),
+        ...(patchPayload.ownershipMode !== undefined
+          ? { ownershipMode: patchPayload.ownershipMode }
+          : {}),
+        ...(patchPayload.projectTitle !== undefined
+          ? { projectTitle: patchPayload.projectTitle }
+          : {}),
+        ...(patchPayload.ownerName !== undefined ? { ownerName: patchPayload.ownerName } : {}),
+        ...(patchPayload.notifMethod !== undefined
+          ? { notifMethod: patchPayload.notifMethod }
+          : {}),
+        ...(patchPayload.notifContact !== undefined
+          ? { notifContact: patchPayload.notifContact }
+          : {}),
+        ...(patchPayload.notifDisplay !== undefined
+          ? { notifDisplay: patchPayload.notifDisplay }
+          : {}),
+        ...(patchPayload.contactCaptured !== undefined
+          ? { contactCaptured: patchPayload.contactCaptured }
+          : {}),
+        ...(patchPayload.funnelStep !== undefined
+          ? { funnelStep: patchPayload.funnelStep as CommitmentStep }
+          : {}),
+        ...(mergedMaxVisited !== undefined ? { maxVisitedStep: mergedMaxVisited } : {}),
+        ...(patchPayload.launchTimeline !== undefined
+          ? { launchTimeline: patchPayload.launchTimeline }
+          : {}),
+        ...(patchPayload.budgetRange !== undefined
+          ? { budgetRange: patchPayload.budgetRange }
+          : {}),
+        ...(patchPayload.audioQualified !== undefined
+          ? { audioQualified: patchPayload.audioQualified }
+          : {}),
+      };
+
+      onSessionUpdated(optimisticSession);
+
+      void patchFunnelState(sessionId, patchPayload)
+        .then((res) => {
+          if (res?.session) onSessionUpdated(res.session);
+        })
+        .catch(() => {
+          window.setTimeout(() => {
+            void patchFunnelState(sessionId, patchPayload)
+              .then((res) => {
+                if (res?.session) onSessionUpdated(res.session);
+              })
+              .catch(() => {});
+          }, 1200);
+        });
+    },
+    [onSessionUpdated]
+  );
+
+  const runTactileChoiceTap = useCallback(
+    (choiceKey: string, applyImmediateState: () => void, advance: () => void) => {
+      if (tapTimerRef.current !== null) return;
+      setTappedChoiceKey(choiceKey);
+      applyImmediateState();
+      tapTimerRef.current = window.setTimeout(() => {
+        tapTimerRef.current = null;
+        setTappedChoiceKey(null);
+        advance();
+      }, 140);
+    },
+    []
+  );
   const maxVisitedStepRef = useRef<CommitmentStep>(
     pickHighestCommitmentStep(session.maxVisitedStep, session.funnelStep, safeInitialStep) ||
       safeInitialStep
@@ -224,7 +319,6 @@ function ProjectCommitmentModalInner({
   // Exit-Intent Inquiry
   const [inquiryWhatsapp, setInquiryWhatsapp] = useState(session.notifContact || '');
   const [inquiryQuestion, setInquiryQuestion] = useState('');
-  const [submittingInquiry, setSubmittingInquiry] = useState(false);
   const [inquiryId, setInquiryId] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState('');
 
@@ -550,21 +644,26 @@ function ProjectCommitmentModalInner({
 
   // Beat 1: Ownership Selection
   const handleSelectOwnership = (mode: OwnershipMode) => {
-    triggerHaptic('rhythmTap');
-    setOwnershipMode(mode);
-    logFunnelTelemetry(session.id, 'selected_ownership_mode', 'funnel', 'ownership_setup', {
-      mode,
-    });
-    void patchFunnelState(session.id, {
-      ownershipMode: mode,
-      triggeredFeature,
-      funnelStep: 'workspace_entry',
-      maxVisitedStep: 'workspace_entry',
-    }).then((r) => r.session && onSessionUpdated(r.session));
-    advanceToStep('workspace_entry');
+    runTactileChoiceTap(
+      `ownership:${mode}`,
+      () => {
+        triggerHaptic('rhythmTap');
+        setOwnershipMode(mode);
+        logFunnelTelemetry(session.id, 'selected_ownership_mode', 'funnel', 'ownership_setup', {
+          mode,
+        });
+        syncFunnelInBackground(session.id, {
+          ownershipMode: mode,
+          triggeredFeature,
+          funnelStep: 'workspace_entry',
+          maxVisitedStep: 'workspace_entry',
+        });
+      },
+      () => advanceToStep('workspace_entry')
+    );
   };
 
-  // Beat 2: Workspace Scan (~3.2s) -> Project File Card
+  // Beat 2: Workspace Scan (~3.2s) -> Project File Card (100% optimistic network sync)
   const handleStartWorkspaceScan = async () => {
     const cleanTitle = projectTitle.trim() || session.projectTitle;
     const cleanOwner = ownerName.trim();
@@ -577,6 +676,7 @@ function ProjectCommitmentModalInner({
       titleLength: cleanTitle.length,
     });
     setVerificationStage(1);
+    setNavDirection('forward');
     currentStepRef.current = 'workspace_verifying';
     setCurrentStep('workspace_verifying');
 
@@ -589,47 +689,52 @@ function ProjectCommitmentModalInner({
       triggerHaptic('stagePulse');
     }, 2150);
 
-    const syncPromise = patchFunnelState(session.id, {
+    syncFunnelInBackground(session.id, {
       projectTitle: cleanTitle,
       ownerName: cleanOwner,
       funnelStep: 'workspace_confirm',
       maxVisitedStep: 'workspace_confirm',
-    }).catch(() => null);
+    });
 
-    const [res] = await Promise.all([
-      syncPromise,
-      new Promise<void>((resolve) => setTimeout(resolve, 3200)),
-    ]);
-
-    if (res?.session) onSessionUpdated(res.session);
+    await new Promise<void>((resolve) => setTimeout(resolve, 3200));
     advanceToStep('workspace_confirm');
     triggerHaptic('celebration');
   };
 
   // Beat 3A: Delivery Channel Selection
   const handleSelectNotifMethod = (method: NotifMethod) => {
-    triggerHaptic('rhythmTap');
-    setNotifMethod(method);
-    logFunnelTelemetry(session.id, 'selected_contact_channel', 'funnel', 'notif_select', {
-      channel: method,
-    });
-    if (method === 'email') {
-      setNotifContact(notifContact.includes('@') ? notifContact : '');
-    } else if (!isNgMarket && !notifContact.trim().startsWith('+')) {
-      setNotifContact(`${defaultDialCode} `);
-    } else if (notifContact.includes('@')) {
-      setNotifContact('');
-    }
-    advanceToStep('notif_input');
+    runTactileChoiceTap(
+      `notif:${method}`,
+      () => {
+        triggerHaptic('rhythmTap');
+        setNotifMethod(method);
+        logFunnelTelemetry(session.id, 'selected_contact_channel', 'funnel', 'notif_select', {
+          channel: method,
+        });
+        if (method === 'email') {
+          setNotifContact(notifContact.includes('@') ? notifContact : '');
+        } else if (!isNgMarket && !notifContact.trim().startsWith('+')) {
+          setNotifContact(`${defaultDialCode} `);
+        } else if (notifContact.includes('@')) {
+          setNotifContact('');
+        }
+        syncFunnelInBackground(session.id, {
+          notifMethod: method,
+          funnelStep: 'notif_input',
+          maxVisitedStep: 'notif_input',
+        });
+      },
+      () => advanceToStep('notif_input')
+    );
   };
 
-  // Beat 3B: Contact Input -> Instant DB Lead Save
+  // Beat 3B: Contact Input -> 100% Optimistic Instant Transition + Background DB Lead Save
   const contactStepValid =
     notifMethod === 'email'
       ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(notifContact.trim())
       : isValidInternationalOrNgPhone(notifContact, visitorCountry);
 
-  const handleSubmitNotifContact = async () => {
+  const handleSubmitNotifContact = () => {
     if (!contactStepValid) return;
 
     triggerHaptic('medium');
@@ -643,16 +748,15 @@ function ProjectCommitmentModalInner({
       setInquiryWhatsapp(cleanContact);
     }
 
-    const res = await patchFunnelState(session.id, {
+    syncFunnelInBackground(session.id, {
       notifMethod,
       notifContact: cleanContact,
       notifDisplay: display,
       contactCaptured: true,
       funnelStep: 'notif_confirm',
       maxVisitedStep: 'notif_confirm',
-    }).catch(() => null);
+    });
 
-    if (res?.session) onSessionUpdated(res.session);
     logFunnelTelemetry(session.id, 'submitted_contact_line', 'conversion', 'notif_input', {
       channel: notifMethod,
       visitorCountry,
@@ -666,42 +770,52 @@ function ProjectCommitmentModalInner({
     logFunnelTelemetry(session.id, 'confirmed_contact_line', 'funnel', 'notif_confirm', {
       channel: notifMethod,
     });
-    void patchFunnelState(session.id, {
+    syncFunnelInBackground(session.id, {
       funnelStep: 'launch_timeline',
       maxVisitedStep: 'launch_timeline',
-    }).then((r) => r.session && onSessionUpdated(r.session));
+    });
     advanceToStep('launch_timeline');
   };
 
   // Beat 4: 1-Tap Launch Timeline -> Beat 5 (budget_select)
   const handleSelectTimeline = (timeline: string) => {
-    triggerHaptic('rhythmTap');
-    setLaunchTimeline(timeline);
-    void patchFunnelState(session.id, {
-      launchTimeline: timeline,
-      funnelStep: 'budget_select',
-      maxVisitedStep: 'budget_select',
-    }).then((r) => r.session && onSessionUpdated(r.session));
-    logFunnelTelemetry(session.id, 'selected_launch_timeline', 'qualification', 'launch_timeline', {
-      launchTimeline: timeline,
-    });
-    advanceToStep('budget_select');
+    runTactileChoiceTap(
+      `timeline:${timeline}`,
+      () => {
+        triggerHaptic('rhythmTap');
+        setLaunchTimeline(timeline);
+        syncFunnelInBackground(session.id, {
+          launchTimeline: timeline,
+          funnelStep: 'budget_select',
+          maxVisitedStep: 'budget_select',
+        });
+        logFunnelTelemetry(session.id, 'selected_launch_timeline', 'qualification', 'launch_timeline', {
+          launchTimeline: timeline,
+        });
+      },
+      () => advanceToStep('budget_select')
+    );
   };
 
   // Beat 5: 1-Tap Budget Range -> Beat 6 (final_commitment)
   const handleSelectBudget = (budget: string) => {
-    triggerHaptic('rhythmTap');
-    setBudgetRange(budget);
-    void patchFunnelState(session.id, {
-      budgetRange: budget,
-      funnelStep: 'final_commitment',
-      maxVisitedStep: 'final_commitment',
-    }).then((r) => r.session && onSessionUpdated(r.session));
-    logFunnelTelemetry(session.id, 'selected_budget_range', 'qualification', 'budget_select', {
-      budgetRange: budget,
-      currency: pricing.currency,
-    });
-    advanceToStep('final_commitment');
+    runTactileChoiceTap(
+      `budget:${budget}`,
+      () => {
+        triggerHaptic('rhythmTap');
+        setBudgetRange(budget);
+        syncFunnelInBackground(session.id, {
+          budgetRange: budget,
+          funnelStep: 'final_commitment',
+          maxVisitedStep: 'final_commitment',
+        });
+        logFunnelTelemetry(session.id, 'selected_budget_range', 'qualification', 'budget_select', {
+          budgetRange: budget,
+          currency: pricing.currency,
+        });
+      },
+      () => advanceToStep('final_commitment')
+    );
   };
 
   // Beat 6: Voice Note Controls
@@ -1083,7 +1197,7 @@ function ProjectCommitmentModalInner({
     }
   };
 
-  const handleSubmitInquiry = async (e: React.FormEvent) => {
+  const handleSubmitInquiry = (e: React.FormEvent) => {
     e.preventDefault();
     setInquiryError('');
     if (!inquiryQuestion.trim()) {
@@ -1094,27 +1208,39 @@ function ProjectCommitmentModalInner({
       setInquiryError('Please enter a valid WhatsApp number so our Senior Expert can reply.');
       return;
     }
-    setSubmittingInquiry(true);
-    try {
-      const res = await submitExitInquiry({
-        sessionId: session.id,
-        fromStep: currentStep,
-        whatsappContact: inquiryWhatsapp.trim(),
-        question: inquiryQuestion.trim(),
+
+    const inquiryPayload = {
+      sessionId: session.id,
+      fromStep: currentStep,
+      whatsappContact: inquiryWhatsapp.trim(),
+      question: inquiryQuestion.trim(),
+    };
+
+    triggerHaptic('success');
+    exitViewRef.current = 'inquiry_sent';
+    setExitView('inquiry_sent');
+
+    void submitExitInquiry(inquiryPayload)
+      .then((res) => {
+        setInquiryId(res.inquiryId);
+        logFunnelTelemetry(session.id, 'submitted_exit_inquiry', 'conversion', currentStep, {
+          fromStep: currentStep,
+          inquiryId: res.inquiryId,
+        });
+      })
+      .catch(() => {
+        window.setTimeout(() => {
+          void submitExitInquiry(inquiryPayload)
+            .then((res) => {
+              setInquiryId(res.inquiryId);
+              logFunnelTelemetry(session.id, 'submitted_exit_inquiry', 'conversion', currentStep, {
+                fromStep: currentStep,
+                inquiryId: res.inquiryId,
+              });
+            })
+            .catch(() => {});
+        }, 1200);
       });
-      logFunnelTelemetry(session.id, 'submitted_exit_inquiry', 'conversion', currentStep, {
-        fromStep: currentStep,
-        inquiryId: res.inquiryId,
-      });
-      setInquiryId(res.inquiryId);
-      triggerHaptic('success');
-      exitViewRef.current = 'inquiry_sent';
-      setExitView('inquiry_sent');
-    } catch (err) {
-      setInquiryError(err instanceof Error ? err.message : 'Could not send question');
-    } finally {
-      setSubmittingInquiry(false);
-    }
   };
 
   const isLocalHost =
@@ -1285,7 +1411,7 @@ function ProjectCommitmentModalInner({
           >
             {/* EXIT VIEW 1: HAVE A QUESTION BEFORE STARTING? */}
             {exitView === 'exit_prompt' && (
-              <div className="anim-fade-in stage4-exit-center">
+              <div key="exit_prompt" className="anim-step-forward stage4-exit-center">
                 <div className="stage4-exit-icon">
                   <HelpCircle size={28} />
                 </div>
@@ -1334,7 +1460,7 @@ function ProjectCommitmentModalInner({
 
             {/* EXIT VIEW 2: MESSAGE SENIOR EXPERT FORM */}
             {exitView === 'need_help' && (
-              <div className="anim-fade-in">
+              <div key="need_help" className="anim-step-forward">
                 <span className="step-pill">Senior Expert Desk</span>
                 <h2 className="modal-h1">Message our Senior Expert</h2>
                 <p className="modal-sub">
@@ -1381,19 +1507,9 @@ function ProjectCommitmentModalInner({
                       id="submit-inquiry-btn"
                       type="submit"
                       className="btn stage4-btn-primary btn-full"
-                      disabled={submittingInquiry}
                     >
-                      {submittingInquiry ? (
-                        <>
-                          <Loader2 size={17} className="anim-spin" />
-                          <span>Sending Question...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Send to Senior Expert</span>
-                          <Send size={16} />
-                        </>
-                      )}
+                      <span>Send to Senior Expert</span>
+                      <Send size={16} />
                     </button>
                     <button
                       id="cancel-inquiry-btn"
@@ -1410,7 +1526,7 @@ function ProjectCommitmentModalInner({
 
             {/* EXIT VIEW 3: INQUIRY SENT */}
             {exitView === 'inquiry_sent' && (
-              <div className="anim-fade-in stage4-exit-center">
+              <div key="inquiry_sent" className="anim-step-forward stage4-exit-center">
                 <div className="stage4-success-icon">
                   <CheckCircle2 size={28} />
                 </div>
@@ -1458,9 +1574,13 @@ function ProjectCommitmentModalInner({
                     </div>
                   )}
 
+                <div
+                  key={currentStep}
+                  className={isForward ? 'anim-step-forward' : 'anim-step-back'}
+                >
                 {/* BEAT 1: OWNERSHIP & DELIVERY MODE (15%) */}
                 {currentStep === 'ownership_setup' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">How should we build and run this for you?</h1>
 
                     <div className="choice-stack">
@@ -1469,7 +1589,7 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className={`choice-card ${
                           ownershipMode === 'managed_business_ownership' ? 'selected' : ''
-                        }`}
+                        } ${tappedChoiceKey === 'ownership:managed_business_ownership' ? 'is-tapped' : ''}`}
                         onClick={() => handleSelectOwnership('managed_business_ownership')}
                       >
                         <div className="choice-card-top">
@@ -1496,7 +1616,7 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className={`choice-card ${
                           ownershipMode === 'direct_code_handover' ? 'selected' : ''
-                        }`}
+                        } ${tappedChoiceKey === 'ownership:direct_code_handover' ? 'is-tapped' : ''}`}
                         onClick={() => handleSelectOwnership('direct_code_handover')}
                       >
                         <div className="choice-card-top">
@@ -1523,7 +1643,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 2A: WORKSPACE & OWNER ENTRY (35%) */}
                 {currentStep === 'workspace_entry' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">Who should this project file be registered under?</h1>
 
                     <div className="field-group">
@@ -1571,7 +1691,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 2B: ~3.2s WORKSPACE PROVISIONING SCAN (35%) */}
                 {currentStep === 'workspace_verifying' && (
-                  <div className="verify-scan-box anim-fade-in">
+                  <div className="verify-scan-box">
                     <div className="verify-mark-wrap">
                       <EngineeringMotionMark size={52} />
                     </div>
@@ -1611,7 +1731,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 2C: OFFICIAL ALIAX PROJECT FILE CARD (35%) */}
                 {currentStep === 'workspace_confirm' && (
-                  <div className="anim-fade-in">
+                  <div>
                     <h1 className="modal-h1">Project File Ready</h1>
                     <p className="modal-sub">
                       Confirm your registration details below before we lock your delivery channel.
@@ -1665,6 +1785,10 @@ function ProjectCommitmentModalInner({
                             'funnel',
                             'workspace_confirm'
                           );
+                          syncFunnelInBackground(session.id, {
+                            funnelStep: 'notif_select',
+                            maxVisitedStep: 'notif_select',
+                          });
                           advanceToStep('notif_select');
                         }}
                       >
@@ -1696,7 +1820,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 3A: DELIVERY CHANNEL SELECTION (55%) */}
                 {currentStep === 'notif_select' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">
                       Where should your Senior Engineer send your sample preview link?
                     </h1>
@@ -1705,7 +1829,9 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-whatsapp-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'whatsapp' ? 'selected' : ''}`}
+                        className={`choice-card ${notifMethod === 'whatsapp' ? 'selected' : ''} ${
+                          tappedChoiceKey === 'notif:whatsapp' ? 'is-tapped' : ''
+                        }`}
                         onClick={() => handleSelectNotifMethod('whatsapp')}
                       >
                         <div className="choice-card-top">
@@ -1730,7 +1856,9 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-sms-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'sms' ? 'selected' : ''}`}
+                        className={`choice-card ${notifMethod === 'sms' ? 'selected' : ''} ${
+                          tappedChoiceKey === 'notif:sms' ? 'is-tapped' : ''
+                        }`}
                         onClick={() => handleSelectNotifMethod('sms')}
                       >
                         <div className="choice-row">
@@ -1749,7 +1877,9 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-email-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'email' ? 'selected' : ''}`}
+                        className={`choice-card ${notifMethod === 'email' ? 'selected' : ''} ${
+                          tappedChoiceKey === 'notif:email' ? 'is-tapped' : ''
+                        }`}
                         onClick={() => handleSelectNotifMethod('email')}
                       >
                         <div className="choice-row">
@@ -1770,7 +1900,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 3B: GEO-AWARE CONTACT INPUT (55%) */}
                 {currentStep === 'notif_input' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">
                       Enter your{' '}
                       {notifMethod === 'email'
@@ -1852,7 +1982,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 3C: INSTANT CONTACT CONFIRMATION (55%, NO DELAY) */}
                 {currentStep === 'notif_confirm' && (
-                  <div className="anim-fade-in">
+                  <div>
                     <h1 className="modal-h1">Confirm your contact line</h1>
                     <p className="modal-sub">
                       Make sure this is accurate so your Senior Expert can reach you without delay.
@@ -1909,7 +2039,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 4: LAUNCH TIMELINE (70%, 1-TAP) */}
                 {currentStep === 'launch_timeline' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">When would you like to launch this?</h1>
 
                     <div className="choice-stack">
@@ -1920,7 +2050,7 @@ function ProjectCommitmentModalInner({
                           type="button"
                           className={`choice-card choice-card-compact ${
                             launchTimeline === option ? 'selected' : ''
-                          }`}
+                          } ${tappedChoiceKey === `timeline:${option}` ? 'is-tapped' : ''}`}
                           onClick={() => handleSelectTimeline(option)}
                         >
                           <div className="choice-row choice-row-between">
@@ -1940,7 +2070,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 5: PROJECT BUDGET RANGE (85%, 1-TAP, EXACT LOCKED SPEC) */}
                 {currentStep === 'budget_select' && (
-                  <div className={isForward ? 'anim-fade-in' : ''}>
+                  <div>
                     <h1 className="modal-h1">What budget do you have in mind for this project?</h1>
                     <p className="stage4-expert-sub">
                       <ShieldCheck size={15} />
@@ -1955,7 +2085,7 @@ function ProjectCommitmentModalInner({
                           type="button"
                           className={`choice-card choice-card-compact ${
                             budgetRange === option ? 'selected' : ''
-                          }`}
+                          } ${tappedChoiceKey === `budget:${option}` ? 'is-tapped' : ''}`}
                           onClick={() => handleSelectBudget(option)}
                         >
                           <div className="choice-row choice-row-between">
@@ -1970,7 +2100,7 @@ function ProjectCommitmentModalInner({
 
                 {/* BEAT 6: FINAL COMMITMENT (100% — ZERO-SCROLL MOBILE LAYOUT) */}
                 {currentStep === 'final_commitment' && (
-                  <div className="anim-fade-in stage4-final-wrap">
+                  <div className="stage4-final-wrap">
                     <h1 className="modal-h1 stage4-final-h1">Review &amp; start your project</h1>
 
                     {/* Entirely Tappable Voice Note Card */}
@@ -2344,6 +2474,7 @@ function ProjectCommitmentModalInner({
                     )}
                   </div>
                 )}
+                </div>
               </>
             )}
           </div>
