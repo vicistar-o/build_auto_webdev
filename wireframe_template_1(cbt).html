@@ -1,0 +1,1724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wrightsville CBT — Desktop Application Architecture Blueprint</title>
+
+  <!-- Crisp architectural typography (falls back gracefully offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =========================================================================
+       TEMPLATE THEME VARIABLES — EDIT THESE TO REBRAND ANY NEW BLUEPRINT
+       ========================================================================= */
+    :root {
+      /* Brand Palette */
+      --blue-deep: #10327a;
+      --blue-mid: #164096;
+      --blue-dark: #0c2661;
+      --blue-tint: #e3e9f3;
+
+      --gold-main: #c69135;
+      --gold-light: #d4a143;
+      --gold-dark: #ae7b22;
+      --gold-pill: #eec87b;
+
+      --green-main: #169557;
+      --green-light: #1ca863;
+      --green-dark: #107d47;
+      --green-soft-bg: #d7f3e3;
+      --green-soft-box: #bfe8d1;
+      --green-text: #0d5c35;
+
+      /* Neutral & Structural Wireframe Tokens */
+      --canvas-bg: #f8f9fc;
+      --grid-line: rgba(148, 163, 184, 0.24);
+      --grid-size: 18px;
+
+      --surface-white: #ffffff;
+      --surface-panel: #f2f5fa;
+      --surface-chrome: #e6eaf2;
+      --surface-muted: #f4f6fa;
+
+      --ink-primary: #111827;
+      --ink-secondary: #374151;
+      --ink-muted: #64748b;
+
+      --frame-border: #2b3240;
+      --card-border: #cfd7e3;
+      --divider-light: #dce2ec;
+
+      --danger-bg: #fde8e6;
+      --danger-text: #c93b2b;
+
+      /* Typography */
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-display: "Barlow", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+
+      /* Radii & Shadows */
+      --radius-window: 10px;
+      --radius-card: 10px;
+      --radius-control: 8px;
+      --shadow-window: 0 6px 20px rgba(15, 23, 42, 0.06);
+      --shadow-card: 0 3px 10px rgba(15, 23, 42, 0.04);
+      --shadow-pill: 0 3px 8px rgba(15, 23, 42, 0.12);
+    }
+
+    /* =========================================================================
+       RESET & FULL-CANVAS BLUEPRINT GRID
+       ========================================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      color: var(--ink-primary);
+      background-color: var(--canvas-bg);
+      background-image:
+        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+      background-size: var(--grid-size) var(--grid-size);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =========================================================================
+       1. FULL-WIDTH TOP HEADER BAR
+       ========================================================================= */
+    .top-header {
+      width: 100%;
+      background: var(--surface-white);
+      border-bottom: 1px solid #d7dfe9;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      padding: 16px clamp(20px, 2.8vw, 44px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(14px, 1.8vw, 28px);
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    /* 1A. Brand Identity */
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .brand-shield-lg {
+      width: clamp(50px, 4.2vw, 68px);
+      height: clamp(50px, 4.2vw, 68px);
+      flex-shrink: 0;
+    }
+
+    .brand-wordmark {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.05;
+    }
+
+    .brand-title {
+      font-size: clamp(24px, 2.25vw, 36px);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      white-space: nowrap;
+    }
+
+    .brand-title .name-primary {
+      color: var(--blue-deep);
+    }
+
+    .brand-title .name-accent {
+      color: var(--gold-main);
+    }
+
+    .brand-subtitle {
+      margin-top: 4px;
+      font-family: var(--font-display);
+      font-size: clamp(11px, 0.92vw, 14px);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--ink-primary);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    /* 1B. Center Highlight Pills */
+    .header-pills {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(10px, 1.1vw, 18px);
+      flex: 1;
+      min-width: 0;
+    }
+
+    .highlight-pill {
+      border-radius: 11px;
+      padding: clamp(9px, 0.8vw, 13px) clamp(12px, 1.25vw, 20px);
+      color: #ffffff;
+      box-shadow: var(--shadow-pill);
+      line-height: 1.32;
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.94vw, 15px);
+      white-space: nowrap;
+    }
+
+    .highlight-pill strong {
+      font-weight: 700;
+    }
+
+    .highlight-pill span {
+      display: block;
+      font-weight: 500;
+      opacity: 0.94;
+    }
+
+    .pill-blue {
+      background: linear-gradient(135deg, var(--blue-mid) 0%, var(--blue-dark) 100%);
+    }
+
+    .pill-gold {
+      background: linear-gradient(135deg, var(--gold-light) 0%, var(--gold-dark) 100%);
+    }
+
+    .pill-green {
+      background: linear-gradient(135deg, var(--green-light) 0%, var(--green-dark) 100%);
+    }
+
+    /* 1C. Right Blueprint Tag */
+    .blueprint-tag {
+      border: 1.5px solid var(--frame-border);
+      border-radius: 10px;
+      background: #f9fafc;
+      padding: clamp(9px, 0.8vw, 13px) clamp(13px, 1.2vw, 20px);
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.95vw, 15px);
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: 0.015em;
+      color: var(--ink-primary);
+      text-transform: uppercase;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       2. MAIN WORKSPACE BENTO GRID
+       ========================================================================= */
+    .workspace {
+      flex: 1;
+      width: 100%;
+      padding: clamp(22px, 2.8vw, 44px) clamp(20px, 2.8vw, 46px);
+      display: grid;
+      grid-template-columns: minmax(0, 56fr) clamp(22px, 2.5vw, 44px) minmax(0, 22.8fr) clamp(34px, 3vw, 50px) minmax(0, 16.5fr);
+      align-items: stretch;
+    }
+
+    /* =========================================================================
+       SHARED DESKTOP WINDOW FRAME CHROME
+       ========================================================================= */
+    .app-window {
+      background: var(--surface-panel);
+      border: 1.5px solid var(--frame-border);
+      border-radius: var(--radius-window);
+      box-shadow: var(--shadow-window);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .window-titlebar {
+      height: 36px;
+      background: var(--surface-chrome);
+      border-bottom: 1.2px solid var(--frame-border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .window-left-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .traffic-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .traffic-dots span {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      border: 1.3px solid var(--frame-border);
+      background: transparent;
+      display: inline-block;
+    }
+
+    .window-title {
+      font-family: var(--font-display);
+      font-size: clamp(13px, 0.98vw, 15.5px);
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .window-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--frame-border);
+      flex-shrink: 0;
+    }
+
+    .window-controls svg {
+      width: 12px;
+      height: 12px;
+      display: block;
+    }
+
+    /* =========================================================================
+       2A. LEFT COLUMN: MAIN DESKTOP APP WINDOW
+       ========================================================================= */
+    .main-app-window {
+      grid-column: 1;
+    }
+
+    /* App Top Navigation Bar */
+    .app-topbar {
+      background: var(--surface-white);
+      border-bottom: 1px solid var(--divider-light);
+      padding: 10px 18px;
+      display: grid;
+      grid-template-columns: 24.5% 1fr auto;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    .app-mini-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .app-mini-brand svg {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+
+    .app-mini-brand-text {
+      font-size: clamp(14px, 1.05vw, 17px);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .app-mini-brand-text .blue { color: var(--blue-deep); }
+    .app-mini-brand-text .gold { color: var(--gold-main); }
+
+    .status-pill-wrap {
+      display: flex;
+      align-items: center;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--green-soft-bg);
+      color: var(--green-text);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-family: var(--font-display);
+      font-size: clamp(11.5px, 0.88vw, 14px);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--green-main);
+      flex-shrink: 0;
+    }
+
+    .btn-activate {
+      background: linear-gradient(180deg, var(--gold-light) 0%, var(--gold-dark) 100%);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.92vw, 15px);
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(174, 123, 34, 0.25);
+      transition: filter 0.15s ease;
+    }
+
+    .btn-activate:hover {
+      filter: brightness(1.05);
+    }
+
+    /* App Body Split: Left Sidebar + Dashboard Area */
+    .app-body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 24.5% 75.5%;
+      min-height: 0;
+    }
+
+    /* Left Sidebar */
+    .app-sidebar {
+      background: var(--surface-white);
+      border-right: 1px solid var(--divider-light);
+      padding: 14px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sidebar-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px 14px 11px 16px;
+      border-left: 4px solid transparent;
+      color: var(--ink-primary);
+      font-family: var(--font-display);
+      font-size: clamp(13px, 0.95vw, 15.5px);
+      font-weight: 500;
+      cursor: pointer;
+      background: transparent;
+      border-top: none;
+      border-right: none;
+      border-bottom: none;
+      text-align: left;
+      width: 100%;
+      transition: background 0.15s ease;
+    }
+
+    .sidebar-item svg {
+      width: 19px;
+      height: 19px;
+      color: #6b7688;
+      flex-shrink: 0;
+    }
+
+    .sidebar-item:hover {
+      background: #f3f6fb;
+    }
+
+    .sidebar-item.active {
+      background: var(--blue-tint);
+      border-left-color: var(--blue-deep);
+      color: var(--blue-deep);
+      font-weight: 600;
+    }
+
+    .sidebar-item.active svg {
+      color: var(--blue-deep);
+    }
+
+    /* Main Dashboard Panel */
+    .app-dashboard {
+      background: var(--surface-panel);
+      padding: 16px 20px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: relative;
+    }
+
+    /* Subtle wireframe scrollbar indicator on right edge */
+    .app-dashboard::after {
+      content: "";
+      position: absolute;
+      top: 16px;
+      right: 5px;
+      width: 4px;
+      height: 108px;
+      border-radius: 99px;
+      background: #cfd7e3;
+      pointer-events: none;
+    }
+
+    /* Hero Banner */
+    .dashboard-banner {
+      background: linear-gradient(110deg, var(--blue-deep) 0%, #153b8b 78%, #102f70 100%);
+      border-radius: 10px;
+      padding: 15px 18px;
+      color: #ffffff;
+      position: relative;
+      overflow: hidden;
+      border-top: 3px solid rgba(212, 161, 67, 0.65);
+    }
+
+    /* Subtle gold architectural ribbon detail in banner corner */
+    .banner-decor {
+      position: absolute;
+      right: 0;
+      top: 0;
+      height: 100%;
+      width: 160px;
+      pointer-events: none;
+      opacity: 0.9;
+    }
+
+    .banner-headline {
+      position: relative;
+      z-index: 1;
+      font-family: var(--font-display);
+      font-size: clamp(14px, 1.15vw, 18.5px);
+      font-weight: 700;
+      letter-spacing: 0.005em;
+      margin-bottom: 10px;
+    }
+
+    .banner-tags {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .banner-tag {
+      background: var(--gold-pill);
+      color: #132240;
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-family: var(--font-display);
+      font-size: clamp(11px, 0.8vw, 13px);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* Select Exam & Practice Mode Card */
+    .config-card {
+      background: var(--surface-white);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: clamp(16px, 1.4vw, 22px);
+      display: flex;
+      flex-direction: column;
+      gap: clamp(12px, 1.1vw, 16px);
+      flex: 1;
+    }
+
+    .config-card-title {
+      font-family: var(--font-display);
+      font-size: clamp(15.5px, 1.22vw, 19.5px);
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    /* Exam Tabs Segmented Control */
+    .exam-tabs {
+      display: grid;
+      grid-template-columns: 0.82fr 0.82fr 1.16fr 1.38fr;
+      background: #f5f7fb;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .exam-tab {
+      background: transparent;
+      border: none;
+      border-right: 1px solid #d9e0ea;
+      padding: 9px 8px;
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.96vw, 15.5px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .exam-tab:last-child {
+      border-right: none;
+    }
+
+    .exam-tab:hover:not(.active) {
+      background: #ebf0f8;
+    }
+
+    .exam-tab.active {
+      background: linear-gradient(180deg, var(--blue-mid) 0%, var(--blue-deep) 100%);
+      color: #ffffff;
+      border-radius: 7px;
+      border-right-color: transparent;
+    }
+
+    /* Practice Mode Selector Row */
+    .mode-selector {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--surface-white);
+      border: 1px solid var(--card-border);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 4px;
+    }
+
+    .mode-btn {
+      background: transparent;
+      border: none;
+      border-radius: 999px;
+      padding: 8px 10px;
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.95vw, 15.5px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .mode-btn:hover:not(.active) {
+      background: #f4f6fa;
+    }
+
+    .mode-btn.active {
+      background: linear-gradient(180deg, var(--gold-light) 0%, var(--gold-dark) 100%);
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(174, 123, 34, 0.25);
+    }
+
+    /* 4 Subject Wireframe Cards */
+    .subjects-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      flex: 1;
+    }
+
+    .subject-card {
+      background: var(--surface-muted);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: clamp(16px, 1.4vw, 24px) 8px clamp(12px, 1.1vw, 18px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+
+    .subject-card:hover {
+      border-color: var(--blue-mid);
+      background: #eef3fb;
+    }
+
+    .subject-card.selected {
+      border-color: var(--blue-deep);
+      box-shadow: inset 0 0 0 1px var(--blue-deep);
+      background: #edf2fb;
+    }
+
+    .subject-icon {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #6b7280;
+    }
+
+    .subject-icon svg {
+      height: 42px;
+      width: auto;
+    }
+
+    .subject-name {
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.92vw, 15px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* Start Test CTA Button */
+    .btn-start-test {
+      width: 100%;
+      background: linear-gradient(180deg, var(--blue-mid) 0%, var(--blue-dark) 100%);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: clamp(11px, 0.95vw, 14px) 16px;
+      font-family: var(--font-display);
+      font-size: clamp(14px, 1.05vw, 17px);
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      box-shadow: 0 3px 10px rgba(16, 50, 122, 0.25);
+      transition: filter 0.15s ease;
+      margin-top: auto;
+    }
+
+    .btn-start-test:hover {
+      filter: brightness(1.08);
+    }
+
+    /* =========================================================================
+       2B. MIDDLE COLUMN: LIVE CBT EXAM SCREEN
+       ========================================================================= */
+    .exam-window {
+      grid-column: 3;
+    }
+
+    .exam-titlebar {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .exam-titlebar .window-title {
+      text-align: center;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+
+    .exam-subbar {
+      background: var(--surface-white);
+      border-bottom: 1px solid var(--divider-light);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .exam-mode-label {
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.92vw, 14.5px);
+      font-weight: 700;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+
+    .exam-timer {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.92vw, 14.5px);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      padding: 4px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+
+    .btn-submit-exam {
+      background: var(--surface-muted);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.9vw, 14px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-submit-exam:hover {
+      background: #e6ebf3;
+    }
+
+    .exam-content-wrap {
+      flex: 1;
+      padding: 12px;
+      background: var(--surface-panel);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* Subtle scrollbar graphic on right edge of exam area */
+    .exam-content-wrap::after {
+      content: "";
+      position: absolute;
+      top: 14px;
+      right: 4px;
+      width: 4px;
+      height: 110px;
+      border-radius: 99px;
+      background: #cfd7e3;
+      pointer-events: none;
+    }
+
+    .exam-card {
+      background: var(--surface-white);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 14px 13px;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+    }
+
+    .question-heading {
+      font-family: var(--font-display);
+      font-size: clamp(14px, 1.08vw, 17.5px);
+      font-weight: 700;
+      color: var(--ink-primary);
+      margin-bottom: 6px;
+    }
+
+    /* Wireframe Question Skeleton */
+    .question-skeleton {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 14px;
+    }
+
+    .skeleton-row-lead {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tilde-hint {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      line-height: 1;
+      letter-spacing: 0.05em;
+    }
+
+    .skeleton-bar {
+      height: 8px;
+      border-radius: 99px;
+      background: #c6cdd9;
+    }
+
+    .skeleton-bar.w-92 { width: 92%; }
+    .skeleton-bar.w-86 { width: 86%; }
+    .skeleton-bar.w-52 { width: 52%; }
+
+    /* Multiple Choice Option Rows */
+    .options-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .option-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface-muted);
+      border: 1px solid var(--card-border);
+      border-radius: 7px;
+      padding: 8px 11px;
+      font-family: var(--font-display);
+      font-size: clamp(13px, 0.96vw, 15px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .option-row:hover {
+      border-color: var(--blue-mid);
+      background: #eef3fb;
+    }
+
+    .option-row.chosen {
+      border-color: var(--blue-deep);
+      background: #e5edf9;
+      color: var(--blue-deep);
+    }
+
+    .option-placeholder {
+      letter-spacing: 0.06em;
+      color: var(--ink-secondary);
+      font-weight: 500;
+    }
+
+    /* 5x4 Question Number Grid (1 to 20) */
+    .question-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+      margin-top: auto;
+    }
+
+    .q-cell {
+      height: 28px;
+      border-radius: 5px;
+      border: 1px solid var(--card-border);
+      background: var(--surface-muted);
+      color: var(--ink-primary);
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.85vw, 13.5px);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.1s ease;
+    }
+
+    .q-cell:hover {
+      transform: translateY(-1px);
+    }
+
+    .q-cell.answered {
+      background: var(--green-main);
+      border-color: var(--green-main);
+      color: #ffffff;
+    }
+
+    .q-cell.reviewed {
+      background: var(--green-soft-box);
+      border-color: #a8dcc0;
+      color: var(--green-text);
+    }
+
+    .q-cell.current {
+      background: var(--blue-deep);
+      border-color: var(--blue-deep);
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(16, 50, 122, 0.3);
+    }
+
+    /* Previous / Next Controls */
+    .exam-nav-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+    }
+
+    .btn-exam-nav {
+      border: 1px solid var(--card-border);
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.92vw, 14.5px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      background: var(--surface-muted);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-exam-nav.next {
+      background: #e7ebf3;
+    }
+
+    .btn-exam-nav:hover {
+      background: #dce3f0;
+    }
+
+    /* Bottom Offline Sync Footer Strip */
+    .exam-footer-strip {
+      background: var(--green-soft-bg);
+      border-top: 1px solid #b8e6cb;
+      padding: 11px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      color: #103b25;
+      font-family: var(--font-display);
+      font-size: clamp(11.5px, 0.85vw, 13.5px);
+      font-weight: 600;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .exam-footer-strip svg {
+      width: 16px;
+      height: 16px;
+      color: var(--green-main);
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       2C. CONNECTOR ARROWS + RIGHT SYSTEM ARCHITECTURE CARDS
+       ========================================================================= */
+    .connectors-col {
+      grid-column: 4;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 58px 0 42px;
+    }
+
+    .connector-slot {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .connector-slot svg {
+      width: 100%;
+      height: 22px;
+      overflow: visible;
+    }
+
+    .arch-cards-col {
+      grid-column: 5;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+      padding-bottom: 18px;
+    }
+
+    .arch-card {
+      background: var(--surface-white);
+      border: 1.5px solid var(--frame-border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-window);
+      padding: clamp(14px, 1.2vw, 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .arch-card-title {
+      font-family: var(--font-display);
+      font-size: clamp(13px, 0.98vw, 15.5px);
+      font-weight: 700;
+      color: var(--ink-primary);
+      text-transform: uppercase;
+      letter-spacing: 0.015em;
+    }
+
+    .arch-card-desc {
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.94vw, 15px);
+      font-weight: 500;
+      line-height: 1.38;
+      color: var(--ink-primary);
+    }
+
+    .btn-bulk-upload {
+      margin-top: 4px;
+      width: 100%;
+      background: var(--surface-muted);
+      border: 1.3px solid var(--frame-border);
+      border-radius: 7px;
+      padding: 9px 10px;
+      font-family: var(--font-display);
+      font-size: clamp(12.5px, 0.92vw, 15px);
+      font-weight: 600;
+      color: var(--ink-primary);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-bulk-upload:hover {
+      background: #e6ecf5;
+    }
+
+    /* Card 2: Dual Payment Mini Boxes */
+    .dual-access-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .mini-feature-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 14px 6px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 9px;
+    }
+
+    .mini-feature-box svg {
+      width: 26px;
+      height: 26px;
+      color: #1f2937;
+    }
+
+    .mini-feature-label {
+      font-family: var(--font-display);
+      font-size: clamp(12px, 0.9vw, 14.5px);
+      font-weight: 600;
+      line-height: 1.25;
+      color: var(--ink-primary);
+    }
+
+    /* =========================================================================
+       RESPONSIVE FALLBACK FOR NARROW VIEWPORTS & CLEAN LANDSCAPE PRINTING
+       ========================================================================= */
+    @media (max-width: 1180px) {
+      .top-header {
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+
+      .workspace {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+
+      .main-app-window,
+      .exam-window,
+      .arch-cards-col {
+        grid-column: 1;
+      }
+
+      .connectors-col {
+        display: none;
+      }
+
+      .arch-cards-col {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      }
+    }
+
+    @media print {
+      @page {
+        size: landscape;
+        margin: 0;
+      }
+      body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =========================================================================
+       REUSABLE SVG SYMBOL LIBRARY (EDIT LOGO ONCE, UPDATES EVERYWHERE)
+       ========================================================================= -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none;">
+    <symbol id="wrightsville-shield" viewBox="0 0 100 100">
+      <!-- Golden Laurel Wreath Left -->
+      <g fill="#c69135">
+        <path d="M22 80 C12 72, 8 58, 10 42 C13 48, 15 54, 15 60 C18 67, 23 74, 30 79 Z" opacity="0.25"/>
+        <ellipse cx="14" cy="48" rx="3.2" ry="6.2" transform="rotate(-24 14 48)"/>
+        <ellipse cx="15" cy="59" rx="3.2" ry="6.4" transform="rotate(-12 15 59)"/>
+        <ellipse cx="19" cy="70" rx="3.2" ry="6.4" transform="rotate(14 19 70)"/>
+        <ellipse cx="27" cy="79" rx="3.2" ry="6.2" transform="rotate(42 27 79)"/>
+        <ellipse cx="37" cy="85" rx="3" ry="5.8" transform="rotate(68 37 85)"/>
+      </g>
+      <!-- Golden Laurel Wreath Right -->
+      <g fill="#c69135">
+        <ellipse cx="86" cy="48" rx="3.2" ry="6.2" transform="rotate(24 86 48)"/>
+        <ellipse cx="85" cy="59" rx="3.2" ry="6.4" transform="rotate(12 85 59)"/>
+        <ellipse cx="81" cy="70" rx="3.2" ry="6.4" transform="rotate(-14 81 70)"/>
+        <ellipse cx="73" cy="79" rx="3.2" ry="6.2" transform="rotate(-42 73 79)"/>
+        <ellipse cx="63" cy="85" rx="3" ry="5.8" transform="rotate(-68 63 85)"/>
+      </g>
+      <!-- Outer Shield -->
+      <path d="M50 8 L80 18 L80 48 C80 68, 66 80, 50 89 C34 80, 20 68, 20 48 L20 18 Z"
+            fill="#10327a" stroke="#0b2358" stroke-width="2.5" stroke-linejoin="round"/>
+      <!-- Inner Border -->
+      <path d="M50 13 L75 21.5 L75 47.5 C75 64.5, 63 75, 50 83 C37 75, 25 64.5, 25 47.5 L25 21.5 Z"
+            fill="#10327a" stroke="#e8c374" stroke-width="2"/>
+      <!-- Upper-Right Warm Gold Quarter -->
+      <path d="M50 14 L74 22 L74 49 L50 49 Z" fill="#c69135"/>
+      <!-- Subtle Cross Divider -->
+      <line x1="50" y1="14" x2="50" y2="50" stroke="#ffffff" stroke-width="1.4" opacity="0.85"/>
+      <line x1="26" y1="49" x2="74" y2="49" stroke="#ffffff" stroke-width="1.4" opacity="0.85"/>
+      <!-- Top-Left Atom Icon -->
+      <g stroke="#ffffff" stroke-width="1.4" fill="none">
+        <ellipse cx="38" cy="34" rx="9" ry="3.8" transform="rotate(-30 38 34)"/>
+        <ellipse cx="38" cy="34" rx="9" ry="3.8" transform="rotate(30 38 34)"/>
+        <ellipse cx="38" cy="34" rx="3.8" ry="9"/>
+        <circle cx="38" cy="34" r="1.6" fill="#ffffff"/>
+      </g>
+      <!-- Top-Right Computer Monitor Icon -->
+      <g stroke="#ffffff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="55" y="26" width="14" height="10" rx="1.5"/>
+        <line x1="62" y1="36" x2="62" y2="40"/>
+        <line x1="58" y1="40" x2="66" y2="40"/>
+      </g>
+      <!-- Bottom Center Open Book Icon -->
+      <g fill="#ffffff">
+        <path d="M50 57 C45 54.5, 40 54.5, 36 56.5 L36 69 C40 67, 45 67, 50 69.5 Z"/>
+        <path d="M50 57 C55 54.5, 60 54.5, 64 56.5 L64 69 C60 67, 55 67, 50 69.5 Z"/>
+        <line x1="50" y1="56.5" x2="50" y2="70" stroke="#10327a" stroke-width="1.5"/>
+      </g>
+    </symbol>
+  </svg>
+
+  <!-- =========================================================================
+       1. FULL-WIDTH TOP HEADER BAR
+       ========================================================================= -->
+  <header class="top-header">
+    <!-- 1A. Brand Identity -->
+    <div class="brand-lockup">
+      <svg class="brand-shield-lg" aria-label="Wrightsville CBT Logo">
+        <use href="#wrightsville-shield"></use>
+      </svg>
+      <div class="brand-wordmark">
+        <div class="brand-title">
+          <span class="name-primary">Wrightsville</span>
+          <span class="name-accent">CBT</span>
+        </div>
+        <div class="brand-subtitle">Offline Exam &amp; Past Questions Suite</div>
+      </div>
+    </div>
+
+    <!-- 1B. Key System Highlights (3 Pills) -->
+    <div class="header-pills">
+      <div class="highlight-pill pill-blue">
+        <strong>100% Offline Ready —</strong>
+        <span>School Lab &amp; Student Laptops</span>
+      </div>
+      <div class="highlight-pill pill-gold">
+        <strong>WAEC, NECO &amp; UTME —</strong>
+        <span>Random, Yearly &amp; Topic-Wise</span>
+      </div>
+      <div class="highlight-pill pill-green">
+        <strong>Dual Access —</strong> Paystack
+        <span>Online &amp; Offline Activation PINs</span>
+      </div>
+    </div>
+
+    <!-- 1C. Blueprint Tag -->
+    <div class="blueprint-tag">
+      WRIGHTSVILLE SCHOOLS<br />
+      &bull; CBT SYSTEM BLUEPRINT
+    </div>
+  </header>
+
+  <!-- =========================================================================
+       2. MAIN WORKSPACE (APP DASHBOARD + LIVE EXAM SCREEN + 3 SYSTEM CARDS)
+       ========================================================================= -->
+  <main class="workspace">
+
+    <!-- =======================================================================
+         2A. LEFT SIDE: MAIN DESKTOP APP WINDOW
+         ======================================================================= -->
+    <section class="app-window main-app-window" aria-label="Main Desktop App Window">
+      <!-- Window Frame Title Bar -->
+      <div class="window-titlebar">
+        <div class="window-left-group">
+          <div class="traffic-dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="window-title">Wrightsville Offline CBT Suite — v1.0</div>
+        </div>
+        <div class="window-controls" aria-hidden="true">
+          <svg viewBox="0 0 12 12"><line x1="1" y1="6" x2="11" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+          <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+          <svg viewBox="0 0 12 12"><path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+
+      <!-- App Top Bar -->
+      <div class="app-topbar">
+        <div class="app-mini-brand">
+          <svg aria-hidden="true"><use href="#wrightsville-shield"></use></svg>
+          <span class="app-mini-brand-text">
+            <span class="blue">Wrightsville</span> <span class="gold">CBT</span>
+          </span>
+        </div>
+
+        <div class="status-pill-wrap">
+          <span class="status-pill">
+            <span class="status-dot"></span>
+            OFFLINE MODE ACTIVE
+          </span>
+        </div>
+
+        <button type="button" class="btn-activate">Activate / Enter PIN</button>
+      </div>
+
+      <!-- App Body Split (Left Sidebar + Main Dashboard) -->
+      <div class="app-body">
+        <!-- Sidebar Navigation -->
+        <aside class="app-sidebar" aria-label="App Navigation">
+          <button type="button" class="sidebar-item active">
+            <!-- Home Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 10.5 L12 3 L21 10.5"/>
+              <path d="M5 9.5 V20 H19 V9.5"/>
+              <path d="M9.5 20 V14 H14.5 V20"/>
+            </svg>
+            <span>Exam Hub</span>
+          </button>
+
+          <button type="button" class="sidebar-item">
+            <!-- Open Book Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 5.5 C5 4.5, 9 4.5, 12 6.5 C15 4.5, 19 4.5, 22 5.5 V19 C19 18, 15 18, 12 20 C9 18, 5 18, 2 19 Z"/>
+              <line x1="12" y1="6.5" x2="12" y2="20"/>
+            </svg>
+            <span>WAEC Past Questions</span>
+          </button>
+
+          <button type="button" class="sidebar-item">
+            <!-- Document / Scroll Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3 H18 V19 C18 20.1, 17.1 21, 16 21 H6 C4.9 21, 4 20.1, 4 19 V5 C4 3.9, 4.9 3, 6 3 Z"/>
+              <line x1="8" y1="8" x2="14" y2="8"/>
+              <line x1="8" y1="12" x2="14" y2="12"/>
+              <line x1="8" y1="16" x2="12" y2="16"/>
+            </svg>
+            <span>NECO Past Questions</span>
+          </button>
+
+          <button type="button" class="sidebar-item">
+            <!-- Graduation Cap Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 4 2 9 12 14 22 9 12 4"/>
+              <path d="M6 11.2 V16.5 C6 18, 8.7 19.5, 12 19.5 C15.3 19.5, 18 18, 18 16.5 V11.2"/>
+              <line x1="22" y1="9" x2="22" y2="15"/>
+            </svg>
+            <span>UTME / JAMB Prep</span>
+          </button>
+
+          <button type="button" class="sidebar-item">
+            <!-- School Building Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 20 H21"/>
+              <path d="M5 20 V10 L12 6 L19 10 V20"/>
+              <path d="M9.5 20 V15 H14.5 V20"/>
+              <circle cx="12" cy="10.5" r="1.2"/>
+              <line x1="12" y1="6" x2="12" y2="3"/>
+              <path d="M12 3 H15 V5 H12"/>
+            </svg>
+            <span>School Internal CBT</span>
+          </button>
+
+          <button type="button" class="sidebar-item">
+            <!-- Student Results Bar Chart Icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="18" rx="2"/>
+              <line x1="8" y1="16" x2="8" y2="12"/>
+              <line x1="12" y1="16" x2="12" y2="9"/>
+              <line x1="16" y1="16" x2="16" y2="13"/>
+            </svg>
+            <span>Student Results</span>
+          </button>
+        </aside>
+
+        <!-- Main Dashboard Content -->
+        <div class="app-dashboard">
+          <!-- Royal Blue & Gold Banner -->
+          <div class="dashboard-banner">
+            <svg class="banner-decor" viewBox="0 0 180 90" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M85 90 C100 50, 125 32, 180 28 L180 90 Z" fill="#0b2459" opacity="0.55"/>
+              <path d="M105 90 C115 62, 134 50, 180 48" fill="none" stroke="#c69135" stroke-width="10" stroke-linecap="round"/>
+              <path d="M132 90 C138 74, 152 67, 180 66" fill="none" stroke="#eec87b" stroke-width="4" opacity="0.65"/>
+            </svg>
+            <div class="banner-headline">
+              Offline CBT &amp; Past Questions — Practice &amp; Write Exams Without Internet
+            </div>
+            <div class="banner-tags">
+              <span class="banner-tag">Pre-Loaded WAEC/NECO/UTME</span>
+              <span class="banner-tag">School Exams</span>
+              <span class="banner-tag">Instant Scoring</span>
+            </div>
+          </div>
+
+          <!-- Select Exam & Practice Mode Card -->
+          <div class="config-card">
+            <h2 class="config-card-title">Select Exam &amp; Practice Mode</h2>
+
+            <!-- Exam Tabs Row -->
+            <div class="exam-tabs" role="tablist" aria-label="Exam Types">
+              <button type="button" class="exam-tab" data-exam="WAEC">WAEC</button>
+              <button type="button" class="exam-tab" data-exam="NECO">NECO</button>
+              <button type="button" class="exam-tab active" data-exam="UTME">UTME / JAMB</button>
+              <button type="button" class="exam-tab" data-exam="School CBT">School Internal CBT</button>
+            </div>
+
+            <!-- Practice Mode Selector Row -->
+            <div class="mode-selector" role="tablist" aria-label="Practice Modes">
+              <button type="button" class="mode-btn" data-mode="Random Mode">Random Mode</button>
+              <button type="button" class="mode-btn active" data-mode="Yearly Mode">Yearly Mode</button>
+              <button type="button" class="mode-btn" data-mode="Topic-Wise Mode">Topic-Wise Mode</button>
+            </div>
+
+            <!-- 4 Clean Subject Wireframe Cards -->
+            <div class="subjects-grid">
+              <button type="button" class="subject-card">
+                <div class="subject-icon">
+                  <!-- Calculator Outline -->
+                  <svg viewBox="0 0 40 46" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="6" y="3" width="28" height="40" rx="3.5"/>
+                    <rect x="10.5" y="7.5" width="19" height="8" rx="1.2"/>
+                    <rect x="10.5" y="20" width="4.5" height="4" rx="0.8"/>
+                    <rect x="17.7" y="20" width="4.5" height="4" rx="0.8"/>
+                    <rect x="25" y="20" width="4.5" height="4" rx="0.8"/>
+                    <rect x="10.5" y="27.5" width="4.5" height="4" rx="0.8"/>
+                    <rect x="17.7" y="27.5" width="4.5" height="4" rx="0.8"/>
+                    <rect x="25" y="27.5" width="4.5" height="4" rx="0.8"/>
+                    <rect x="10.5" y="35" width="4.5" height="4" rx="0.8"/>
+                    <rect x="17.7" y="35" width="4.5" height="4" rx="0.8"/>
+                    <rect x="25" y="35" width="4.5" height="4" rx="0.8"/>
+                  </svg>
+                </div>
+                <span class="subject-name">Mathematics</span>
+              </button>
+
+              <button type="button" class="subject-card">
+                <div class="subject-icon">
+                  <!-- Book with Bookmark Outline -->
+                  <svg viewBox="0 0 40 46" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 5 H31 C32.7 5, 34 6.3, 34 8 V38 C34 39.7, 32.7 41, 31 41 H10 C7.8 41, 6 39.2, 6 37 V9 C6 6.8, 7.3 5, 9 5 Z"/>
+                    <path d="M6 34.5 H34"/>
+                    <path d="M6 37.5 H32"/>
+                    <path d="M18 5 V17 L21.5 14 L25 17 V5"/>
+                  </svg>
+                </div>
+                <span class="subject-name">English</span>
+              </button>
+
+              <button type="button" class="subject-card">
+                <div class="subject-icon">
+                  <!-- Atom + Conical Flask Outline -->
+                  <svg viewBox="0 0 66 46" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <!-- Atom -->
+                    <ellipse cx="18" cy="24" rx="14" ry="5.5" transform="rotate(-35 18 24)"/>
+                    <ellipse cx="18" cy="24" rx="14" ry="5.5" transform="rotate(35 18 24)"/>
+                    <ellipse cx="18" cy="24" rx="5.5" ry="14"/>
+                    <circle cx="18" cy="24" r="2.2" fill="currentColor"/>
+                    <!-- Flask -->
+                    <path d="M46 10 H55"/>
+                    <path d="M48 10 V19 L39.5 36.5 C38.8 38, 39.9 39.8, 41.6 39.8 H59.4 C61.1 39.8, 62.2 38, 61.5 36.5 L53 19 V10"/>
+                    <path d="M43 31 H58"/>
+                    <circle cx="49" cy="5.5" r="1.4"/>
+                    <circle cx="53.5" cy="7.5" r="1"/>
+                  </svg>
+                </div>
+                <span class="subject-name">Physics &amp; Chem</span>
+              </button>
+
+              <button type="button" class="subject-card">
+                <div class="subject-icon">
+                  <!-- Leaf + Rising Bar Chart Outline -->
+                  <svg viewBox="0 0 66 46" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <!-- Leaf -->
+                    <path d="M8 38 C7 22, 16 12, 28 11 C28 24, 21 35, 8 38 Z"/>
+                    <path d="M8 38 C14 30, 19 22, 26 14"/>
+                    <path d="M16 27 L12 24"/>
+                    <path d="M20 22 L17 18"/>
+                    <path d="M15 29 L20 29"/>
+                    <!-- Rising Bar Chart -->
+                    <rect x="35" y="31" width="5" height="9" rx="0.8"/>
+                    <rect x="43" y="26" width="5" height="14" rx="0.8"/>
+                    <rect x="51" y="21" width="5" height="19" rx="0.8"/>
+                    <path d="M35 24 L44 17 L49 19 L58 10"/>
+                    <path d="M53.5 10 H58 V14.5"/>
+                  </svg>
+                </div>
+                <span class="subject-name">Biology &amp; Econs</span>
+              </button>
+            </div>
+
+            <!-- Primary CTA Button -->
+            <button type="button" class="btn-start-test">Start Offline CBT Test</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         2B. MIDDLE COLUMN: LIVE CBT EXAM SCREEN
+         ======================================================================= -->
+    <section class="app-window exam-window" aria-label="Live CBT Exam Screen">
+      <!-- Title Bar -->
+      <div class="window-titlebar exam-titlebar">
+        <div class="traffic-dots" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="window-title">Live CBT Exam Screen</div>
+        <div class="window-controls" aria-hidden="true">
+          <svg viewBox="0 0 12 12"><path d="M2 2 L10 10 M10 2 L2 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+
+      <!-- Exam Top Sub-Bar -->
+      <div class="exam-subbar">
+        <span class="exam-mode-label" id="liveExamLabel">UTME &bull; Yearly Mode</span>
+        <span class="exam-timer">01:45:00</span>
+        <button type="button" class="btn-submit-exam">Submit</button>
+      </div>
+
+      <!-- Exam Main Card Area -->
+      <div class="exam-content-wrap">
+        <div class="exam-card">
+          <div class="question-heading" id="questionHeading">Question 12 of 40</div>
+
+          <!-- Question Skeleton Wireframe Lines -->
+          <div class="question-skeleton" aria-hidden="true">
+            <div class="skeleton-row-lead">
+              <span class="tilde-hint">~~~</span>
+              <div class="skeleton-bar w-92"></div>
+            </div>
+            <div class="skeleton-bar w-86"></div>
+            <div class="skeleton-bar w-52"></div>
+          </div>
+
+          <!-- Multiple-Choice Options -->
+          <div class="options-list" role="radiogroup" aria-label="Answer Options">
+            <button type="button" class="option-row"><span>(A)</span> <span class="option-placeholder">~~~</span></button>
+            <button type="button" class="option-row"><span>(B)</span> <span class="option-placeholder">~~~</span></button>
+            <button type="button" class="option-row"><span>(C)</span> <span class="option-placeholder">~~~</span></button>
+            <button type="button" class="option-row"><span>(D)</span> <span class="option-placeholder">~~~</span></button>
+          </div>
+
+          <!-- Clean 5x4 Question Number Grid (1 to 20) -->
+          <div class="question-grid" id="questionGrid" aria-label="Question Palette">
+            <button type="button" class="q-cell answered" data-q="1">1</button>
+            <button type="button" class="q-cell answered" data-q="2">2</button>
+            <button type="button" class="q-cell reviewed" data-q="3">3</button>
+            <button type="button" class="q-cell reviewed" data-q="4">4</button>
+            <button type="button" class="q-cell" data-q="5">5</button>
+
+            <button type="button" class="q-cell" data-q="6">6</button>
+            <button type="button" class="q-cell" data-q="7">7</button>
+            <button type="button" class="q-cell answered" data-q="8">8</button>
+            <button type="button" class="q-cell" data-q="9">9</button>
+            <button type="button" class="q-cell reviewed" data-q="10">10</button>
+
+            <button type="button" class="q-cell reviewed" data-q="11">11</button>
+            <button type="button" class="q-cell current" data-q="12">12</button>
+            <button type="button" class="q-cell" data-q="13">13</button>
+            <button type="button" class="q-cell reviewed" data-q="14">14</button>
+            <button type="button" class="q-cell answered" data-q="15">15</button>
+
+            <button type="button" class="q-cell answered" data-q="16">16</button>
+            <button type="button" class="q-cell" data-q="17">17</button>
+            <button type="button" class="q-cell" data-q="18">18</button>
+            <button type="button" class="q-cell" data-q="19">19</button>
+            <button type="button" class="q-cell" data-q="20">20</button>
+          </div>
+
+          <!-- Previous / Next Controls -->
+          <div class="exam-nav-buttons">
+            <button type="button" class="btn-exam-nav prev" id="btnPrevQ">Previous</button>
+            <button type="button" class="btn-exam-nav next" id="btnNextQ">Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Offline Sync Footer Strip -->
+      <div class="exam-footer-strip">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.7-9.3a1 1 0 00-1.4-1.4L9 10.6 7.7 9.3a1 1 0 00-1.4 1.4l2 2a1 1 0 001.4 0l4-4z" clip-rule="evenodd"/>
+        </svg>
+        <span>Saves offline &amp; sends score to Admin PC</span>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         DOTTED ARCHITECTURE CONNECTOR ARROWS
+         ======================================================================= -->
+    <div class="connectors-col" aria-hidden="true">
+      <!-- Top Arrow (Royal Blue pointing LEFT toward Exam Screen / Workspace) -->
+      <div class="connector-slot">
+        <svg viewBox="0 0 60 20" preserveAspectRatio="none">
+          <line x1="12" y1="10" x2="58" y2="10" stroke="#10327a" stroke-width="2.4" stroke-dasharray="3.2 4.2" stroke-linecap="round"/>
+          <polygon points="2,10 14,3.5 14,16.5" fill="#10327a"/>
+        </svg>
+      </div>
+
+      <!-- Middle Arrow (Royal Blue pointing RIGHT toward Dual Payment Card) -->
+      <div class="connector-slot">
+        <svg viewBox="0 0 60 20" preserveAspectRatio="none">
+          <line x1="2" y1="10" x2="48" y2="10" stroke="#10327a" stroke-width="2.4" stroke-dasharray="3.2 4.2" stroke-linecap="round"/>
+          <polygon points="58,10 46,3.5 46,16.5" fill="#10327a"/>
+        </svg>
+      </div>
+
+      <!-- Bottom Arrow (Emerald Green pointing LEFT toward Live CBT Exam Screen) -->
+      <div class="connector-slot">
+        <svg viewBox="0 0 60 20" preserveAspectRatio="none">
+          <line x1="12" y1="10" x2="58" y2="10" stroke="#169557" stroke-width="2.4" stroke-dasharray="3.2 4.2" stroke-linecap="round"/>
+          <polygon points="2,10 14,3.5 14,16.5" fill="#169557"/>
+        </svg>
+      </div>
+    </div>
+
+    <!-- =======================================================================
+         2C. FAR RIGHT COLUMN: 3 CONNECTED SYSTEM ARCHITECTURE CARDS
+         ======================================================================= -->
+    <aside class="arch-cards-col" aria-label="System Architecture Modules">
+      <!-- Card 1: School Bulk Uploader -->
+      <article class="arch-card">
+        <h3 class="arch-card-title">School Bulk Uploader</h3>
+        <p class="arch-card-desc">
+          Upload internal school exams in bulk (Word or Excel) for term tests.
+        </p>
+        <button type="button" class="btn-bulk-upload">+ Bulk Upload Exam</button>
+      </article>
+
+      <!-- Card 2: Dual Payment & PIN Access -->
+      <article class="arch-card">
+        <h3 class="arch-card-title">Dual Payment &amp; PIN Access</h3>
+        <div class="dual-access-grid">
+          <div class="mini-feature-box">
+            <!-- Stacked Paystack-style Bars Icon -->
+            <svg viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="5" width="16" height="3" rx="1.4"/>
+              <rect x="3" y="10.5" width="22" height="3" rx="1.4"/>
+              <rect x="4" y="16" width="20" height="3" rx="1.4"/>
+              <rect x="8" y="21.5" width="12" height="3" rx="1.4"/>
+            </svg>
+            <div class="mini-feature-label">Paystack<br />Online</div>
+          </div>
+
+          <div class="mini-feature-box">
+            <!-- Offline PIN Voucher / Card Icon -->
+            <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="5.5" width="21" height="17" rx="2.2"/>
+              <line x1="3.5" y1="10.5" x2="24.5" y2="10.5"/>
+              <path d="M8.5 15.5 L10 17 M10 15.5 L8.5 17"/>
+              <path d="M13.5 15.5 L15 17 M15 15.5 L13.5 17"/>
+              <path d="M18.5 15.5 L20 17 M20 15.5 L18.5 17"/>
+            </svg>
+            <div class="mini-feature-label">Offline<br />PIN Code</div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 3: Admin Lab Score Sync -->
+      <article class="arch-card">
+        <h3 class="arch-card-title">Admin Lab Score Sync</h3>
+        <p class="arch-card-desc">
+          Students write offline in the school lab; all scores sync straight to the Admin PC.
+        </p>
+      </article>
+    </aside>
+
+  </main>
+
+  <!-- =========================================================================
+       LIGHT INTERACTIVITY FOR LIVE DEMOS (DEFAULTS MATCH BLUEPRINT EXACTLY)
+       ========================================================================= -->
+  <script>
+    (function () {
+      // 1. Sidebar active state switching
+      const sidebarItems = document.querySelectorAll('.sidebar-item');
+      sidebarItems.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sidebarItems.forEach((item) => item.classList.remove('active'));
+          btn.classList.add('active');
+        });
+      });
+
+      // 2. Exam Tabs & Practice Mode pills sync with Live CBT Exam Screen label
+      const examTabs = document.querySelectorAll('.exam-tab');
+      const modeBtns = document.querySelectorAll('.mode-btn');
+      const liveExamLabel = document.getElementById('liveExamLabel');
+      let selectedExam = 'UTME';
+      let selectedMode = 'Yearly Mode';
+
+      function updateLiveLabel() {
+        liveExamLabel.innerHTML = `${selectedExam} &bull; ${selectedMode}`;
+      }
+
+      examTabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          examTabs.forEach((t) => t.classList.remove('active'));
+          tab.classList.add('active');
+          selectedExam = tab.dataset.exam;
+          updateLiveLabel();
+        });
+      });
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          modeBtns.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          selectedMode = btn.dataset.mode;
+          updateLiveLabel();
+        });
+      });
+
+      // 3. Subject wireframe cards toggle
+      const subjectCards = document.querySelectorAll('.subject-card');
+      subjectCards.forEach((card) => {
+        card.addEventListener('click', () => {
+          card.classList.toggle('selected');
+        });
+      });
+
+      // 4. Live CBT Exam Screen question navigation & option selection
+      const qCells = document.querySelectorAll('.q-cell');
+      const optionRows = document.querySelectorAll('.option-row');
+      const questionHeading = document.getElementById('questionHeading');
+      let currentQ = 12;
+
+      function setCurrentQuestion(num) {
+        currentQ = Math.max(1, Math.min(20, num));
+        questionHeading.textContent = `Question ${currentQ} of 40`;
+        qCells.forEach((cell) => {
+          cell.classList.toggle('current', Number(cell.dataset.q) === currentQ);
+        });
+        optionRows.forEach((row) => row.classList.remove('chosen'));
+      }
+
+      qCells.forEach((cell) => {
+        cell.addEventListener('click', () => setCurrentQuestion(Number(cell.dataset.q)));
+      });
+
+      document.getElementById('btnPrevQ').addEventListener('click', () => setCurrentQuestion(currentQ - 1));
+      document.getElementById('btnNextQ').addEventListener('click', () => setCurrentQuestion(currentQ + 1));
+
+      optionRows.forEach((row) => {
+        row.addEventListener('click', () => {
+          optionRows.forEach((r) => r.classList.remove('chosen'));
+          row.classList.add('chosen');
+          const activeCell = document.querySelector(`.q-cell[data-q="${currentQ}"]`);
+          if (activeCell) activeCell.classList.add('answered');
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
