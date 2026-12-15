@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Lock,
+  PencilLine,
 } from 'lucide-react';
 import type {
   ProjectSessionDTO,
@@ -154,6 +155,7 @@ export function ScopingArchitectChat({
   const [inputText, setInputText] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showAddDetail, setShowAddDetail] = useState(Boolean(returnedFromBlueprint && session.hasPreview));
+  const [showCustomInput, setShowCustomInput] = useState(false);
   const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
 
@@ -165,6 +167,12 @@ export function ScopingArchitectChat({
       config.aiUpdatesAvailable !== false &&
       session.previewGenerationCount < 2
   );
+
+  // Reset custom-typing toggle whenever we move to a fresh turn
+  useEffect(() => {
+    const t = window.setTimeout(() => setShowCustomInput(false), 0);
+    return () => window.clearTimeout(t);
+  }, [session.turnCount]);
 
   // When returning from the Blueprint via Back button, open straight into the update composer
   useEffect(() => {
@@ -296,6 +304,10 @@ export function ScopingArchitectChat({
     !showAddDetail &&
     /\bname\b/i.test(activeQuestion);
 
+  const hasInput = inputText.trim().length > 0;
+  const hasChoiceCards = !showAddDetail && !isNameQuestion && quickChips.length >= 2;
+  const showComposerSection = !hasChoiceCards || showCustomInput || hasInput;
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleaned = inputText.trim();
@@ -303,6 +315,7 @@ export function ScopingArchitectChat({
     const wasPostPreviewTweak = session.hasPreview && showAddDetail;
     setInputText('');
     setShowAddDetail(false);
+    setShowCustomInput(false);
     if (wasPostPreviewTweak && canLiveUpdateBlueprint && onUpdateBlueprint) {
       void onUpdateBlueprint(cleaned);
       return;
@@ -317,13 +330,13 @@ export function ScopingArchitectChat({
     if (sending) return;
     setInputText('');
     setShowAddDetail(false);
+    setShowCustomInput(false);
     void onSendMessage(chip);
   };
 
   const projectDisplayName =
     session.extractedSpec.businessName?.trim() || getTypeDisplayLabel(session.projectType);
   const keyModules = session.extractedSpec.keyModules || [];
-  const hasInput = inputText.trim().length > 0;
 
   const reviewingTitle =
     progressPercent >= 85
@@ -573,6 +586,11 @@ export function ScopingArchitectChat({
                       Explain it in simple words — 1 or 2 sentences is enough.
                     </p>
                   )}
+                  {hasChoiceCards && (
+                    <p className="brief-question-helper brief-stagger-1">
+                      Select an option below to continue.
+                    </p>
+                  )}
                   {showAddDetail && session.hasPreview && (
                     <p className="brief-question-helper brief-stagger-1">
                       {canLiveUpdateBlueprint
@@ -582,130 +600,202 @@ export function ScopingArchitectChat({
                   )}
                 </div>
 
-                {/* Bespoke Context-Smart Studio Composer */}
-                <div className={`brief-composer-frame brief-stagger-2 ${hasInput ? 'has-value' : ''}`}>
-                  <div className="brief-composer-header">
-                    <span className="brief-composer-label">
-                      {isNameQuestion
-                        ? session.projectType === 'mobile_app'
-                          ? 'NAME ON YOUR APP'
-                          : session.projectType === 'website'
-                          ? 'NAME ON YOUR WEBSITE'
-                          : 'NAME ON YOUR APP & SITE'
-                        : isTurnZero
-                        ? 'YOUR IDEA'
-                        : 'YOUR ANSWER'}
-                    </span>
-                    <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
-                      <span className="brief-composer-dot" />
-                      <span>{hasInput ? 'Ready' : 'Plain English'}</span>
-                    </span>
-                  </div>
-
-                  <label htmlFor="chat-message-input" className="sr-only">
-                    Your answer
-                  </label>
-
-                  {isNameQuestion ? (
-                    <input
-                      ref={nameInputRef}
-                      id="chat-message-input"
-                      type="text"
-                      className="brief-single-input"
-                      placeholder={getContextualPlaceholder(
-                        session.projectType,
-                        activeQuestion,
-                        isTurnZero,
-                        true
-                      )}
-                      value={inputText}
-                      disabled={sending}
-                      autoComplete="organization"
-                      onChange={(e) => setInputText(e.target.value)}
-                    />
-                  ) : (
-                    <textarea
-                      ref={textareaRef}
-                      id="chat-message-input"
-                      className="brief-textarea"
-                      rows={isTurnZero ? 3 : 2}
-                      placeholder={
-                        showAddDetail && session.hasPreview
-                          ? 'e.g. Change color to green, remove red, or add a new feature...'
-                          : getContextualPlaceholder(
-                              session.projectType,
-                              activeQuestion,
-                              isTurnZero,
-                              false
-                            )
-                      }
-                      value={inputText}
-                      disabled={sending}
-                      onChange={(e) => setInputText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          handleSubmit();
-                        }
-                      }}
-                    />
-                  )}
-                </div>
-
-                {/* Optional Quick-Select Pills (positioned cleanly right between input & CTA) */}
-                {!showAddDetail && quickChips.length > 0 && (
-                  <div className="brief-chips-section brief-stagger-2">
-                    <div className="brief-chips-caption">OR PICK AN OPTION</div>
-                    <div className="brief-chips-row">
-                      {quickChips.map((chip) => (
-                        <button
-                          key={chip}
-                          type="button"
-                          className="brief-chip-btn"
-                          disabled={sending}
-                          onClick={() => handleQuickChip(chip)}
-                        >
-                          <span>{chip}</span>
-                          <ArrowRight size={13} strokeWidth={2.4} className="brief-chip-arrow" />
-                        </button>
-                      ))}
-                    </div>
+                {/* Primary Interactive Choice Cards (positioned right under the question when options exist) */}
+                {hasChoiceCards && (
+                  <div className="brief-choices-stack brief-stagger-1" role="group" aria-label={activeQuestion}>
+                    {quickChips.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        className="brief-choice-card"
+                        disabled={sending}
+                        onClick={() => handleQuickChip(chip)}
+                      >
+                        <span className="brief-choice-left">
+                          <span className="brief-choice-radio" aria-hidden="true" />
+                          <span className="brief-choice-text">{chip}</span>
+                        </span>
+                        <span className="brief-choice-arrow-pill" aria-hidden="true">
+                          <ArrowRight size={14} strokeWidth={2.5} />
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
 
-                <div className="brief-actions-col brief-stagger-3">
+                {/* Secondary toggle to write a custom answer when Choice Cards are primary */}
+                {hasChoiceCards && !showComposerSection && (
                   <button
-                    id="chat-send-btn"
-                    type="submit"
-                    className={`brief-submit-btn ${hasInput ? 'is-ready anim-sheen' : ''}`}
-                    disabled={sending || !hasInput}
+                    type="button"
+                    className="brief-custom-toggle brief-stagger-2"
+                    onClick={() => {
+                      setShowCustomInput(true);
+                      window.setTimeout(() => textareaRef.current?.focus(), 60);
+                    }}
                   >
-                    <span>
-                      {showAddDetail && session.hasPreview
-                        ? canLiveUpdateBlueprint
-                          ? 'Update Blueprint'
-                          : 'Save Note for Senior Expert'
-                        : 'Continue'}
+                    <span className="brief-custom-toggle-left">
+                      <PencilLine size={14} strokeWidth={2.2} />
+                      <span>Or type a different answer</span>
                     </span>
-                    <ArrowRight size={18} strokeWidth={2.4} />
+                    <ChevronDown size={15} strokeWidth={2.2} />
                   </button>
+                )}
 
-                  {showAddDetail && session.isReadyForPreview && (
-                    <button
-                      type="button"
-                      className="brief-secondary-link"
-                      onClick={() => {
-                        if (session.hasPreview) {
-                          onGeneratePreview();
-                        } else {
-                          setShowAddDetail(false);
-                        }
-                      }}
-                    >
-                      {session.hasPreview ? 'Return to Current Blueprint' : 'Back to preview launch'}
-                    </button>
-                  )}
-                </div>
+                {/* Studio Composer + Submit (primary for open questions/name, expandable for choice questions) */}
+                {showComposerSection && (
+                  <>
+                    <div className={`brief-composer-frame brief-stagger-2 ${hasInput ? 'has-value' : ''}`}>
+                      <div className="brief-composer-header">
+                        <span className="brief-composer-label">
+                          {isNameQuestion
+                            ? session.projectType === 'mobile_app'
+                              ? 'NAME ON YOUR APP'
+                              : session.projectType === 'website'
+                              ? 'NAME ON YOUR WEBSITE'
+                              : 'NAME ON YOUR APP & SITE'
+                            : isTurnZero
+                            ? 'YOUR IDEA'
+                            : 'YOUR ANSWER'}
+                        </span>
+                        <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
+                          <span className="brief-composer-dot" />
+                          <span>{hasInput ? 'Ready' : 'Plain English'}</span>
+                        </span>
+                      </div>
+
+                      <label htmlFor="chat-message-input" className="sr-only">
+                        Your answer
+                      </label>
+
+                      {isNameQuestion ? (
+                        <input
+                          ref={nameInputRef}
+                          id="chat-message-input"
+                          type="text"
+                          className="brief-single-input"
+                          placeholder={getContextualPlaceholder(
+                            session.projectType,
+                            activeQuestion,
+                            isTurnZero,
+                            true
+                          )}
+                          value={inputText}
+                          disabled={sending}
+                          autoComplete="organization"
+                          onChange={(e) => setInputText(e.target.value)}
+                        />
+                      ) : (
+                        <textarea
+                          ref={textareaRef}
+                          id="chat-message-input"
+                          className="brief-textarea"
+                          rows={isTurnZero ? 3 : 2}
+                          placeholder={
+                            showAddDetail && session.hasPreview
+                              ? 'e.g. Change color to green, remove red, or add a new feature...'
+                              : getContextualPlaceholder(
+                                  session.projectType,
+                                  activeQuestion,
+                                  isTurnZero,
+                                  false
+                                )
+                          }
+                          value={inputText}
+                          disabled={sending}
+                          onChange={(e) => setInputText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                              e.preventDefault();
+                              handleSubmit();
+                            }
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="brief-actions-col brief-stagger-3">
+                      <button
+                        id="chat-send-btn"
+                        type="submit"
+                        className={`brief-submit-btn ${hasInput ? 'is-ready anim-sheen' : ''}`}
+                        disabled={sending || !hasInput}
+                      >
+                        <span>
+                          {showAddDetail && session.hasPreview
+                            ? canLiveUpdateBlueprint
+                              ? 'Update Blueprint'
+                              : 'Save Note for Senior Expert'
+                            : 'Continue'}
+                        </span>
+                        <ArrowRight size={18} strokeWidth={2.4} />
+                      </button>
+
+                      {hasChoiceCards && !hasInput && (
+                        <button
+                          type="button"
+                          className="brief-secondary-link"
+                          onClick={() => setShowCustomInput(false)}
+                        >
+                          Back to options above
+                        </button>
+                      )}
+
+                      {showAddDetail && session.isReadyForPreview && (
+                        <button
+                          type="button"
+                          className="brief-secondary-link"
+                          onClick={() => {
+                            if (session.hasPreview) {
+                              onGeneratePreview();
+                            } else {
+                              setShowAddDetail(false);
+                            }
+                          }}
+                        >
+                          {session.hasPreview ? 'Return to Current Blueprint' : 'Back to preview launch'}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {/* Secondary full-width Choice Card for single-fallback prompts (e.g. "I don't have a name yet") */}
+                {!showAddDetail && !hasChoiceCards && quickChips.length > 0 && (
+                  <div className="brief-alt-option-wrap brief-stagger-3">
+                    <div className="brief-or-divider" aria-hidden="true">
+                      <span>OR</span>
+                    </div>
+                    <div className="brief-choices-stack">
+                      {quickChips.map((chip) => {
+                        const isNoNameChip = /don'?t have a name/i.test(chip);
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            className="brief-choice-card is-secondary"
+                            disabled={sending}
+                            onClick={() => handleQuickChip(chip)}
+                          >
+                            <span className="brief-choice-left">
+                              <span className="brief-choice-radio" aria-hidden="true" />
+                              <span className="brief-choice-copy">
+                                <span className="brief-choice-text">{chip}</span>
+                                {isNoNameChip && (
+                                  <span className="brief-choice-sub">
+                                    We&apos;ll assign a working name you can change later
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                            <span className="brief-choice-arrow-pill" aria-hidden="true">
+                              <ArrowRight size={14} strokeWidth={2.5} />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </form>
             )}
           </div>
