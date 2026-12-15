@@ -37,13 +37,35 @@ export type PaymentPref =
   | 'pins_only'
   | 'no_payment';
 
+export type InstantSubVariant =
+  | 'default'
+  | 'school_portal'
+  | 'training_driving'
+  | 'pharmacy_orders'
+  | 'vet_clinic'
+  | 'dental_eye'
+  | 'hotel_shortlet'
+  | 'mosque_islamic'
+  | 'secular_org'
+  | 'agro_factory_fuel'
+  | 'pos_fx_finance'
+  | 'laundry_clean'
+  | 'auto_mechanic'
+  | 'tailor_fashion'
+  | 'artisan_trade'
+  | 'custom_agro_factory'
+  | 'custom_wholesale_b2b'
+  | 'custom_community_match';
+
 export interface ClientSignals {
   domain: InstantDomainId;
+  subVariant: InstantSubVariant;
   city: string;
   brandName: string;
   userDeclinedName: boolean;
   invalidNameAttempt: boolean;
   isUltraVague: boolean;
+  askedPricingOnTurn1: boolean;
   devicePref: DevicePref;
   paymentPref: PaymentPref;
   coreIdea: string;
@@ -66,39 +88,90 @@ const OPENING_PRESETS = new Set([
   'i want both (website + mobile app)',
 ]);
 
+// Ordered strictly from specific cities/suburbs/hubs -> broader parent states so
+// "Warri, Delta" returns "Warri" (not "Asaba") and "Umuahia, Abia" returns "Umuahia" (not "Aba").
 const NIGERIAN_CITIES: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /\bport\s*harcourt\b|\bphc\b/i, label: 'Port Harcourt' },
+  // Specific Lagos & Abuja hubs/suburbs
   { pattern: /\bvictoria\s+island\b|\bv\.?i\.?\b(?=\s|$|,|\.)/i, label: 'Victoria Island' },
-  { pattern: /\blagos\b|\blekki\b|\bikeja\b|\bsurulere\b|\byaba\b|\bikoyi\b|\bajah\b|\bikorodu\b/i, label: 'Lagos' },
-  { pattern: /\babuja\b|\bwuse\b|\bgarki\b|\bmaitama\b|\bgwarinpa\b|\blugbe\b|\bjabi\b|\bfct\b/i, label: 'Abuja' },
+  { pattern: /\bcomputer\s+village\b/i, label: 'Computer Village' },
+  { pattern: /\balaba(?:\s+international|\s+market)?\b/i, label: 'Alaba' },
+  { pattern: /\bgbagada\b/i, label: 'Gbagada' },
+  { pattern: /\bfestac\b/i, label: 'Festac' },
+  { pattern: /\blekki\b|\bikeja\b|\bsurulere\b|\byaba\b|\bikoyi\b|\bajah\b|\bikorodu\b/i, label: 'Lagos' },
+  { pattern: /\bport\s*harcourt\b|\bphc\b/i, label: 'Port Harcourt' },
+  // Specific major Nigerian cities & commercial towns (before parent state fallbacks)
+  { pattern: /\bwarri\b/i, label: 'Warri' },
+  { pattern: /\basaba\b/i, label: 'Asaba' },
+  { pattern: /\bumuahia\b/i, label: 'Umuahia' },
+  { pattern: /\baba\b/i, label: 'Aba' },
   { pattern: /\bawka\b/i, label: 'Awka' },
   { pattern: /\bonitsha\b/i, label: 'Onitsha' },
   { pattern: /\bnnewi\b/i, label: 'Nnewi' },
-  { pattern: /\banambra\b/i, label: 'Anambra' },
+  { pattern: /\bnsukka\b/i, label: 'Nsukka' },
   { pattern: /\benugu\b/i, label: 'Enugu' },
-  { pattern: /\bibadan\b|\boyo\b/i, label: 'Ibadan' },
+  { pattern: /\bogbomoso\b/i, label: 'Ogbomoso' },
+  { pattern: /\bibadan\b/i, label: 'Ibadan' },
   { pattern: /\bkano\b/i, label: 'Kano' },
-  { pattern: /\basaba\b|\bdelta\b/i, label: 'Asaba' },
-  { pattern: /\bowerri\b|\bimo\b/i, label: 'Owerri' },
-  { pattern: /\bbenin\b|\bedo\b/i, label: 'Benin City' },
-  { pattern: /\bcalabar\b|\bcross\s+river\b/i, label: 'Calabar' },
-  { pattern: /\buyo\b|\bakwa\s+ibom\b/i, label: 'Uyo' },
-  { pattern: /\bwarri\b/i, label: 'Warri' },
+  { pattern: /\bowerri\b/i, label: 'Owerri' },
+  { pattern: /\bbenin(?:\s+city)?\b/i, label: 'Benin City' },
+  { pattern: /\bcalabar\b/i, label: 'Calabar' },
+  { pattern: /\buyo\b/i, label: 'Uyo' },
+  { pattern: /\bzaria\b/i, label: 'Zaria' },
   { pattern: /\bkaduna\b/i, label: 'Kaduna' },
-  { pattern: /\babeokuta\b|\bogun\b/i, label: 'Abeokuta' },
-  { pattern: /\bakure\b|\bondo\b/i, label: 'Akure' },
-  { pattern: /\bilorin\b|\bkwara\b/i, label: 'Ilorin' },
-  { pattern: /\bjos\b|\bplateau\b/i, label: 'Jos' },
-  { pattern: /\baba\b|\babia\b/i, label: 'Aba' },
-  { pattern: /\bumuahia\b/i, label: 'Umuahia' },
-  { pattern: /\bmakurdi\b|\bbenue\b/i, label: 'Benue' },
+  { pattern: /\babeokuta\b/i, label: 'Abeokuta' },
+  { pattern: /\bakure\b/i, label: 'Akure' },
+  { pattern: /\bilorin\b/i, label: 'Ilorin' },
+  { pattern: /\bjos\b/i, label: 'Jos' },
+  { pattern: /\bmakurdi\b/i, label: 'Makurdi' },
+  { pattern: /\bosogbo\b/i, label: 'Osogbo' },
+  { pattern: /\bado[\s-]?ekiti\b/i, label: 'Ado-Ekiti' },
+  { pattern: /\babakaliki\b/i, label: 'Abakaliki' },
+  { pattern: /\byenagoa\b/i, label: 'Yenagoa' },
+  { pattern: /\blokoja\b/i, label: 'Lokoja' },
+  { pattern: /\blafia\b/i, label: 'Lafia' },
+  { pattern: /\bmaiduguri\b/i, label: 'Maiduguri' },
+  { pattern: /\bsokoto\b/i, label: 'Sokoto' },
+  { pattern: /\bminna\b/i, label: 'Minna' },
+  { pattern: /\byola\b/i, label: 'Yola' },
+  { pattern: /\bjalingo\b/i, label: 'Jalingo' },
+  { pattern: /\bdutse\b/i, label: 'Dutse' },
+  { pattern: /\bgusau\b/i, label: 'Gusau' },
+  { pattern: /\bbirnin\s+kebbi\b/i, label: 'Birnin Kebbi' },
+  { pattern: /\bdamaturu\b/i, label: 'Damaturu' },
+  { pattern: /\bbauchi\b/i, label: 'Bauchi' },
+  { pattern: /\bgombe\b/i, label: 'Gombe' },
+  { pattern: /\bkatsina\b/i, label: 'Katsina' },
+  // Broad state & FCT fallbacks (all 36 states + FCT covered)
+  { pattern: /\blagos\b/i, label: 'Lagos' },
+  { pattern: /\babuja\b|\bwuse\b|\bgarki\b|\bmaitama\b|\bgwarinpa\b|\blugbe\b|\bjabi\b|\bfct\b/i, label: 'Abuja' },
+  { pattern: /\banambra\b/i, label: 'Anambra' },
   { pattern: /\brivers\b/i, label: 'Rivers' },
-  { pattern: /\bosogbo\b|\bosun\b/i, label: 'Osun' },
-  { pattern: /\bado[\s-]?ekiti\b|\bekiti\b/i, label: 'Ekiti' },
-  { pattern: /\babakaliki\b|\bebonyi\b/i, label: 'Ebonyi' },
-  { pattern: /\byenagoa\b|\bbayelsa\b/i, label: 'Bayelsa' },
-  { pattern: /\blokoja\b|\bkogi\b/i, label: 'Kogi' },
-  { pattern: /\blafia\b|\bnasarawa\b/i, label: 'Nasarawa' },
+  { pattern: /\bdelta\b/i, label: 'Delta' },
+  { pattern: /\babia\b/i, label: 'Abia' },
+  { pattern: /\bimo\b/i, label: 'Imo' },
+  { pattern: /\bedo\b/i, label: 'Edo' },
+  { pattern: /\boyo\b/i, label: 'Oyo' },
+  { pattern: /\bogun\b/i, label: 'Ogun' },
+  { pattern: /\bondo\b/i, label: 'Ondo' },
+  { pattern: /\bkwara\b/i, label: 'Kwara' },
+  { pattern: /\bplateau\b/i, label: 'Plateau' },
+  { pattern: /\bbenue\b/i, label: 'Benue' },
+  { pattern: /\bosun\b/i, label: 'Osun' },
+  { pattern: /\bekiti\b/i, label: 'Ekiti' },
+  { pattern: /\bebonyi\b/i, label: 'Ebonyi' },
+  { pattern: /\bbayelsa\b/i, label: 'Bayelsa' },
+  { pattern: /\bkogi\b/i, label: 'Kogi' },
+  { pattern: /\bnasarawa\b/i, label: 'Nasarawa' },
+  { pattern: /\bcross\s+river\b/i, label: 'Cross River' },
+  { pattern: /\bakwa\s+ibom\b/i, label: 'Akwa Ibom' },
+  { pattern: /\badamawa\b/i, label: 'Adamawa' },
+  { pattern: /\bborno\b/i, label: 'Borno' },
+  { pattern: /\bjigawa\b/i, label: 'Jigawa' },
+  { pattern: /\bkebbi\b/i, label: 'Kebbi' },
+  { pattern: /\bniger\s+state\b|\b(?:in|around|across|from)\s+niger\b(?!ia)/i, label: 'Niger State' },
+  { pattern: /\btaraba\b/i, label: 'Taraba' },
+  { pattern: /\byobe\b/i, label: 'Yobe' },
+  { pattern: /\bzamfara\b/i, label: 'Zamfara' },
 ];
 
 interface DomainRule {
@@ -120,6 +193,8 @@ const DOMAIN_RULES: DomainRule[] = [
       /\brepayment\b/i,
       /\bguarantor\b/i,
       /\bsavings\s+(app|group|wallet|platform)/i,
+      /\bsalary\s+advance\b|\bbnpl\b|\bbuy\s+now\s+pay\s+later\b/i,
+      /\binvestment\s+club\b/i,
     ],
     medium: [/\bcredit\b/i, /\bborrow/i, /\bwallet\b/i, /\bfintech\b/i, /\binterest\b/i, /\bcontribution\b/i, /\binvestment\b/i],
   },
@@ -134,124 +209,137 @@ const DOMAIN_RULES: DomainRule[] = [
       /\bpast\s+question/i,
       /\bscratch\s+pin/i,
       /\bresult\s+checker/i,
-      /\bschool\s+(portal|app|website|system|exam|management)/i,
-      /\bsecondary\s+school\b/i,
-      /\bprimary\s+school\b/i,
+      /\bscho?ol\s+(portal|app|website|system|exam|management|fee)/i,
+      /\bsecondary\s+scho?ol\b/i,
+      /\bprimary\s+scho?ol\b/i,
+      /\bnursery\b/i,
+      /\bdriving\s+scho?ol\b|\bcoding\s+bootcamp\b|\bmusic\s+scho?ol\b|\btutorial\s+academy\b/i,
+      /\buniversity\s+(?:gpa|transcript|portal)\b/i,
     ],
-    medium: [/\bschool\b/i, /\bexam/i, /\bstudent/i, /\bteacher/i, /\bacademy\b/i, /\bclassroom\b/i, /\bgrade/i],
+    medium: [/\bscho?ol\b/i, /\bexam/i, /\bstudent/i, /\bteacher/i, /\bacademy\b/i, /\bclassroom\b/i, /\bgrade/i, /\btuition\b/i],
   },
   {
     id: 'food_restaurant',
     strong: [
-      /\brestaurant\b/i,
+      /\brestau?rant\b|\bresturant\b/i,
       /\bfood\s+(order|delivery|app|store|website|business)/i,
       /\bjollof\b/i,
-      /\bpepper\s*soup\b/i,
+      /\bpepp?er?\s*soup\b|\bpepa\s*soup\b/i,
       /\bcatering\b/i,
       /\bshawarma\b/i,
+      /\bsmall\s+chops\b|\bpastr(?:y|ies)\b/i,
       /\beatery\b/i,
-      /\bbuka\b/i,
-      /\bbakery\b/i,
+      /\bbukk?a\b|\bmama\s+put\b/i,
+      /\bbakery\b|\bcustom\s+cakes?\b/i,
       /\bkitchen\b/i,
       /\bmeal\s+(order|delivery|prep)/i,
       /\bgrocer/i,
     ],
-    medium: [/\bfood\b/i, /\bmeals?\b/i, /\bmenu\b/i, /\bsoup\b/i, /\bcakes?\b/i, /\bpizza\b/i, /\bdrinks?\b/i, /\bchef\b/i, /\bsnacks?\b/i],
+    medium: [/\bfood\b/i, /\bmeals?\b/i, /\bmenu\b/i, /\bsoup\b/i, /\bcakes?\b/i, /\bpizza\b/i, /\bdrinks?\b/i, /\bchef\b/i, /\bsnacks?\b/i, /\bgrill\b/i],
   },
   {
     id: 'ecommerce_market',
     strong: [
-      /\bonline\s+(?:store|shop|market)\s+selling\b/i,
+      /\bonlin?e?\s+(?:stor?e?|shop|market)\s+sell?ing\b/i,
       /\bmarketplace\b/i,
-      /\be-?commerce\b/i,
-      /\bonline\s+(store|shop|market)\b/i,
+      /\be-?commer[cs]e?\b/i,
+      /\bonlin?e?\s+(?:stor?e?|shop|market)\b/i,
       /\bbuy\s+and\s+sell\b/i,
       /\bclassifieds?\b/i,
       /\bmulti[\s-]?vendor\b|\bvendors?\b/i,
       /\bboutique\b/i,
+      /\bbookshop\b|\btextbooks?\b|\bstationery\b/i,
       /\bcar\s+(sales?|dealer)/i,
       /\btokunbo\s+cars?\b/i,
-      /\bphone\s+(store|shop|sales)/i,
+      /\bphone\s+(store|shop|sales|swap)/i,
       /\bspare\s+parts?\b/i,
-      /\b(?:nurse\s+)?scrubs\b|\blab\s+coats?\b|\bhospital\s+uniforms?\b/i,
-      /\bselling\s+[a-z0-9\s,&]{2,36}(?:clothes|shoes|bags|wigs|phones|cars|uniforms|coats|scrubs|items|products|goods)\b/i,
+      /\baso[\s-]?ebi\b|\bokrika\b|\bbone\s+straight\b/i,
+      /\bmini[\s-]?import(?:ation)?\b|\b1688\b/i,
+      /\b(?:nurse\s+)?scrubs\b|\blab\s+coats?\b|\bhospital\s+uniforms?\b|\bschool\s+uniforms?\b/i,
+      /\bsell?ing\s+[a-z0-9\s,&]{2,36}(?:clothes|shoes|bags|wigs|hair|phones|cars|uniforms|coats|scrubs|items|products|goods|fabric)\b/i,
     ],
     medium: [
       /\bshop\b/i,
-      /\bstore\b/i,
-      /\bsell(ing)?\b/i,
+      /\bstor?e?\b/i,
+      /\bsell?(?:ing)?\b/i,
       /\bproducts?\b/i,
-      /\bfashion\b/i,
+      /\bfashio?n\b/i,
       /\bclothes?\b/i,
       /\bsneakers?\b|\bshoes?\b/i,
       /\bwigs?\b/i,
       /\bgadgets?\b|\belectronics?\b/i,
-      /\bperfume\b|\bcosmetics?\b|\bjewelry\b/i,
+      /\bperfume\b|\bcosmetics?\b|\bjewelry\b|\bskincare\b/i,
       /\bcart\b/i,
       /\bwholesale\b/i,
       /\buniforms?\b/i,
+      /\bthrift\b/i,
     ],
   },
   {
     id: 'real_estate',
     strong: [
-      /\breal\s+estate\b/i,
+      /\breal\s+estat?e?\b/i,
       /\bshortlet/i,
-      /\bpropert(y|ies)\b/i,
+      /\bpropert(?:y|ies)\b/i,
       /\bhouse\s+(rent|agent|listing|sale)/i,
       /\bapartment/i,
       /\bduplex\b/i,
-      /\bhotel\b/i,
+      /\bhotel\b|\bguest\s*house\b/i,
       /\blodge\b/i,
       /\bhostel\b/i,
-      /\bland\s+(sale|listing|estate)/i,
+      /\bland\s+(sale|listing|estate|bank)/i,
+      /\bplot\s+payment\b/i,
     ],
-    medium: [/\bestate\b/i, /\brent(al|ing)?\b/i, /\brooms?\b/i, /\baccommodation\b/i, /\btenant/i, /\blandlord\b/i, /\blease\b/i, /\binspection\b/i],
+    medium: [/\bestate\b/i, /\brent(al|ing)?\b/i, /\brooms?\b/i, /\baccommodation\b/i, /\btenant/i, /\blandlord\b/i, /\blease\b/i, /\binspection\b/i, /\bsuites?\b/i],
   },
   {
     id: 'clinic_health',
     strong: [
-      /\bhospital\s*(?:website|app|portal|booking|system)?\b/i,
-      /\bclinic\b/i,
-      /\bpharmacy\b/i,
+      /\bhospi?tal\s*(?:website|app|portal|booking|system)?\b|\bhosptal\b/i,
+      /\bcli?ni?c\b|\bclinc\b/i,
+      /\bpharm?a?cy\b|\bpharamcy\b/i,
       /\bdiagnostic\b/i,
       /\blab\s+(test|booking|result)/i,
-      /\bdental\b|\bdentist\b/i,
+      /\bdental\b|\bdentist\b|\boptician\b|\beye\s+clinic\b|\bfertility\b/i,
+      /\bvet(?:erinary)?\b/i,
       /\bmedical\s+(center|centre|portal|app|booking)/i,
       /\bpatient\s+(portal|booking|record)/i,
-      /\btelemedicine\b/i,
+      /\btelemedicine\b|\bphysio(?:therap)?/i,
     ],
-    medium: [/\bdoctor/i, /\bpatient/i, /\bhealth\b/i, /\bmedical\b/i, /\bnurse\b/i, /\bprescription\b/i, /\bdrugs?\b/i, /\bcheckup\b/i, /\btherapy\b/i],
+    medium: [/\bdocto?r/i, /\bpatient/i, /\bhealth\b/i, /\bmedical\b/i, /\bnurse\b/i, /\bprescription\b/i, /\bdrugs?\b|\bmedicine\b/i, /\bcheckup\b/i, /\btherapy\b/i],
   },
   {
     id: 'logistics_dispatch',
     strong: [
-      /\bdispatch\s+(rider|app|service|bike|logistics)/i,
+      /\bdispat[cs]h\s+(rider|app|service|bike|logistics)/i,
       /\blogistics\b/i,
       /\bcourier\b/i,
       /\bparcel\b/i,
       /\bwaybill\b/i,
       /\bhaulage\b/i,
       /\bride[\s-]?hailing\b/i,
-      /\bbus\s+ticket/i,
+      /\bbus\s+ticket|\binterstate\s+bus\b|\bmotor\s+park\b/i,
+      /\bairport\s+pickup\b|\bcar\s+hire\b|\brelocation\b|\bmoving\s+service\b/i,
       /\bpackage\s+(delivery|pickup|tracking)/i,
       /\bdelivery\s+(rider|app|tracking|company)/i,
+      /\bokada\b|\bkeke\b/i,
     ],
-    medium: [/\brider/i, /\bdispatch\b/i, /\bfleet\b/i, /\bcargo\b/i, /\bpickup\b/i, /\btruck\b/i, /\btransport\b/i, /\btaxi\b/i, /\bdriver/i],
+    medium: [/\brider/i, /\bdispat[cs]h\b/i, /\bfleet\b/i, /\bcargo\b/i, /\bpickup\b/i, /\btruck\b/i, /\btransport\b/i, /\btaxi\b/i, /\bdriver/i],
   },
   {
     id: 'church_community',
     strong: [
-      /\bchurch\b/i,
+      /\bchu?r?ch\b|\bchuch\b/i,
       /\bministry\b/i,
       /\bfellowship\b/i,
       /\btithe/i,
       /\bsermon/i,
       /\bparish\b/i,
-      /\bmosque\b/i,
+      /\bmosque\b|\bmasjid\b|\bislamic\b/i,
       /\bngo\b/i,
       /\bfoundation\b/i,
-      /\balumni\b/i,
+      /\balumni\b|\bold\s+boys\b/i,
+      /\btown\s+union\b|\bvillage\s+meeting\b|\bestate\s+residents?\b/i,
       /\bassociation\b/i,
     ],
     medium: [/\bpastor\b/i, /\boffering\b/i, /\bmembers?(hip)?\b/i, /\bcommunity\b/i, /\bdonation/i, /\bcharity\b/i, /\bunion\b/i, /\bclub\b/i],
@@ -259,58 +347,66 @@ const DOMAIN_RULES: DomainRule[] = [
   {
     id: 'payroll_inventory',
     strong: [
-      /\bpayroll\b/i,
+      /\bpayrol+\b/i,
       /\bpaye\b/i,
       /\bpayslip/i,
-      /\binventory\b/i,
-      /\bpoint\s+of\s+sale\b|\bpos\s+(system|app|software)/i,
+      /\binven?tory\b|\binvntory\b/i,
+      /\bpoint\s+of\s+sale\b|\bpos\s+(system|app|software|agent)/i,
+      /\bfloat\s+track|\bbureau\s+de\s+change\b|\bfx\s+rate/i,
       /\bsupermarket\b/i,
-      /\bwarehouse\b/i,
+      /\bwarehouse\b|\bcold\s*room\b/i,
       /\bbookkeeping\b|\baccounting\b/i,
       /\bfuel\s+station\b|\bpetrol\s+station\b|\bfilling\s+station\b|\bpump\s+meter\b/i,
+      /\bpure\s+water\b|\bsachet\s+water\b|\bblock\s+(?:yard|industry|molding)\b/i,
+      /\bpoultry\b|\bcatfish\b|\bfish\s+farm\b|\bfarm\s+egg\b|\bfeed\s+expense\b/i,
       /\bstaff\s+(attendance|salary|management)/i,
-      /\bfarm\s+egg\b|\bfeed\s+expense\b/i,
+      /\bestate\s+(?:service\s+charge|levy)\b/i,
     ],
-    medium: [/\bsalary\b|\bsalaries\b/i, /\bpension\b/i, /\bstock\b/i, /\binvoice/i, /\bexpense/i, /\bhr\b/i, /\bemployee/i, /\bbranch\b/i],
+    medium: [/\bsalary\b|\bsalaries\b/i, /\bpension\b/i, /\bstoc?k\b/i, /\binvoice/i, /\bexpense/i, /\bhr\b/i, /\bemployee/i, /\bbranch\b/i, /\bfactory\b/i],
   },
   {
     id: 'events_travel',
     strong: [
-      /\bevent\s+(ticket|booking|app|website|management)/i,
+      /\bevent\s+(ticket|booking|app|website|management|planner)/i,
       /\bticket(s|ing)?\b/i,
       /\btravel\s+(agency|booking|portal|app)/i,
-      /\bvisa\s+(application|agency|processing)/i,
+      /\bvisa\s+(application|agency|processing)|\bjapa\b/i,
       /\bconcert\b|\bconference\b/i,
-      /\bhall\s+booking\b|\bevent\s+center\b|\bevent\s+centre\b/i,
+      /\bhall\s+booking\b|\bevent\s+center\b|\bevent\s+centre\b|\bmarquee\b/i,
       /\bcinema\b/i,
       /\bviewing\s+cent(?:er|re)\b/i,
       /\bleague\s+table\b/i,
       /\bseat\s+(?:reservation|booking)\b/i,
+      /\bwedding\s+rsvp\b|\bdj\s+booking\b|\bmc\s+booking\b/i,
     ],
-    medium: [/\bevents?\b/i, /\bwedding\b/i, /\bflight\b/i, /\btours?\b/i, /\bparty\b/i, /\bfootball\b/i, /\bmatch\b/i],
+    medium: [/\bevents?\b/i, /\bwedding\b/i, /\bflight\b/i, /\btours?\b/i, /\bparty\b/i],
   },
   {
     id: 'beauty_services',
     strong: [
-      /\bsalon\b/i,
+      /\bsaloo?n\b/i,
       /\bbarbing\b|\bbarber\b/i,
       /\bspa\b/i,
       /\bmakeup\b/i,
       /\blaundry\b|\bdry\s*clean/i,
-      /\bcar\s*wash\b/i,
-      /\btailor\b|\bsewing\b|\bmeasurement/i,
+      /\bcar\s*wash\b|\bauto\s+detail/i,
+      /\btailor\b|\bagbada\b|\bsewing\b|\bmeasurement/i,
       /\bgym\b|\bfitness\b/i,
       /\bcleaning\s+(service|company|app)/i,
       /\bartisan/i,
-      /\bmechanic\b|\bplumber\b|\belectrician\b/i,
+      /\bmechanic\b|\bauto\s+repair\b|\broadside\b|\btow\s+truck\b|\bplumber\b|\belectrician\b|\bac\s+repair\b/i,
+      /\bphotography\b|\bphotographer\b|\bvideograph|\bcinematograph|\bshoot\s+booking\b/i,
+      /\bprinting\s+press\b/i,
     ],
-    medium: [/\bhair\b/i, /\bnails?\b/i, /\bskincare\b/i, /\brepair/i, /\bphotography\b|\bphotographer\b/i, /\bstudio\b/i, /\bhome\s+service/i],
+    medium: [/\bhair\b/i, /\bnails?\b/i, /\bskincare\b/i, /\brepair/i, /\bstudio\b/i, /\bhome\s+service/i],
   },
   {
     id: 'consulting_corporate',
     strong: [
       /\bconsult(ing|ant|ation)\b/i,
       /\blaw\s+firm\b|\blawyer\b|\blegal\b/i,
+      /\btax\s+firm\b|\baccounting\s+firm\b|\barchitecture\s+firm\b|\bconstruction\s+firm\b/i,
+      /\bco[\s-]?working\b/i,
       /\bagency\b/i,
       /\bcoaching\b|\btraining\b|\bonline\s+course/i,
       /\bportfolio\b/i,
@@ -401,7 +497,9 @@ const LOWERCASE_SMALL_WORDS = new Set([
   'the',
 ]);
 
-const KNOWN_ACRONYMS = new Set(['cbt', 'hr', 'ng', 'uk', 'us', 'ai', 'tv', 'ph', 'vi', 'id', 'pr', 'pos', 'ngo', 'vip']);
+const KNOWN_ACRONYMS = new Set([
+  'cbt', 'hr', 'ng', 'uk', 'us', 'ai', 'tv', 'ph', 'vi', 'id', 'pr', 'pos', 'ngo', 'vip', 'fx', 'rx', 'md', 'dj', 'mc', 'hq', 'ict', 'bnpl',
+]);
 
 function isDecliningName(text: string): boolean {
   const lower = text.trim().toLowerCase();
@@ -455,27 +553,55 @@ function isDecliningName(text: string): boolean {
 }
 
 function toCleanTitleCase(raw: string): string {
-  const trimmed = raw.replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').replace(/\s+/g, ' ');
-  if (!trimmed) return '';
-  if (/[A-Z]/.test(trimmed)) return trimmed;
-  return trimmed
+  const sanitized = raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[<>{}=]/g, '')
+    .replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (!sanitized) return '';
+  return sanitized
     .split(' ')
     .map((w, idx) => {
+      if (!w) return '';
+      if (w === '&' || w === '-') return w;
       const lw = w.toLowerCase();
       if (KNOWN_ACRONYMS.has(lw)) return w.toUpperCase();
+      // Preserve intentional camelCase, hyphenated/apostrophe capitals, or alphanumeric brand tokens (e.g. iPhoneFix, O'Brien, Al-Noor, e-Learn9ja, 360Fit)
+      if (/[a-z][A-Z]/.test(w) || /['-][A-Z]/.test(w) || /\d[A-Za-z]|[A-Za-z]\d/.test(w)) return w;
+      // Preserve short 2-3 char uppercase abbreviations (e.g. "VI", "AX", "ST")
+      if (w.length <= 3 && /^[A-Z]{2,3}$/.test(w)) return w;
       if (idx > 0 && LOWERCASE_SMALL_WORDS.has(lw)) return lw;
-      return w[0].toUpperCase() + w.slice(1);
+      if (w.includes('-')) {
+        return w
+          .split('-')
+          .map((part) => (part ? part[0].toUpperCase() + part.slice(1).toLowerCase() : ''))
+          .join('-');
+      }
+      return w[0].toUpperCase() + w.slice(1).toLowerCase();
     })
+    .filter(Boolean)
     .join(' ');
 }
 
 function isLikelyBrandNameCandidate(raw: string): boolean {
+  if (/[<>{}=?]/.test(raw) || /\bscript\b|https?:\/\/|@/i.test(raw)) return false;
   const cleaned = raw.replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').replace(/\s+/g, ' ');
-  if (cleaned.length < 2 || cleaned.length > 46) return false;
+  if (cleaned.length < 2 || cleaned.length > 50) return false;
+  // Must contain at least one alphabetic letter (blocks "🔥🔥💯", "12345", "???")
+  if (!/[a-zA-Z]/.test(cleaned)) return false;
+  // Block phone numbers (Nigerian or international)
+  if (/\b0[789]\d{8,9}\b|\+\d{8,}/.test(cleaned)) return false;
   const lower = cleaned.toLowerCase();
   if (NON_NAME_PHRASES.has(lower)) return false;
   if (isDecliningName(lower)) return false;
   if (OPENING_PRESETS.has(lower)) return false;
+  if (
+    /\b(?:how\s+much|what\s+is\s+the\s+price|price|cost|quote|budget|call\s+me|whatsapp|send\s+(?:me|demo|sample)|we\s+use|abeg|please)\b/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
   if (
     /^(?:a|an|the|for|to|in|selling|buying|helping|building|making|providing|offering|running|dealing|i want|we want|i need|we need|a website|an app|mobile app|for my|to help|people can|users can|customers can|wait|hold on|give me)\b/i.test(
       lower
@@ -483,8 +609,8 @@ function isLikelyBrandNameCandidate(raw: string): boolean {
   ) {
     return false;
   }
-  const words = cleaned.split(/\s+/);
-  if (words.length > 5) return false;
+  const substantiveWords = cleaned.split(/\s+/).filter((w) => w !== '&' && w !== '-');
+  if (substantiveWords.length > 5) return false;
   if (/^\d+$/.test(cleaned)) return false;
   return true;
 }
@@ -492,7 +618,7 @@ function isLikelyBrandNameCandidate(raw: string): boolean {
 function trimTrailingClauseFromName(raw: string): string {
   // Split at clause boundaries, but keep short brand phrases like "Fit for Life Gym"
   const cityNamesPattern =
-    /\b(?:in|at|around|across|for)\s+(?:lagos|abuja|awka|onitsha|enugu|ibadan|kano|asaba|owerri|benin|calabar|uyo|warri|kaduna|port\s*harcourt|lekki|ikeja|aba|benue|rivers|nigeria)\b/i;
+    /\b(?:in|at|around|across|for)\s+(?:lagos|abuja|awka|onitsha|enugu|ibadan|kano|asaba|owerri|benin|calabar|uyo|warri|kaduna|port\s*harcourt|lekki|ikeja|aba|umuahia|nnewi|nsukka|abeokuta|akure|ilorin|jos|makurdi|benue|rivers|delta|abia|anambra|imo|edo|ogun|oyo|ondo|kwara|plateau|nigeria|victoria\s+island|yaba|surulere|gbagada|festac|ajah|alaba|maiduguri|sokoto|minna|yola|bauchi|gombe|katsina)\b/i;
 
   const trimmed = raw
     .replace(/^(?:called|named|titled)\s+/i, '')
@@ -506,11 +632,12 @@ function trimTrailingClauseFromName(raw: string): string {
 }
 
 function extractInlineBrandName(text: string): string {
-  // Priority 1: Explicit naming triggers ("called X", "named X", "name is X", "brand is X")
+  // Priority 0: Explicit rename triggers ("change the name to X", "rename to X", "actually call it X")
   const explicitPatterns = [
-    /\b(?:called|named|titled)\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,44})/i,
-    /\b(?:name|brand)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,44})/i,
-    /\bfor\s+(?:my\s+(?:business|company|shop|store|clinic|school|church|brand)\s+)?["']([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,42})["']/i,
+    /\b(?:change\s+(?:the\s+)?name\s+to|rename\s+(?:it\s+)?to|actually\s+(?:call\s+it|name\s+it|use))\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
+    /\b(?:called|named|titled)\s+["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
+    /\b(?:name|brand)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,48})/i,
+    /\bfor\s+(?:my\s+(?:business|company|shop|store|clinic|school|church|brand)\s+)?["']([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,46})["']/i,
   ];
 
   for (const pat of explicitPatterns) {
@@ -525,7 +652,7 @@ function extractInlineBrandName(text: string): string {
 
   // Priority 2: "my business/company/app is X" ONLY when X is a proper name, not a description
   const indirectMatch = text.match(
-    /\b(?:business|company|app|site)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,38})/i
+    /\b(?:business|company|app|site)\s+is\s+(?:called\s+|named\s+)?["']?([A-Za-z0-9][A-Za-z0-9&'.\- ]{1,40})/i
   );
   if (indirectMatch?.[1]) {
     const candidate = trimTrailingClauseFromName(indirectMatch[1]);
@@ -541,11 +668,21 @@ export function detectDomain(fullText: string): InstantDomainId {
   let bestId: InstantDomainId = 'universal_custom';
   let bestScore = 0;
 
-  const hasLoanIntent = /\bloan|lender|lending|borrow|microfinance|ajo|esusu|credit\b/i.test(fullText);
+  const hasLoanIntent = /\bloan|lender|lending|borrow|microfinance|ajo|esusu|credit|salary\s+advance|bnpl\b/i.test(fullText);
   const hasRetailStoreIntent =
-    /\bonline\s+(?:store|shop)\b|\be-?commerce\b|\bmarketplace\b|\bselling\b|\bbuy\s+and\s+sell\b|\bstore\s+for\b/i.test(
+    /\bonlin?e?\s+(?:stor?e?|shop)\b|\be-?commer[cs]e?\b|\bmarketplace\b|\bsell?ing\b|\bbuy\s+and\s+sell\b|\bstor?e?\s+for\b/i.test(
       fullText
     );
+  const hasAutoMechanicIntent = /\bmechanic|auto\s+repair|roadside|tow\s+truck|car\s+repair|vehicle\s+diagnostic|breakdown\s+rescue|engine\s+repair\b/i.test(
+    fullText
+  );
+  const hasBookshopIntent = /\bbookshop\b|\btextbooks?\b|\bstationery\b|\bschool\s+uniforms?\b/i.test(fullText);
+  const hasLaundryIntent = /\blaundry\b|\bdry\s*clean/i.test(fullText);
+  const hasFactoryFarmFuelIntent =
+    /\bpure\s+water\b|\bsachet\s+water\b|\bblock\s+(?:yard|industry|molding)\b|\bpoultry\b|\bcatfish\b|\bfish\s+farm\b|\bpetrol\b|\bfilling\s+station\b|\bfuel\s+station\b|\bcold\s*room\b/i.test(
+      fullText
+    );
+  const hasBettingIntent = /\bbetting\s+tips?\b|\bprediction\s+(?:app|site|community)\b|\bodds?\s+tips?\b/i.test(fullText);
 
   for (const rule of DOMAIN_RULES) {
     let score = 0;
@@ -556,18 +693,60 @@ export function detectDomain(fullText: string): InstantDomainId {
       if (r.test(fullText)) score += 1;
     }
 
-    // Prevent cross-domain traps:
-    // 1. "Loan app for parents to pay school fees" -> boost lending_fintech, suppress incidental cbt_school score
+    // Cross-domain guards so every niche lands on its exact right home:
+    // 1. "Loan app for parents to pay school fees" -> lending_fintech, NOT cbt_school
     if (rule.id === 'cbt_school' && hasLoanIntent && !/\bcbt|waec|neco|jamb|utme|past\s+question|exam/i.test(fullText)) {
-      score = Math.max(0, score - 4);
+      score = Math.max(0, score - 5);
     }
-    // 2. "Online store selling doctor lab coats & nurse scrubs" -> suppress incidental clinic_health score
+    // 2. "Bookshop selling secondary school textbooks" -> ecommerce_market, NOT cbt_school
+    if (rule.id === 'cbt_school' && hasBookshopIntent) {
+      score = Math.max(0, score - 6);
+    }
+    if (rule.id === 'ecommerce_market' && hasBookshopIntent) {
+      score += 3;
+    }
+    // 3. "Auto mechanic diagnostic and roadside breakdown rescue" -> beauty_services (auto_mechanic), NOT clinic_health
+    if (rule.id === 'clinic_health' && hasAutoMechanicIntent) {
+      score = Math.max(0, score - 6);
+    }
+    if (rule.id === 'beauty_services' && hasAutoMechanicIntent) {
+      score += 3;
+    }
+    // 4. "Online store selling doctor lab coats & nurse scrubs" -> ecommerce_market, NOT clinic_health
     if (
       rule.id === 'clinic_health' &&
       hasRetailStoreIntent &&
-      !/\bappointment|book\s+doctor|patient|checkup|clinic\s+booking|lab\s+test\b/i.test(fullText)
+      !/\bpharm?a?cy|pharamcy|medicine|prescription|appointment|book\s+doctor|patient|checkup|clinic\s+booking|lab\s+test\b/i.test(
+        fullText
+      )
     ) {
       score = Math.max(0, score - 5);
+    }
+    // 5. "Laundry pickup & delivery app" -> beauty_services (laundry_clean), NOT logistics_dispatch
+    if (rule.id === 'beauty_services' && hasLaundryIntent) {
+      score += 4;
+    }
+    if (rule.id === 'logistics_dispatch' && hasLaundryIntent && !/\bcourier|dispatch\s+rider|waybill|parcel\b/i.test(fullText)) {
+      score = Math.max(0, score - 4);
+    }
+    // 6. "Pure water / cement block yard / poultry / petrol station" -> payroll_inventory (agro_factory_fuel), NOT logistics_dispatch
+    if (rule.id === 'payroll_inventory' && hasFactoryFarmFuelIntent) {
+      score += 3;
+    }
+    if (rule.id === 'logistics_dispatch' && hasFactoryFarmFuelIntent) {
+      score = Math.max(0, score - 4);
+    }
+    // 7. "Football betting tips community" -> universal_custom (community_match), NOT events_travel
+    if (rule.id === 'events_travel' && hasBettingIntent) {
+      score = Math.max(0, score - 4);
+    }
+    // 8. "clinc / hosptal / doctr appointment booking" -> clinic_health beats generic consulting_corporate
+    if (
+      rule.id === 'clinic_health' &&
+      !hasAutoMechanicIntent &&
+      /\b(?:hospi?tal|hosptal|cli?ni?c|clinc|docto?r|doctr|pharm?a?cy|pharamcy|vet(?:erinary)?)\b/i.test(fullText)
+    ) {
+      score += 3;
     }
 
     if (score > bestScore) {
@@ -579,9 +758,112 @@ export function detectDomain(fullText: string): InstantDomainId {
   return bestScore >= 2 ? bestId : 'universal_custom';
 }
 
-function extractNigerianCity(fullText: string): string {
-  for (const item of NIGERIAN_CITIES) {
-    if (item.pattern.test(fullText)) return item.label;
+export function detectSubVariant(domain: InstantDomainId, text: string): InstantSubVariant {
+  switch (domain) {
+    case 'cbt_school':
+      if (/\bcbt|waec|neco|jamb|utme|past\s+question|scratch\s+pin|mock\s+exam|quiz\b/i.test(text)) {
+        return 'default';
+      }
+      if (/\bdriving\s+scho?ol|coding\s+bootcamp|music\s+scho?ol|tutorial\s+academy|online\s+course|training\b/i.test(text)) {
+        return 'training_driving';
+      }
+      return 'school_portal';
+
+    case 'clinic_health':
+      if (/\bvet(?:erinary)?\b|\bpet\s+(?:clinic|care|hospital|grooming|boarding)\b|\bdog\s+vaccin/i.test(text)) {
+        return 'vet_clinic';
+      }
+      if (
+        /\bpharm?a?cy\b|\bpharamcy\b|\border\s+(?:prescribed\s+)?medicine\b|\bdrug\s+delivery\b/i.test(text) &&
+        !/\bhospi?tal\b|\bdoctor\s+visit\b|\blab\s+test\b/i.test(text)
+      ) {
+        return 'pharmacy_orders';
+      }
+      if (/\bdental\b|\bdentist\b|\boptician\b|\beye\s+clinic\b|\boptical\b/i.test(text)) {
+        return 'dental_eye';
+      }
+      return 'default';
+
+    case 'real_estate':
+      if (
+        /\bhotel\b|\bshortlet|\blodge\b|\bguest\s*house\b|\bsuites?\b|\bhostel\b/i.test(text) &&
+        !/\bland\s+(?:sale|estate|bank)\b|\bc\s+of\s+o\b|\bduplex\b|\bplot\b/i.test(text)
+      ) {
+        return 'hotel_shortlet';
+      }
+      return 'default';
+
+    case 'church_community':
+      if (/\bmosque\b|\bmasjid\b|\bislamic\b|\bjumuah\b|\bquran\b/i.test(text)) {
+        return 'mosque_islamic';
+      }
+      if (
+        !/\bchu?r?ch\b|\bchuch\b|\bparish\b|\bpastor\b|\btithe\b|\bsermon\b|\bfellowship\b|\bgospel\b|\bministry\b/i.test(
+          text
+        )
+      ) {
+        return 'secular_org';
+      }
+      return 'default';
+
+    case 'payroll_inventory':
+      if (/\bpos\s+agent\b|\bfloat\b|\bbureau\s+de\s+change\b|\bfx\s+rate\b|\bestate\s+(?:service\s+charge|levy)\b/i.test(text)) {
+        return 'pos_fx_finance';
+      }
+      if (
+        !/\bpayrol+\b|\bpaye\b|\bpayslip\b|\bsalary\b|\bsalaries\b|\bhr\b|\bpension\b/i.test(text)
+      ) {
+        return 'agro_factory_fuel';
+      }
+      return 'default';
+
+    case 'beauty_services':
+      if (/\bmechanic\b|\bauto\s+repair\b|\broadside\b|\btow\b|\bcar\s+repair\b|\bvehicle\s+diagnostic\b/i.test(text)) {
+        return 'auto_mechanic';
+      }
+      if (/\blaundry\b|\bdry\s*clean|\bcleaning\s+(?:service|company|app)\b/i.test(text)) {
+        return 'laundry_clean';
+      }
+      if (/\btailor\b|\bagbada\b|\bsewing\b|\bmeasurement/i.test(text)) {
+        return 'tailor_fashion';
+      }
+      if (/\bplumber\b|\belectrician\b|\bac\s+repair\b|\bartisan\b|\bcarpenter\b|\bpainter\b|\bcar\s*wash\b|\bprinting\s+press\b|\bphotography\b|\bphotographer\b/i.test(text)) {
+        return 'artisan_trade';
+      }
+      return 'default';
+
+    case 'universal_custom':
+      if (/\bfarm\b|\bcassava\b|\byam\b|\btractor\b|\bagro\b|\bharvest\b|\blivestock\b|\bcrop\b|\bfactory\b/i.test(text)) {
+        return 'custom_agro_factory';
+      }
+      if (/\bwholesale\b|\b50kg\b|\bcarton\b|\bdistributor\b|\bimport\b|\b1688\b|\bsupplier\b|\bbulk\b|\bcold\s*room\b/i.test(text)) {
+        return 'custom_wholesale_b2b';
+      }
+      if (
+        /\bdating\b|\bmatrimony\b|\broommate\b|\bcarpool\b|\bride\s*share\b|\bbetting\b|\bprediction\b|\blost\s+and\s+found\b|\bpet\s+adoption\b|\bpodcast\b|\bblog\b|\bdigital\s+business\s+card\b/i.test(
+          text
+        )
+      ) {
+        return 'custom_community_match';
+      }
+      return 'default';
+
+    default:
+      return 'default';
+  }
+}
+
+function extractNigerianCity(messages: string[], fallbackText = ''): string {
+  // Newest user message wins so mid-chat location updates ("actually our clinic is in Abuja now") take effect!
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    for (const item of NIGERIAN_CITIES) {
+      if (item.pattern.test(messages[i])) return item.label;
+    }
+  }
+  if (fallbackText) {
+    for (const item of NIGERIAN_CITIES) {
+      if (item.pattern.test(fallbackText)) return item.label;
+    }
   }
   return '';
 }
@@ -719,6 +1001,23 @@ const DOMAIN_WORKING_NAMES: Record<InstantDomainId, string> = {
   universal_custom: 'Verve Platform',
 };
 
+const SUBVARIANT_WORKING_NAMES: Partial<Record<InstantSubVariant, string>> = {
+  school_portal: 'Crestview Academy',
+  training_driving: 'SkillDrive Academy',
+  pharmacy_orders: 'CareRx Pharmacy',
+  vet_clinic: 'PawCare Vet Clinic',
+  dental_eye: 'ClearView Clinic',
+  hotel_shortlet: 'Haven Stays',
+  mosque_islamic: 'Al-Noor Community',
+  secular_org: 'UnityHub Portal',
+  agro_factory_fuel: 'OpsLedger Pro',
+  pos_fx_finance: 'CashFlow Desk',
+  laundry_clean: 'FreshFold Laundry',
+  auto_mechanic: 'AutoFix Rescue',
+  tailor_fashion: 'RoyalFit Stitches',
+  artisan_trade: 'CraftDesk Pro',
+};
+
 const WORKING_NAME_STOP_WORDS = new Set([
   'want', 'build', 'need', 'make', 'create', 'website', 'mobile', 'application', 'app', 'platform',
   'system', 'portal', 'software', 'online', 'custom', 'people', 'users', 'customers', 'clients',
@@ -728,10 +1027,19 @@ const WORKING_NAME_STOP_WORDS = new Set([
   'into', 'about', 'around', 'using', 'used', 'there', 'here', 'just', 'very', 'more', 'some',
   'rent', 'sell', 'share', 'hire', 'send', 'book', 'order', 'find', 'check', 'save', 'collect',
   'watch', 'play', 'post', 'upload', 'start', 'open', 'view', 'give', 'take', 'keep', 'bring',
-  'come', 'work', 'please', 'need', 'local', 'daily', 'easy', 'quick', 'free',
+  'come', 'work', 'please', 'local', 'daily', 'easy', 'quick', 'free', 'verified', 'smart',
+  'office', 'home', 'pure', 'cold', 'lost', 'university', 'gated', 'modern', 'super', 'mega',
+  'royal', 'digital', 'first', 'real', 'auto', 'main', 'full', 'cheap', 'new', 'great', 'private',
 ]);
 
-function deriveWorkingName(domain: InstantDomainId, coreIdea: string, projectType: ProjectType): string {
+function deriveWorkingName(
+  domain: InstantDomainId,
+  subVariant: InstantSubVariant,
+  coreIdea: string,
+  projectType: ProjectType
+): string {
+  const subName = SUBVARIANT_WORKING_NAMES[subVariant];
+  if (subName) return subName;
   if (domain !== 'universal_custom') {
     return DOMAIN_WORKING_NAMES[domain];
   }
@@ -749,14 +1057,35 @@ function deriveWorkingName(domain: InstantDomainId, coreIdea: string, projectTyp
   return DOMAIN_WORKING_NAMES.universal_custom;
 }
 
+function isPricingQuestion(text: string): boolean {
+  return /\b(?:how\s+much|what\s+is\s+the\s+price|your\s+price|cost\s+to\s+build|how\s+much\s+do\s+you\s+charge|send\s+price)\b/i.test(
+    text
+  );
+}
+
 function isUltraVagueIdea(text: string, domain: InstantDomainId): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (!/[a-zA-Z]{2,}/.test(trimmed)) return true; // emoji-only / digits / punctuation
+  if (/^\+?[\d\s\-()]{7,18}$/.test(trimmed)) return true; // phone number only
+  if (isPricingQuestion(trimmed) && domain === 'universal_custom') return true;
+  if (/^(?:yes|no|ok|okay|hi|hello|hey|skip|later|call\s+me\s+\+?[\d\s]+|abeg\s+how\s+much\??)$/i.test(trimmed)) {
+    return true;
+  }
   if (domain !== 'universal_custom') return false;
-  const cleaned = text.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9\s]/g, ' ').trim();
   const meaningful = cleaned
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !WORKING_NAME_STOP_WORDS.has(w.toLowerCase()));
   return meaningful.length === 0;
 }
+
+const GENERIC_DESCRIPTOR_STARTERS = new Set([
+  'online', 'primary', 'secondary', 'nursery', 'fast', 'luxury', 'auto', 'car', 'food', 'fashion',
+  'skincare', 'digital', 'local', 'smart', 'best', 'mobile', 'custom', 'cheap', 'affordable',
+  'free', 'modern', 'new', 'simple', 'pharmacy', 'delivery', 'cleaning', 'driving', 'dispatch',
+  'clinic', 'hospital', 'school', 'church', 'mosque', 'estate', 'shortlet', 'hotel', 'petrol',
+]);
 
 export function extractClientSignals(
   history: Array<{ role: string; content: string }>,
@@ -774,63 +1103,37 @@ export function extractClientSignals(
     .filter(Boolean);
 
   const coreIdea = userMessages[0] || prevSpec.coreSummary || '';
-  const combinedText = [
-    ...userMessages,
-    prevSpec.businessName,
-    prevSpec.industry,
-    prevSpec.coreSummary,
-    prevSpec.keyModules.join(' '),
-  ]
-    .filter(Boolean)
-    .join(' ');
 
-  const domain = detectDomain(combinedText);
-  const city = extractNigerianCity(combinedText);
+  // CRITICAL (R2-C3): NEVER feed prevSpec.keyModules into detectDomain (prevents self-feedback flips!).
+  const domainSourceText =
+    userMessages.length > 0
+      ? userMessages.join(' ')
+      : [prevSpec.coreSummary, prevSpec.industry, prevSpec.businessName].filter(Boolean).join(' ');
+
+  const domain = detectDomain(domainSourceText);
+  const subVariant = detectSubVariant(domain, domainSourceText);
+  const city = extractNigerianCity(userMessages, prevSpec.coreSummary);
   const devicePref = extractDevicePreference(allMessages);
   const paymentPref = extractPaymentPreference(allMessages);
-  const detectedFeatures = extractFeatureKeywords(combinedText);
+  const detectedFeatures = extractFeatureKeywords(domainSourceText);
 
   let brandName =
     prevSpec.businessName && isLikelyBrandNameCandidate(prevSpec.businessName)
-      ? prevSpec.businessName.trim()
+      ? toCleanTitleCase(prevSpec.businessName)
       : '';
   let userDeclinedName = false;
   let invalidNameAttempt = false;
 
-  // 1. Check inline explicit naming across any user message (e.g. "called NaijaPot Kitchen")
-  if (!brandName) {
-    for (const msg of userMessages) {
-      const inline = extractInlineBrandName(msg);
-      if (inline) {
-        brandName = inline;
-        break;
-      }
+  // 1. Check inline explicit naming in REVERSE order so mid-chat renames ("change the name to NewShop") win!
+  for (let i = userMessages.length - 1; i >= 0; i -= 1) {
+    const inline = extractInlineBrandName(userMessages[i]);
+    if (inline) {
+      brandName = inline;
+      break;
     }
   }
 
-  // 1b. Standalone business entity name (e.g. user replied "Chidi Ventures" after a clarifying prompt)
-  if (!brandName) {
-    for (const msg of userMessages) {
-      const cleanedMsg = msg.replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').replace(/\s+/g, ' ');
-      const words = cleanedMsg.split(/\s+/);
-      if (
-        words.length >= 2 &&
-        words.length <= 4 &&
-        isLikelyBrandNameCandidate(cleanedMsg) &&
-        /\b(?:ventures|enterprises|limited|ltd|services|solutions|global|group|consult|properties|logistics|pharmacy|academy|schools|kitchen|foods|boutique|stores|motors|autos|studio|hub)\b$/i.test(
-          cleanedMsg
-        ) &&
-        !/\b(?:want|need|sell|buy|book|build|make|track|help|pay|for|where|that|my|our)\b/i.test(
-          cleanedMsg
-        )
-      ) {
-        brandName = toCleanTitleCase(cleanedMsg);
-        break;
-      }
-    }
-  }
-
-  // 2. Check direct answers to a "What name..." prompt
+  // 2. Check direct answers to a "What name..." prompt (or standalone entity reply right after ultra-vague Turn 1 prompt)
   for (let i = 0; i < allMessages.length; i += 1) {
     const m = allMessages[i];
     if (m.role !== 'user') continue;
@@ -840,23 +1143,44 @@ export function extractClientSignals(
       /\bwhat name\b|\bproject name\b|\bput on this project\b|\bshort project or brand name\b/i.test(
         prevAssistant
       );
-    if (!askedForName) continue;
+    const askedForClarification = /\btell me in 1 short sentence\b/i.test(prevAssistant);
 
-    if (isDecliningName(m.content)) {
-      userDeclinedName = true;
-      invalidNameAttempt = false;
-    } else if (!brandName) {
-      const stripped = m.content
-        .replace(
-          /^(it is|its|it's|call it|let'?s call it|use|name it|my (?:business|brand|project|app|site) is|the name is|just call it)\s+/i,
-          ''
-        )
-        .trim();
-      if (isLikelyBrandNameCandidate(stripped)) {
-        brandName = toCleanTitleCase(stripped);
+    if (askedForName) {
+      if (isDecliningName(m.content)) {
+        userDeclinedName = true;
         invalidNameAttempt = false;
-      } else if (i === allMessages.length - 1) {
-        invalidNameAttempt = true;
+      } else {
+        const stripped = m.content
+          .replace(
+            /^(it is|its|it's|call it|let'?s call it|use|name it|my (?:business|brand|project|app|site) is|the name is|just call it)\s+/i,
+            ''
+          )
+          .trim();
+        if (isLikelyBrandNameCandidate(stripped)) {
+          brandName = toCleanTitleCase(stripped);
+          invalidNameAttempt = false;
+        } else if (i === allMessages.length - 1) {
+          invalidNameAttempt = true;
+        }
+      }
+    } else if (askedForClarification && !brandName) {
+      // Only allow standalone un-prefixed company name (e.g. "Chidi Ventures") AFTER an ultra-vague Turn 1 prompt, NEVER on Turn 1 itself!
+      const cleanedMsg = m.content.replace(/^["'`\s]+|["'`.,!?;:\s]+$/g, '').replace(/\s+/g, ' ');
+      const words = cleanedMsg.split(/\s+/);
+      const firstWordLower = (words[0] || '').toLowerCase();
+      if (
+        words.length >= 2 &&
+        words.length <= 4 &&
+        !GENERIC_DESCRIPTOR_STARTERS.has(firstWordLower) &&
+        isLikelyBrandNameCandidate(cleanedMsg) &&
+        /\b(?:ventures|enterprises|limited|ltd|services|solutions|global|group|consult|properties|logistics|pharmacy|academy|schools|kitchen|foods|boutique|stores|motors|autos|studio|hub)\b$/i.test(
+          cleanedMsg
+        ) &&
+        !/\b(?:want|need|sell|buy|book|build|make|track|help|pay|for|where|that|my|our)\b/i.test(
+          cleanedMsg
+        )
+      ) {
+        brandName = toCleanTitleCase(cleanedMsg);
       }
     }
   }
@@ -867,15 +1191,18 @@ export function extractClientSignals(
   }
 
   const isUltraVague = userMessages.length <= 1 && isUltraVagueIdea(coreIdea, domain);
+  const askedPricingOnTurn1 = userMessages.length <= 1 && isPricingQuestion(coreIdea);
   void projectType;
 
   return {
     domain,
+    subVariant,
     city,
     brandName,
     userDeclinedName,
     invalidNameAttempt,
     isUltraVague,
+    askedPricingOnTurn1,
     devicePref,
     paymentPref,
     coreIdea,
@@ -1018,6 +1345,126 @@ function isGenericIndustry(industry: string): boolean {
   return !lower || lower === 'custom software' || lower === 'custom business software' || lower === 'custom digital platform';
 }
 
+function getEffectiveDomainMeta(domain: InstantDomainId, subVariant: InstantSubVariant): DomainMeta {
+  const base = DOMAIN_META[domain];
+  switch (subVariant) {
+    case 'school_portal':
+      return {
+        industryLabel: 'School & Parent Portal',
+        turn1Ack: 'Got it. Parents and students can check results, pay school fees, and receive notices while you manage classes.',
+        turn2Tip: 'Parents get automatic receipts and term announcements straight on their phones without visiting the bursar.',
+        defaultModules: ['School Fee Records', 'Student Result Portal', 'Parent Announcements', 'Admin Class Control'],
+        scopeAssurance: 'Full school portal, fee tracking, and parent notice system included.',
+      };
+    case 'training_driving':
+      return {
+        industryLabel: 'Training & Lesson Portal',
+        turn1Ack: 'Got it. Students can pick a course or lesson schedule, track progress, and book sessions cleanly.',
+        turn2Tip: 'Automatic session reminders help students stay on schedule and reduce missed classes.',
+        defaultModules: ['Course & Lesson Catalog', 'Class Slot Booking', 'Student Progress Log', 'Instructor Admin Desk'],
+        scopeAssurance: 'Full course catalog, lesson booking, and instructor admin desk included.',
+      };
+    case 'pharmacy_orders':
+      return {
+        industryLabel: 'Online Pharmacy & Delivery',
+        turn1Ack: 'Got it. Customers can upload prescriptions, order verified medicines, and request fast doorstep delivery.',
+        turn2Tip: 'A licensed pharmacist approves every prescription order before dispatch for full safety.',
+        defaultModules: ['Drug & OTC Catalog', 'Prescription Upload', 'Pharmacist Approval Desk', 'Doorstep Delivery Alerts'],
+        scopeAssurance: 'Full pharmacy catalog, prescription approval, and delivery alerts included.',
+      };
+    case 'vet_clinic':
+      return {
+        industryLabel: 'Veterinary & Pet Care Clinic',
+        turn1Ack: 'Got it. Pet owners can book vet checkups, vaccination dates, or grooming slots while you track pet records.',
+        turn2Tip: 'Automatic vaccination reminders bring pet owners back on time without manual follow-ups.',
+        defaultModules: ['Vet Checkup Booking', 'Vaccination Schedule', 'Pet Profile Records', 'Clinic Calendar Desk'],
+        scopeAssurance: 'Full vet booking, vaccination tracker, and clinic schedule included.',
+      };
+    case 'dental_eye':
+      return {
+        industryLabel: 'Specialist Dental & Eye Clinic',
+        turn1Ack: 'Got it. Patients can book screenings or specialist treatments online and get confirmed time slots fast.',
+        turn2Tip: 'Automatic WhatsApp reminders keep specialist rooms booked and stop missed appointments.',
+        defaultModules: ['Specialist Slot Booking', 'Treatment & Screening Menu', 'WhatsApp Appointment Slips', 'Patient History Desk'],
+        scopeAssurance: 'Full specialist booking flow, slot control, and patient history included.',
+      };
+    case 'hotel_shortlet':
+      return {
+        industryLabel: 'Hotel & Shortlet Booking',
+        turn1Ack: 'Got it. Guests can view rooms, check available dates, and reserve stays directly while you manage check-ins.',
+        turn2Tip: 'Direct bookings help you keep 100% of your room revenue without paying third-party commissions.',
+        defaultModules: ['Room & Suite Gallery', 'Live Date Availability', 'Instant Stay Reservation', 'Front Desk Check-In'],
+        scopeAssurance: 'Full room catalog, date availability, and direct check-in desk included.',
+      };
+    case 'mosque_islamic':
+      return {
+        industryLabel: 'Masjid & Islamic Community Portal',
+        turn1Ack: 'Got it. Community members can view prayer times, programs, and announcements while leaders manage records.',
+        turn2Tip: 'Members can access Jumuah updates, lectures, and community projects easily right from their phones.',
+        defaultModules: ['Prayer & Program Schedule', 'Community Announcements', 'Audio Lectures Archive', 'Admin Directory & Alerts'],
+        scopeAssurance: 'Full community portal, program schedule, and admin directory included.',
+      };
+    case 'secular_org':
+      return {
+        industryLabel: 'Association & Member Portal',
+        turn1Ack: 'Got it. Members can check updates, join meetings or projects, and stay connected while executives manage records.',
+        turn2Tip: 'Keep every member profile, meeting notice, and project update organized in one secure portal.',
+        defaultModules: ['Member Hub & Notices', 'Meetings & Project Tracker', 'Verified Member Directory', 'Executive Admin Desk'],
+        scopeAssurance: 'Full member portal, meeting tracker, and executive directory included.',
+      };
+    case 'agro_factory_fuel':
+      return {
+        industryLabel: 'Production, Stock & Shift Operations',
+        turn1Ack: 'Got it. You can log daily output, track stock or shifts cleanly, and view live profit reports from your phone.',
+        turn2Tip: 'Staff can only enter their shift readings while every stock change stays permanently stamped for the owner.',
+        defaultModules: ['Daily Output & Sales Log', 'Stock & Supplies Tracker', 'Shift & Driver Records', 'Owner Profit Reports'],
+        scopeAssurance: 'Full daily operations log, stock control, and owner reports included.',
+      };
+    case 'pos_fx_finance':
+      return {
+        industryLabel: 'Cash Float & Reconciliation Desk',
+        turn1Ack: 'Got it. You can track daily float, rates or agent terminals cleanly, and reconcile every naira without errors.',
+        turn2Tip: 'Every opening balance, transaction, and closing tally is permanently logged so cash discrepancies disappear.',
+        defaultModules: ['Daily Cash & Float Log', 'Agent & Terminal Tracker', 'Instant Reconciliation', 'Owner Audit Ledger'],
+        scopeAssurance: 'Full float tracking, agent control, and permanent audit ledger included.',
+      };
+    case 'laundry_clean':
+      return {
+        industryLabel: 'Laundry & Cleaning Service',
+        turn1Ack: 'Got it. Customers can schedule pickup and drop-off, choose wash or cleaning packages, and track order progress.',
+        turn2Tip: 'Automatic WhatsApp status updates let customers know the moment their items are ready for delivery.',
+        defaultModules: ['Pickup & Delivery Booking', 'Wash & Ironing Menu', 'Live Order Status Tracker', 'Owner Dispatch Desk'],
+        scopeAssurance: 'Full pickup booking, service menu, and delivery status tracker included.',
+      };
+    case 'auto_mechanic':
+      return {
+        industryLabel: 'Auto Repair & Roadside Rescue',
+        turn1Ack: 'Got it. Drivers can book vehicle diagnostics or roadside rescue fast while you assign mechanics and log jobs.',
+        turn2Tip: 'Sending clear repair quotes and status updates on WhatsApp builds strong trust with car owners.',
+        defaultModules: ['Roadside & Workshop Booking', 'Vehicle Diagnostic Tickets', 'Mechanic Assignment Desk', 'Service History Log'],
+        scopeAssurance: 'Full repair booking, diagnostic job cards, and mechanic dispatch included.',
+      };
+    case 'tailor_fashion':
+      return {
+        industryLabel: 'Bespoke Tailoring & Order Tracker',
+        turn1Ack: 'Got it. Clients can pick styles, save measurements, and track outfit delivery dates while you manage orders.',
+        turn2Tip: 'Saving client measurements digitally stops lost books and speeds up repeat orders.',
+        defaultModules: ['Saved Client Measurements', 'Style & Order Booking', 'Sewing Stage Tracker', 'Owner Delivery Calendar'],
+        scopeAssurance: 'Full measurement records, style booking, and sewing stage tracker included.',
+      };
+    case 'artisan_trade':
+      return {
+        industryLabel: 'Home & Technical Services Booking',
+        turn1Ack: 'Got it. Customers can pick a service, share job details, and book verified technicians with clear updates.',
+        turn2Tip: 'Clear job tickets and confirmed time slots cut out endless phone back-and-forth.',
+        defaultModules: ['Service & Rate Catalog', 'Job & Slot Booking', 'Technician Status Updates', 'Owner Job Manager'],
+        scopeAssurance: 'Full service catalog, job booking, and technician manager included.',
+      };
+    default:
+      return base;
+  }
+}
+
 export function runInstantScopingTurn(params: {
   userMessage: string;
   history: ScopingMessageRow[];
@@ -1031,7 +1478,7 @@ export function runInstantScopingTurn(params: {
   const userTurnNumber = substantivePriorTurns + 1;
 
   const signals = extractClientSignals(history, userMessage, prevSpec, projectType);
-  const meta = DOMAIN_META[signals.domain];
+  const meta = getEffectiveDomainMeta(signals.domain, signals.subVariant);
 
   const platformsText =
     signals.devicePref === 'phones_only'
@@ -1124,11 +1571,15 @@ export function runInstantScopingTurn(params: {
     nigerianOperationalNotes: Array.from(new Set(notes)).slice(0, 3),
   };
 
-  // Handle ultra-vague Turn 1 (e.g. "my business") cleanly before asking device/payment
+  // Handle ultra-vague Turn 1 (e.g. "my business", "how much?", "🔥🔥💯", phone number) cleanly before asking device/payment
   if (userTurnNumber === 1 && signals.isUltraVague) {
-    const replies = [
-      'Got it. Tell me in 1 short sentence what people should do on it, like buying items, booking a service, or tracking orders.',
-    ];
+    const replies = signals.askedPricingOnTurn1
+      ? [
+          'The interactive blueprint preview is 100% free. Right after you inspect it, a senior expert reviews your project and sends your exact delivery cost. First, tell me in 1 short sentence what you want to build.',
+        ]
+      : [
+          'Got it. Tell me in 1 short sentence what people should do on it, like buying items, booking a service, or tracking orders.',
+        ];
     return {
       reply: replies[0],
       replies,
@@ -1142,16 +1593,23 @@ export function runInstantScopingTurn(params: {
 
   // Ask device preference if not already known and early in flow
   if (userTurnNumber <= 2 && signals.devicePref === 'unknown') {
+    const prevAssistantMsg =
+      history.length > 0 && history[history.length - 1].role === 'assistant'
+        ? history[history.length - 1].content
+        : '';
+    const alreadyAskedDevice = /phones, laptops, or both|school laptops, phones, or both/i.test(prevAssistantMsg);
+
     const cityPhrase = signals.city ? ` for your users in ${signals.city}` : '';
-    const ack =
-      signals.domain === 'universal_custom' && signals.brandName
-        ? `Got it. We will set up ${signals.brandName}${cityPhrase} with clear user screens and an admin panel.`
-        : cityPhrase
-        ? `${meta.turn1Ack.replace(/\.$/, '')}${cityPhrase}.`
-        : meta.turn1Ack;
+    const ack = alreadyAskedDevice
+      ? 'Got it. Quick check so we size every screen right:'
+      : signals.domain === 'universal_custom' && signals.brandName
+      ? `Got it. We will set up ${signals.brandName}${cityPhrase} with clear user screens and an admin panel.`
+      : cityPhrase
+      ? `${meta.turn1Ack.replace(/\.$/, '')}${cityPhrase}.`
+      : meta.turn1Ack;
 
     const q =
-      signals.domain === 'cbt_school'
+      signals.domain === 'cbt_school' && signals.subVariant === 'default'
         ? 'Will students use it on school laptops, phones, or both?'
         : 'Will people use this mostly on phones, laptops, or both?';
 
@@ -1169,7 +1627,7 @@ export function runInstantScopingTurn(params: {
 
   // Ask payment / access preference if not already known
   if (signals.paymentPref === 'unknown' && userTurnNumber <= 3) {
-    const isCbt = signals.domain === 'cbt_school';
+    const isCbt = signals.domain === 'cbt_school' && signals.subVariant === 'default';
     const q = isCbt
       ? 'How should students unlock access: online payment, scratch PINs, or both?'
       : 'Will people pay inside it, send bank transfers, or is no payment needed?';
@@ -1209,7 +1667,12 @@ export function runInstantScopingTurn(params: {
   // Ready! Assign realistic domain working name if user declined or didn't supply one
   let usedWorkingName = false;
   if (!extractedSpec.businessName) {
-    extractedSpec.businessName = deriveWorkingName(signals.domain, signals.coreIdea, projectType);
+    extractedSpec.businessName = deriveWorkingName(
+      signals.domain,
+      signals.subVariant,
+      signals.coreIdea,
+      projectType
+    );
     extractedSpec.projectTitle = extractedSpec.businessName;
     usedWorkingName = true;
   }
@@ -1255,7 +1718,1122 @@ interface DomainBlueprintSeed {
   systemCards: BlueprintSystemCard[];
 }
 
-function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
+function getSubVariantBlueprintSeed(subVariant: InstantSubVariant): DomainBlueprintSeed | null {
+  switch (subVariant) {
+    case 'school_portal':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'School Fees, Results & Parent Portal',
+        brandSubtitle: 'SCHOOL MANAGEMENT & PARENT PORTAL',
+        statusBadge: 'Term Active',
+        pillars: [
+          { title: 'Parent Access', subtitle: 'Check Results & Fees on Phone', tone: 'primary' },
+          { title: 'Digital Receipts', subtitle: 'Zero Bursar Queue & Paperwork', tone: 'accent' },
+          { title: 'Class Control', subtitle: 'Attendance & Term Notices Live', tone: 'green' },
+        ],
+        sidebarItems: ['Home', 'School Fees', 'Results', 'Notices', 'Attendance', 'Admin'],
+        topActionLabel: 'Pay Term Fees',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — School Fees, Term Results & Parent Updates in One Portal`,
+        heroTags: ['Parent Phone Access', 'Instant Fee Receipts', 'Term Report Cards'],
+        modeLabel: 'School Portal Modules',
+        modeTabs: ['School Fees', 'Term Results', 'Notices', 'Attendance'],
+        subFilters: ['Current Term', 'All Classes'],
+        tiles: [
+          { title: 'Tuition & Fees', subtitle: 'View balance and download receipt', priceOrMeta: 'Term 2', badge: 'OPEN', icon: 'wallet', actionLabel: 'Open' },
+          { title: 'Term Report Card', subtitle: 'Check grades and teacher remarks', priceOrMeta: 'PDF Slip', badge: 'RESULTS', icon: 'book', actionLabel: 'View' },
+          { title: 'Parent Circulars', subtitle: 'PTA dates, holidays and notices', priceOrMeta: 'Instant', badge: 'NOTICES', icon: 'calendar', actionLabel: 'Read' },
+          { title: 'Daily Attendance', subtitle: 'Class roll call synced to parents', priceOrMeta: 'Live Log', badge: 'SYNCED', icon: 'users', actionLabel: 'Check' },
+        ],
+        primaryCtaLabel: 'Open Parent Portal',
+        mobileScreen: {
+          title: 'PARENT MOBILE VIEW',
+          statusLeft: 'Term Summary',
+          statusRight: 'Active',
+          headline: 'Student Term Overview',
+          rows: [
+            { label: 'Tuition Status', value: 'Cleared · Receipt Ready', active: true },
+            { label: 'Term Report', value: 'Published (PDF)' },
+            { label: 'Latest Notice', value: 'PTA Meeting · Friday' },
+            { label: 'WhatsApp Alert', value: 'Sent to Parents' },
+          ],
+          footerStatus: 'Synced live between school office and parent phones',
+        },
+        systemCards: [
+          {
+            title: 'CLASS & RESULT UPLOADER',
+            description: 'Teachers upload grades and term notices straight from laptops or phones.',
+            kind: 'action_button',
+            accent: 'primary',
+            items: ['+ Upload Term Results'],
+          },
+          {
+            title: 'SCHOOL FEE PAYMENTS',
+            description: 'Accept online Paystack fee payments or verify bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'accent',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'PARENT ALERTS & RECORDS',
+            description: 'Send WhatsApp fee receipts and keep permanent student history.',
+            kind: 'checklist',
+            accent: 'green',
+            items: ['Auto Fee Receipts', 'WhatsApp Parent Alerts', 'Class Export Sheets'],
+          },
+        ],
+      };
+
+    case 'training_driving':
+      return {
+        archetype: 'service_booking',
+        palette: 'navy_gold',
+        tagline: 'Course Enrollment & Lesson Scheduler',
+        brandSubtitle: 'TRAINING ACADEMY & LESSON PORTAL',
+        statusBadge: 'Enrollment Open',
+        pillars: [
+          { title: 'Easy Enrollment', subtitle: 'Pick Track & Start Fast', tone: 'primary' },
+          { title: 'Class Schedule', subtitle: 'Book Practical & Theory Slots', tone: 'accent' },
+          { title: 'Progress Track', subtitle: 'Attendance & Certificates', tone: 'green' },
+        ],
+        sidebarItems: ['Courses', 'Schedule', 'Progress', 'Tutors', 'Admin'],
+        topActionLabel: 'Enroll Now',
+        heroHeadline: (b, city) =>
+          `Enroll & Book Training Sessions on ${b}${city ? ` in ${city}` : ''} Easily`,
+        heroTags: ['Flexible Slots', 'Certified Instructors', 'Progress Tracker'],
+        modeLabel: 'Training Programs & Tracks',
+        modeTabs: ['Beginner', 'Intensive', 'Weekend', 'Certification'],
+        subFilters: ['Open Slots', 'Next Cohort'],
+        tiles: [
+          { title: 'Starter Track', subtitle: 'Step-by-step guided sessions', priceOrMeta: '₦45,000', badge: 'POPULAR', icon: 'book', actionLabel: 'Enroll' },
+          { title: 'Fast-Track Intensive', subtitle: 'Daily practical coaching slots', priceOrMeta: '₦80,000', badge: 'FAST', icon: 'bolt', actionLabel: 'Enroll' },
+          { title: 'Weekend Sessions', subtitle: 'Built for busy working adults', priceOrMeta: '₦55,000', badge: 'WEEKEND', icon: 'calendar', actionLabel: 'Book' },
+          { title: 'Exam & Certificate', subtitle: 'Final assessment and clearance', priceOrMeta: 'Included', badge: 'CERTIFIED', icon: 'shield', actionLabel: 'View' },
+        ],
+        primaryCtaLabel: 'Reserve Training Slot',
+        mobileScreen: {
+          title: 'STUDENT SCHEDULE VIEW',
+          statusLeft: 'Upcoming Class',
+          statusRight: 'Confirmed',
+          headline: 'Saturday, 9:00 AM',
+          rows: [
+            { label: 'Program Track', value: 'Fast-Track Intensive', active: true },
+            { label: 'Instructor', value: 'Assigned Live' },
+            { label: 'Completed Hours', value: '6 of 12 Sessions' },
+            { label: 'WhatsApp Reminder', value: 'Sent 2 hrs before' },
+          ],
+          footerStatus: 'Synced directly to your academy admin schedule',
+        },
+        systemCards: [
+          {
+            title: 'COHORT & SLOT APPROVAL',
+            description: 'Confirm student bookings and assign instructors without double slots.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Confirm Slot', 'Reschedule'],
+          },
+          {
+            title: 'TUITION & FEE CHECKOUT',
+            description: 'Accept full or installment fees via Paystack or verified bank transfer.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'ATTENDANCE & CERTIFICATES',
+            description: 'Track completed lessons and send automatic WhatsApp class reminders.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['WhatsApp Class Alerts', 'Session Completion Log', 'Digital Certificates'],
+          },
+        ],
+      };
+
+    case 'pharmacy_orders':
+      return {
+        archetype: 'marketplace_store',
+        palette: 'forest_emerald',
+        tagline: 'Verified Pharmacy & Prescription Delivery',
+        brandSubtitle: 'ONLINE PHARMACY & PRESCRIPTION DESK',
+        statusBadge: 'Pharmacist Live',
+        pillars: [
+          { title: 'Genuine Drugs', subtitle: 'Pharmacist-Verified Inventory', tone: 'primary' },
+          { title: 'Rx Upload', subtitle: 'Snap Prescription & Order Fast', tone: 'accent' },
+          { title: 'Express Rider', subtitle: 'Discreet Doorstep Delivery', tone: 'green' },
+        ],
+        sidebarItems: ['Medicines', 'Upload Rx', 'Refills', 'Wellness', 'Orders'],
+        topActionLabel: 'Upload Prescription',
+        heroHeadline: (_b, city) =>
+          `Order Genuine Medicine & Upload Prescriptions${city ? ` in ${city}` : ''} for Fast Delivery`,
+        heroTags: ['Licensed Pharmacist', 'Prescription Upload', 'Express Delivery'],
+        modeLabel: 'Pharmacy Categories',
+        modeTabs: ['Prescriptions', 'Daily Care', 'Vitamins', 'Refills'],
+        subFilters: ['In Stock', 'Express Drop'],
+        tiles: [
+          { title: 'Upload Prescription', subtitle: 'Snap doctor note for quick fill', priceOrMeta: '5-Min Review', badge: 'RX', icon: 'file', actionLabel: 'Upload' },
+          { title: 'Monthly Refill Pack', subtitle: 'Auto reminders for routine meds', priceOrMeta: 'Scheduled', badge: 'REFILL', icon: 'calendar', actionLabel: 'Set Up' },
+          { title: 'Vitamins & Wellness', subtitle: 'NAFDAC-verified daily supplements', priceOrMeta: '₦6,500', badge: 'VERIFIED', icon: 'heart', actionLabel: 'Add' },
+          { title: 'Pharmacist Chat', subtitle: 'Confirm dosage before delivery', priceOrMeta: 'Direct', badge: 'LIVE', icon: 'shield', actionLabel: 'Chat' },
+        ],
+        primaryCtaLabel: 'Submit Pharmacy Order',
+        mobileScreen: {
+          title: 'PHARMACY ORDER DESK',
+          statusLeft: 'Rx Verified',
+          statusRight: 'Ready',
+          headline: 'Prescription Dispatch',
+          rows: [
+            { label: 'Pharmacist Check', value: 'Approved · Genuine', active: true },
+            { label: 'Delivery Mode', value: 'Discreet Rider Drop' },
+            { label: 'Order Total', value: '₦11,200' },
+            { label: 'WhatsApp Receipt', value: 'Sent to Customer' },
+          ],
+          footerStatus: 'Synced live between customer order and pharmacist desk',
+        },
+        systemCards: [
+          {
+            title: 'PHARMACIST APPROVAL GATE',
+            description: 'Review uploaded prescriptions and verify dosage before rider dispatch.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve Rx', 'Clarify'],
+          },
+          {
+            title: 'ORDER CHECKOUT',
+            description: 'Accept Paystack online checkout or confirm bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'REFILL & DELIVERY ALERTS',
+            description: 'Track rider drop-off and send automatic monthly refill reminders.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Discreet Rider Dispatch', 'Auto Refill Alerts', 'Batch Stock Control'],
+          },
+        ],
+      };
+
+    case 'vet_clinic':
+      return {
+        archetype: 'service_booking',
+        palette: 'forest_emerald',
+        tagline: 'Veterinary Care & Pet Vaccination Portal',
+        brandSubtitle: 'VETERINARY CLINIC & PET CARE DESK',
+        statusBadge: 'Vet Clinic Live',
+        pillars: [
+          { title: 'Licensed Vets', subtitle: 'Book Clinic or Home Visits', tone: 'primary' },
+          { title: 'Vaccine Tracker', subtitle: 'Never Miss Pet Booster Dates', tone: 'accent' },
+          { title: 'Pet Profiles', subtitle: 'Full Medical & Grooming Log', tone: 'green' },
+        ],
+        sidebarItems: ['Book Vet', 'Vaccines', 'Grooming', 'Pets', 'Admin'],
+        topActionLabel: 'Book Vet Visit',
+        heroHeadline: (_b, city) =>
+          `Book Vet Checkups, Pet Vaccinations & Care${city ? ` in ${city}` : ''} Online`,
+        heroTags: ['Licensed Vets', 'Vaccine Reminders', 'Home Visits Available'],
+        modeLabel: 'Veterinary Services',
+        modeTabs: ['Checkups', 'Vaccinations', 'Grooming', 'Boarding'],
+        subFilters: ['Today Slots', 'Home Visit'],
+        tiles: [
+          { title: 'Vet Consultation', subtitle: 'Full checkup with duty vet doctor', priceOrMeta: '₦8,000', badge: 'POPULAR', icon: 'heart', actionLabel: 'Book' },
+          { title: 'Pet Vaccination', subtitle: 'Rabies, DHLPP & digital vaccine card', priceOrMeta: '₦12,000', badge: 'TRACKED', icon: 'shield', actionLabel: 'Book' },
+          { title: 'Pet Grooming & Bath', subtitle: 'Coat trim, nail care & tick wash', priceOrMeta: '₦10,000', badge: 'CARE', icon: 'bolt', actionLabel: 'Book' },
+          { title: 'Emergency / Home Call', subtitle: 'Priority vet care at your doorstep', priceOrMeta: '₦18,000', badge: 'URGENT', icon: 'home', actionLabel: 'Request' },
+        ],
+        primaryCtaLabel: 'Confirm Vet Appointment',
+        mobileScreen: {
+          title: 'PET APPOINTMENT PASS',
+          statusLeft: 'Vet Booking',
+          statusRight: 'Confirmed',
+          headline: 'Pet Vaccination Visit',
+          rows: [
+            { label: 'Appointment Time', value: 'Tomorrow, 10:30 AM', active: true },
+            { label: 'Service Type', value: 'Annual Vaccination' },
+            { label: 'Next Booster Alert', value: 'Auto-Scheduled' },
+            { label: 'Booking Slip', value: 'Sent to WhatsApp' },
+          ],
+          footerStatus: 'Synced directly to your vet clinic schedule and pet cards',
+        },
+        systemCards: [
+          {
+            title: 'APPOINTMENT APPROVAL',
+            description: 'Confirm clinic visits, home calls, or boarding stays in one tap.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Confirm Slot', 'Reschedule'],
+          },
+          {
+            title: 'CLINIC PAYMENTS',
+            description: 'Accept upfront Paystack checkout or verify bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'VACCINE & REMINDER LOGS',
+            description: 'Send WhatsApp booster reminders and keep every pet medical card safe.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Vaccine Due Reminders', 'Digital Pet Cards', 'Boarding & History Log'],
+          },
+        ],
+      };
+
+    case 'dental_eye':
+      return {
+        archetype: 'service_booking',
+        palette: 'forest_emerald',
+        tagline: 'Specialist Clinic & Appointment Portal',
+        brandSubtitle: 'SPECIALIST CLINIC BOOKING PORTAL',
+        statusBadge: 'Clinic Open',
+        pillars: [
+          { title: 'Specialist Care', subtitle: 'Pick Doctor & Time Online', tone: 'primary' },
+          { title: 'Clear Pricing', subtitle: 'Transparent Consultation Fees', tone: 'accent' },
+          { title: 'WhatsApp Slips', subtitle: 'Instant Confirmed Passes', tone: 'green' },
+        ],
+        sidebarItems: ['Book Visit', 'Treatments', 'Doctors', 'Visits', 'Admin'],
+        topActionLabel: 'Book Slot',
+        heroHeadline: (_b, city) =>
+          `Book Specialist Appointments & Screenings${city ? ` in ${city}` : ''} Without Waiting`,
+        heroTags: ['Confirmed Slots', 'WhatsApp Reminders', 'Zero Long Queue'],
+        modeLabel: 'Specialist Services',
+        modeTabs: ['Consultations', 'Screenings', 'Procedures', 'Follow-Up'],
+        subFilters: ['Today Slots', 'Weekend Care'],
+        tiles: [
+          { title: 'Specialist Screening', subtitle: 'Full exam and diagnostic report', priceOrMeta: '₦10,000', badge: 'POPULAR', icon: 'heart', actionLabel: 'Book' },
+          { title: 'Routine Treatment', subtitle: 'Standard care with senior specialist', priceOrMeta: '₦25,000', badge: 'CARE', icon: 'shield', actionLabel: 'Book' },
+          { title: 'Follow-Up Check', subtitle: 'Quick progress review and review', priceOrMeta: '₦6,000', badge: 'FAST', icon: 'calendar', actionLabel: 'Book' },
+          { title: 'Full Care Package', subtitle: 'Comprehensive exam & prescription', priceOrMeta: '₦35,000', badge: 'COMPLETE', icon: 'file', actionLabel: 'Select' },
+        ],
+        primaryCtaLabel: 'Confirm Clinic Slot',
+        mobileScreen: {
+          title: 'APPOINTMENT PASS',
+          statusLeft: 'Specialist Visit',
+          statusRight: 'Confirmed',
+          headline: 'Confirmed Clinic Slot',
+          rows: [
+            { label: 'Visit Time', value: 'Tomorrow, 11:00 AM', active: true },
+            { label: 'Service Type', value: 'Specialist Screening' },
+            { label: 'WhatsApp Pass', value: 'Sent Automatically' },
+            { label: 'Front Desk', value: 'Synced Live' },
+          ],
+          footerStatus: 'Synced directly to your clinic front desk calendar',
+        },
+        systemCards: [
+          {
+            title: 'SLOT & ROOM CONTROL',
+            description: 'Confirm or reschedule appointments cleanly to stop double bookings.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Accept Slot', 'Reschedule'],
+          },
+          {
+            title: 'PAYMENT VERIFICATION',
+            description: 'Confirm upfront Paystack payments or clinic bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'WHATSAPP REMINDERS',
+            description: 'Send appointment passes, directions, and follow-up alerts automatically.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Booking Slip Sent', 'Follow-Up Reminder', 'Patient History Log'],
+          },
+        ],
+      };
+
+    case 'hotel_shortlet':
+      return {
+        archetype: 'marketplace_store',
+        palette: 'forest_emerald',
+        tagline: 'Direct Room & Shortlet Reservations',
+        brandSubtitle: 'HOTEL & SHORTLET BOOKING PORTAL',
+        statusBadge: 'Rooms Available',
+        pillars: [
+          { title: 'Direct Booking', subtitle: 'Zero Third-Party Commission', tone: 'primary' },
+          { title: 'Live Calendar', subtitle: 'Real-Time Room Availability', tone: 'accent' },
+          { title: 'Fast Check-In', subtitle: 'Instant WhatsApp Booking Pass', tone: 'green' },
+        ],
+        sidebarItems: ['Rooms', 'Suites', 'Shortlets', 'Amenities', 'Bookings'],
+        topActionLabel: 'Book Stay',
+        heroHeadline: (_b, city) =>
+          `Book Verified Rooms & Shortlets${city ? ` in ${city}` : ''} With Instant Confirmation`,
+        heroTags: ['24/7 Power & Wi-Fi', 'Instant Check-In Pass', 'Direct Rates'],
+        modeLabel: 'Available Rooms & Suites',
+        modeTabs: ['All Rooms', 'Suites', 'Shortlets', 'Weekend'],
+        subFilters: ['Available Today', 'Sort: Price ₦'],
+        tiles: [
+          { title: 'Standard Deluxe Room', subtitle: 'Queen bed, AC, Wi-Fi & breakfast', priceOrMeta: '₦45,000/night', badge: 'AVAILABLE', icon: 'home', actionLabel: 'Reserve' },
+          { title: 'Executive Suite', subtitle: 'Lounge area, smart TV & room service', priceOrMeta: '₦78,000/night', badge: 'POPULAR', icon: 'building', actionLabel: 'Reserve' },
+          { title: '2-Bed Serviced Shortlet', subtitle: 'Full kitchen, gated security & power', priceOrMeta: '₦110,000/night', badge: 'SHORTLET', icon: 'calendar', actionLabel: 'Book' },
+          { title: 'Weekend Stay Package', subtitle: 'Fri–Sun stay with late check-out', priceOrMeta: '₦145,000', badge: 'PACKAGE', icon: 'shield', actionLabel: 'Book' },
+        ],
+        primaryCtaLabel: 'Reserve Your Stay',
+        mobileScreen: {
+          title: 'GUEST CHECK-IN PASS',
+          statusLeft: 'Stay Confirmed',
+          statusRight: 'Ready',
+          headline: 'Reservation Summary',
+          rows: [
+            { label: 'Room Type', value: 'Executive Suite (2 Nights)', active: true },
+            { label: 'Check-In Date', value: 'Friday · 2:00 PM' },
+            { label: 'Booking Code', value: 'RES-4092' },
+            { label: 'Directions', value: 'Sent on WhatsApp' },
+          ],
+          footerStatus: 'Bookings sync straight to your front desk room calendar',
+        },
+        systemCards: [
+          {
+            title: 'FRONT DESK APPROVAL',
+            description: 'Confirm guest stays, block room dates, and prevent double bookings.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Confirm Stay', 'Hold'],
+          },
+          {
+            title: 'RESERVATION PAYMENTS',
+            description: 'Collect upfront room payments via Paystack or verified bank transfer.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'GUEST PASS & REMINDERS',
+            description: 'Send check-in codes, Wi-Fi details, and directions automatically.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Instant Check-In Code', 'WhatsApp Directions', 'Occupancy Tally'],
+          },
+        ],
+      };
+
+    case 'mosque_islamic':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'forest_emerald',
+        tagline: 'Masjid Programs, Prayer Times & Updates',
+        brandSubtitle: 'MASJID & ISLAMIC COMMUNITY PORTAL',
+        statusBadge: 'Community Live',
+        pillars: [
+          { title: 'Prayer & Times', subtitle: 'Daily Salah & Jumuah Updates', tone: 'primary' },
+          { title: 'Programs & Hub', subtitle: 'Classes, Lectures & Notices', tone: 'accent' },
+          { title: 'Admin Directory', subtitle: 'Manage Members & Welfare', tone: 'green' },
+        ],
+        sidebarItems: ['Home', 'Notices', 'Programs', 'Lectures', 'Groups', 'Admin'],
+        topActionLabel: 'Join Community',
+        heroHeadline: (b, city) =>
+          `Stay Connected With ${b}${city ? ` in ${city}` : ''} — Prayer Times, Programs & Notices`,
+        heroTags: ['Daily Prayer Times', 'Community Notices', 'Mobile Friendly'],
+        modeLabel: 'Community Sections',
+        modeTabs: ['Programs', 'Lectures', 'Groups', 'Resources'],
+        subFilters: ['This Week', 'Open Classes'],
+        tiles: [
+          { title: 'Jumuah & Programs', subtitle: 'Weekly schedules & venue updates', priceOrMeta: 'Fri · 1:30 PM', badge: 'LIVE', icon: 'calendar', actionLabel: 'View' },
+          { title: 'Audio Lectures', subtitle: 'Tafsir & talks playable on phone', priceOrMeta: 'Archive', badge: 'UPDATED', icon: 'book', actionLabel: 'Listen' },
+          { title: 'Classes & Groups', subtitle: 'Join study circles & youth groups', priceOrMeta: 'Open Now', badge: 'JOIN', icon: 'users', actionLabel: 'Join' },
+          { title: 'Community Support', subtitle: 'Submit welfare or counseling notes', priceOrMeta: 'Private', badge: 'DIRECT', icon: 'heart', actionLabel: 'Send' },
+        ],
+        primaryCtaLabel: 'Open Community Portal',
+        mobileScreen: {
+          title: 'COMMUNITY MOBILE VIEW',
+          statusLeft: 'Weekly Update',
+          statusRight: 'Active',
+          headline: 'Upcoming Program',
+          rows: [
+            { label: 'Next Program', value: 'Jumuah · Friday 1:30 PM', active: true },
+            { label: 'Location', value: 'Main Masjid Hall' },
+            { label: 'Community Alert', value: 'WhatsApp Broadcast' },
+            { label: 'Lecture Archive', value: 'Updated Weekly' },
+          ],
+          footerStatus: 'Updates publish straight from Admin Desk to member phones',
+        },
+        systemCards: [
+          {
+            title: 'MEMBER & GROUP APPROVAL',
+            description: 'Approve new member sign-ups, classes, and welfare requests cleanly.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Hold'],
+          },
+          {
+            title: 'ZAKAT & PROJECT SUPPORT',
+            description: 'Optional online Paystack support or verified bank transfer records.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'BROADCAST & RECORDS',
+            description: 'Send WhatsApp notices and keep a clean searchable member directory.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Member Directory', 'WhatsApp Broadcasts', 'Post Updates Anytime'],
+          },
+        ],
+      };
+
+    case 'secular_org':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'Member Directory, Meetings & Projects',
+        brandSubtitle: 'ASSOCIATION & MEMBER PORTAL',
+        statusBadge: 'Portal Live',
+        pillars: [
+          { title: 'Member Hub', subtitle: 'Verified Directory & Profiles', tone: 'primary' },
+          { title: 'Meetings & Votes', subtitle: 'Minutes, Attendance & Alerts', tone: 'accent' },
+          { title: 'Project Tracker', subtitle: 'Transparent Reports & Logs', tone: 'green' },
+        ],
+        sidebarItems: ['Home', 'Notices', 'Meetings', 'Projects', 'Members', 'Admin'],
+        topActionLabel: 'Member Sign-In',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Coordinate Members, Meetings & Projects in One Place`,
+        heroTags: ['Verified Directory', 'Meeting Alerts', 'Transparent Reports'],
+        modeLabel: 'Association Modules',
+        modeTabs: ['Meetings', 'Projects', 'Directory', 'Reports'],
+        subFilters: ['Active', 'All Members'],
+        tiles: [
+          { title: 'Upcoming Meetings', subtitle: 'Agendas, venues & RSVP check-in', priceOrMeta: 'This Month', badge: 'LIVE', icon: 'calendar', actionLabel: 'RSVP' },
+          { title: 'Minutes & Circulars', subtitle: 'Read official updates on phone', priceOrMeta: 'Archive', badge: 'OFFICIAL', icon: 'file', actionLabel: 'Open' },
+          { title: 'Active Projects', subtitle: 'Follow milestones & progress logs', priceOrMeta: 'Live Track', badge: 'OPEN', icon: 'chart', actionLabel: 'Track' },
+          { title: 'Member Directory', subtitle: 'Connect with verified members', priceOrMeta: 'Verified', badge: 'PRIVATE', icon: 'users', actionLabel: 'Browse' },
+        ],
+        primaryCtaLabel: 'Open Member Portal',
+        mobileScreen: {
+          title: 'MEMBER MOBILE VIEW',
+          statusLeft: 'Official Notice',
+          statusRight: 'Active',
+          headline: 'General Meeting Update',
+          rows: [
+            { label: 'Next Meeting', value: 'Saturday · 10:00 AM', active: true },
+            { label: 'Venue / Link', value: 'Hall + Online Stream' },
+            { label: 'Attendance RSVP', value: '1-Tap Confirm' },
+            { label: 'WhatsApp Notice', value: 'Sent to Members' },
+          ],
+          footerStatus: 'Updates publish straight from Executive Desk to member phones',
+        },
+        systemCards: [
+          {
+            title: 'MEMBER APPROVAL GATE',
+            description: 'Verify new member registrations and approve committee updates cleanly.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Hold'],
+          },
+          {
+            title: 'DUES & PROJECT LEVIES',
+            description: 'Collect annual dues via Paystack or confirm bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'BROADCAST & RECORDS',
+            description: 'Send WhatsApp notices and export clean attendance and levy sheets.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Attendance & Minutes', 'WhatsApp Broadcasts', 'Export Member Ledger'],
+          },
+        ],
+      };
+
+    case 'agro_factory_fuel':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'Daily Production, Stock & Shift Tracker',
+        brandSubtitle: 'OPERATIONS, STOCK & SHIFT CONTROL',
+        statusBadge: 'Live Sync',
+        pillars: [
+          { title: 'Daily Output', subtitle: 'Log Production, Bags or Liters', tone: 'primary' },
+          { title: 'Stock & Shift', subtitle: 'Stop Leakage & Missing Stock', tone: 'accent' },
+          { title: 'Owner Reports', subtitle: 'Live Profit & PDF Exports', tone: 'green' },
+        ],
+        sidebarItems: ['Dashboard', 'Daily Log', 'Stock', 'Shifts', 'Reports', 'Admin'],
+        topActionLabel: '+ Log Shift',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Real-Time Daily Output, Stock Control & Shift Reports`,
+        heroTags: ['Zero Missing Stock', 'Staff Role Lock', 'PDF & Excel Export'],
+        modeLabel: 'Operations Modules',
+        modeTabs: ['Daily Output', 'Stock & Feed', 'Shifts & Vans', 'Reports'],
+        subFilters: ['Today', 'This Month'],
+        tiles: [
+          { title: 'Daily Output Tally', subtitle: 'Log units produced, sold or dispensed', priceOrMeta: 'Live Sync', badge: 'ACTIVE', icon: 'chart', actionLabel: 'Log' },
+          { title: 'Raw Stock & Supplies', subtitle: 'Low-stock alerts before you run out', priceOrMeta: 'Auto Track', badge: 'STOCK', icon: 'calc', actionLabel: 'Check' },
+          { title: 'Shift & Driver Log', subtitle: 'Track attendants and driver returns', priceOrMeta: 'Verified', badge: 'SHIFTS', icon: 'truck', actionLabel: 'Open' },
+          { title: 'Profit & Loss PDF', subtitle: 'Daily net revenue & expense summary', priceOrMeta: '1-Click PDF', badge: 'EXPORT', icon: 'file', actionLabel: 'Export' },
+        ],
+        primaryCtaLabel: 'Open Operations Desk',
+        mobileScreen: {
+          title: 'OWNER LIVE SUMMARY',
+          statusLeft: 'Today Tally',
+          statusRight: 'Synced',
+          headline: 'Daily Operations Snapshot',
+          rows: [
+            { label: 'Today Output / Sales', value: 'Logged Live', active: true },
+            { label: 'Stock Balance', value: 'Verified · No Shortage' },
+            { label: 'Shift Handover', value: '2 Shifts Cleared' },
+            { label: 'Owner PDF Report', value: 'Ready on Phone' },
+          ],
+          footerStatus: 'Owner checks live numbers on phone while staff log shifts',
+        },
+        systemCards: [
+          {
+            title: 'OWNER APPROVAL GATE',
+            description: 'Approve stock restocks, expenses, and shift handovers from your phone.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Flag'],
+          },
+          {
+            title: 'SALES & SETTLEMENT',
+            description: 'Log Paystack sales or verify customer bank transfer receipts cleanly.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'AUDIT TRAIL & EXPORTS',
+            description: 'Every shift edit is time-stamped by staff name, exportable anytime.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Daily Profit PDF', 'Excel / CSV Backup', 'Staff Role Permissions'],
+          },
+        ],
+      };
+
+    case 'pos_fx_finance':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'Cash Float, Terminals & Reconciliation',
+        brandSubtitle: 'CASH FLOAT & RECONCILIATION SUITE',
+        statusBadge: 'Ledger Live',
+        pillars: [
+          { title: 'Float Control', subtitle: 'Opening & Closing Cash Tally', tone: 'primary' },
+          { title: 'Zero Discrepancy', subtitle: 'Instant Agent Reconciliation', tone: 'accent' },
+          { title: 'Audit Ready', subtitle: 'Export Daily Profit & Sheets', tone: 'green' },
+        ],
+        sidebarItems: ['Dashboard', 'Cash Float', 'Terminals', 'Agents', 'Reports'],
+        topActionLabel: '+ Log Float',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Track Cash Float, Terminals & Daily Profit Without Errors`,
+        heroTags: ['Zero Missing Cash', 'Agent Audit Log', 'Instant Reconciliation'],
+        modeLabel: 'Finance Control Modules',
+        modeTabs: ['Overview', 'Cash & Float', 'Agents / Rates', 'Reports'],
+        subFilters: ['Today', 'This Week'],
+        tiles: [
+          { title: 'Opening & Closing Float', subtitle: 'Record cash & bank balances daily', priceOrMeta: 'Live Sync', badge: 'CORE', icon: 'wallet', actionLabel: 'Open' },
+          { title: 'Terminal / Rate Log', subtitle: 'Track charges, volumes & live rates', priceOrMeta: 'Auto Calc', badge: 'LIVE', icon: 'calc', actionLabel: 'Log' },
+          { title: 'Agent Settlement', subtitle: 'Compare expected vs actual cash', priceOrMeta: 'Zero Error', badge: 'AUDIT', icon: 'shield', actionLabel: 'Check' },
+          { title: 'Daily Profit Sheet', subtitle: 'Net commission & expense export', priceOrMeta: 'PDF / CSV', badge: 'EXPORT', icon: 'file', actionLabel: 'Export' },
+        ],
+        primaryCtaLabel: 'Open Reconciliation Desk',
+        mobileScreen: {
+          title: 'OWNER FLOAT SUMMARY',
+          statusLeft: 'Daily Balance',
+          statusRight: 'Matched',
+          headline: 'End-of-Day Reconciliation',
+          rows: [
+            { label: 'Opening Float', value: '₦1,250,000', active: true },
+            { label: 'Cash + Bank Total', value: '₦1,284,500' },
+            { label: 'Net Commission', value: '₦34,500 Today' },
+            { label: 'Discrepancy Check', value: '₦0 · Balanced' },
+          ],
+          footerStatus: 'Owner views every agent terminal balance live on phone',
+        },
+        systemCards: [
+          {
+            title: 'AGENT CLOSING APPROVAL',
+            description: 'Verify each agent closing float and flag shortages immediately.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve Close', 'Flag'],
+          },
+          {
+            title: 'SETTLEMENT TRACKING',
+            description: 'Match Paystack settlements and manual bank transfers in one ledger.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'PERMANENT AUDIT LOG',
+            description: 'Every float entry is stamped with agent name and timestamp.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Daily Profit PDF', 'Excel / CSV Export', 'Agent Role Lock'],
+          },
+        ],
+      };
+
+    case 'laundry_clean':
+      return {
+        archetype: 'service_booking',
+        palette: 'forest_emerald',
+        tagline: 'Laundry Pickup, Cleaning & Live Status',
+        brandSubtitle: 'LAUNDRY & CLEANING BOOKING SYSTEM',
+        statusBadge: 'Pickup Open',
+        pillars: [
+          { title: 'Fast Pickup', subtitle: 'Schedule Doorstep Collection', tone: 'primary' },
+          { title: 'Live Tracking', subtitle: 'Washed, Ironed & Ready Alerts', tone: 'accent' },
+          { title: 'Owner Control', subtitle: 'Manage Orders & Riders Live', tone: 'green' },
+        ],
+        sidebarItems: ['Packages', 'Book Pickup', 'Track', 'Prices', 'Admin'],
+        topActionLabel: 'Book Pickup',
+        heroHeadline: (b, city) =>
+          `Schedule Laundry & Cleaning Pickup on ${b}${city ? ` in ${city}` : ''} With Live Updates`,
+        heroTags: ['Doorstep Pickup', 'WhatsApp Ready Alerts', 'Clear Per-Item Pricing'],
+        modeLabel: 'Wash & Cleaning Packages',
+        modeTabs: ['Wash & Fold', 'Dry Clean', 'Express 24h', 'Home Clean'],
+        subFilters: ['Pickup Today', 'Express'],
+        tiles: [
+          { title: 'Wash, Iron & Fold', subtitle: 'Everyday clothes pressed & bagged', priceOrMeta: '₦6,500', badge: 'POPULAR', icon: 'bag', actionLabel: 'Book' },
+          { title: 'Suits & Native Dry Clean', subtitle: 'Delicate care for agbada & suits', priceOrMeta: '₦4,500', badge: 'CARE', icon: 'shield', actionLabel: 'Book' },
+          { title: '24-Hour Express Wash', subtitle: 'Same-day pickup, next-day return', priceOrMeta: '₦9,500', badge: 'FAST', icon: 'bolt', actionLabel: 'Book' },
+          { title: 'Deep Home / Office Clean', subtitle: 'Scheduled cleaning crew visit', priceOrMeta: '₦25,000', badge: 'CREW', icon: 'home', actionLabel: 'Book' },
+        ],
+        primaryCtaLabel: 'Schedule Pickup Slot',
+        mobileScreen: {
+          title: 'ORDER STATUS TRACKER',
+          statusLeft: 'Pickup Booked',
+          statusRight: 'In Wash',
+          headline: 'Order #LD-204 Progress',
+          rows: [
+            { label: 'Current Stage', value: 'Ironing & Packaging', active: true },
+            { label: 'Return Slot', value: 'Tomorrow · 4:00 PM' },
+            { label: 'Item Count', value: '12 Pieces Tagged' },
+            { label: 'WhatsApp Alert', value: 'Sent When Ready' },
+          ],
+          footerStatus: 'Status updates sync straight from workshop to customer phone',
+        },
+        systemCards: [
+          {
+            title: 'ORDER & DISPATCH DESK',
+            description: 'Confirm pickups, update wash stages, and assign return delivery.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Accept Pickup', 'Reschedule'],
+          },
+          {
+            title: 'ORDER PAYMENTS',
+            description: 'Collect Paystack checkout or verify customer bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'ITEM TAGS & ALERTS',
+            description: 'Tag every garment cleanly and notify customers the moment it is ready.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['WhatsApp Ready Alerts', 'Garment Tag Count', 'Edit Prices Anytime'],
+          },
+        ],
+      };
+
+    case 'auto_mechanic':
+      return {
+        archetype: 'service_booking',
+        palette: 'royal_amber',
+        tagline: 'Auto Repair, Diagnostics & Roadside Rescue',
+        brandSubtitle: 'AUTO WORKSHOP & ROADSIDE RESCUE',
+        statusBadge: 'Mechanics Live',
+        pillars: [
+          { title: 'Fast Rescue', subtitle: 'Book Roadside or Workshop Bay', tone: 'primary' },
+          { title: 'Clear Quotes', subtitle: 'Approve Repair Cost Before Work', tone: 'accent' },
+          { title: 'Vehicle History', subtitle: 'Saved Diagnostics & Service Log', tone: 'green' },
+        ],
+        sidebarItems: ['Services', 'Rescue', 'Job Status', 'History', 'Admin'],
+        topActionLabel: 'Book Mechanic',
+        heroHeadline: (b, city) =>
+          `Book Verified Mechanics & Roadside Rescue on ${b}${city ? ` in ${city}` : ''} Fast`,
+        heroTags: ['Computer Diagnostics', 'Transparent Quotes', 'Roadside Dispatch'],
+        modeLabel: 'Auto Services & Rescue',
+        modeTabs: ['Diagnostics', 'Servicing', 'Roadside', 'AC & Brakes'],
+        subFilters: ['Available Now', 'Mobile Tech'],
+        tiles: [
+          { title: 'Computer Diagnostics', subtitle: 'Full OBD scan & fault report', priceOrMeta: '₦10,000', badge: 'SCAN', icon: 'bolt', actionLabel: 'Book' },
+          { title: 'Full Engine Service', subtitle: 'Oil, filters, plugs & 20-point check', priceOrMeta: '₦28,000', badge: 'POPULAR', icon: 'shield', actionLabel: 'Book' },
+          { title: 'Roadside Breakdown Tow', subtitle: 'Emergency mechanic or tow truck', priceOrMeta: '₦20,000', badge: 'URGENT', icon: 'truck', actionLabel: 'Request' },
+          { title: 'Brakes, AC & Suspension', subtitle: 'Inspection + upfront parts quote', priceOrMeta: 'Quote', badge: 'WORKSHOP', icon: 'calc', actionLabel: 'Book' },
+        ],
+        primaryCtaLabel: 'Request Mechanic / Bay',
+        mobileScreen: {
+          title: 'VEHICLE JOB CARD',
+          statusLeft: 'Repair Status',
+          statusRight: 'Active',
+          headline: 'Toyota Camry · Job #412',
+          rows: [
+            { label: 'Assigned Tech', value: 'Lead Diagnostic Bay', active: true },
+            { label: 'Repair Quote', value: 'Approved by Owner' },
+            { label: 'Estimated Ready', value: 'Today · 5:00 PM' },
+            { label: 'WhatsApp Update', value: 'Sent Automatically' },
+          ],
+          footerStatus: 'Job cards and repair quotes sync live to your workshop desk',
+        },
+        systemCards: [
+          {
+            title: 'JOB & QUOTE APPROVAL',
+            description: 'Accept incoming bookings, assign bays, and get quote sign-off fast.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Accept Job', 'Reschedule'],
+          },
+          {
+            title: 'REPAIR PAYMENTS',
+            description: 'Accept Paystack checkout or verify customer bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'VEHICLE SERVICE LOGS',
+            description: 'Save plate numbers, past repairs, and send next-service reminders.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['WhatsApp Job Alerts', 'Vehicle History Card', 'Parts & Labor Tally'],
+          },
+        ],
+      };
+
+    case 'tailor_fashion':
+      return {
+        archetype: 'service_booking',
+        palette: 'crimson_slate',
+        tagline: 'Bespoke Measurements & Outfit Tracker',
+        brandSubtitle: 'BESPOKE TAILORING & ORDER SYSTEM',
+        statusBadge: 'Booking Open',
+        pillars: [
+          { title: 'Digital Sizing', subtitle: 'Save Client Measurements Safe', tone: 'primary' },
+          { title: 'Style Catalog', subtitle: 'Pick Outfits & Delivery Dates', tone: 'accent' },
+          { title: 'Zero Missed Dates', subtitle: 'Sewing Stage & Pickup Alerts', tone: 'green' },
+        ],
+        sidebarItems: ['Styles', 'Book Fit', 'Sizing', 'Orders', 'Admin'],
+        topActionLabel: 'New Order',
+        heroHeadline: (b, city) =>
+          `Book Bespoke Outfits & Track Sewing Progress on ${b}${city ? ` in ${city}` : ''}`,
+        heroTags: ['Saved Measurements', 'Delivery Date Lock', 'WhatsApp Fitting Alerts'],
+        modeLabel: 'Bespoke Outfit Options',
+        modeTabs: ['Agbada & Native', 'Suits', 'Aso-Ebi', 'Alterations'],
+        subFilters: ['Express Slot', 'Book Fitting'],
+        tiles: [
+          { title: 'Bespoke Agbada Set', subtitle: '3-piece tailored with embroidery', priceOrMeta: '₦65,000', badge: 'SIGNATURE', icon: 'bag', actionLabel: 'Order' },
+          { title: 'Senator / Kaftan Wear', subtitle: 'Clean custom cut & quick delivery', priceOrMeta: '₦28,000', badge: 'POPULAR', icon: 'heart', actionLabel: 'Order' },
+          { title: 'Group / Aso-Ebi Batch', subtitle: 'Track multiple client sizes easily', priceOrMeta: 'Custom', badge: 'GROUP', icon: 'users', actionLabel: 'Request' },
+          { title: 'Book Measurement Slot', subtitle: 'In-studio or doorstep fitting visit', priceOrMeta: '30 Mins', badge: 'FITTING', icon: 'calendar', actionLabel: 'Book' },
+        ],
+        primaryCtaLabel: 'Start Bespoke Order',
+        mobileScreen: {
+          title: 'OUTFIT ORDER TRACKER',
+          statusLeft: 'Sewing Stage',
+          statusRight: 'On Time',
+          headline: 'Order #ST-108 · Ready Fri',
+          rows: [
+            { label: 'Measurements', value: 'Saved on Client Card', active: true },
+            { label: 'Current Stage', value: 'Finishing & Pressing' },
+            { label: 'Fitting / Pickup', value: 'Friday · 3:00 PM' },
+            { label: 'WhatsApp Notice', value: 'Sent Automatically' },
+          ],
+          footerStatus: 'Client sizes and deadlines stay synced on your studio phone',
+        },
+        systemCards: [
+          {
+            title: 'ORDER & SLOT APPROVAL',
+            description: 'Confirm sewing deadlines, cap weekly orders, and avoid rush clashes.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Accept Order', 'Adjust Date'],
+          },
+          {
+            title: 'DEPOSIT & BALANCE PAY',
+            description: 'Collect upfront sewing deposits via Paystack or bank transfer.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'CLIENT SIZING VAULT',
+            description: 'Keep every measurement card, fabric photo, and pickup alert safe.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Saved Size Cards', 'WhatsApp Ready Alerts', 'Balance Due Tracker'],
+          },
+        ],
+      };
+
+    case 'artisan_trade':
+      return {
+        archetype: 'service_booking',
+        palette: 'royal_amber',
+        tagline: 'Verified Technicians & Job Booking Desk',
+        brandSubtitle: 'TECHNICAL SERVICES & JOB SCHEDULER',
+        statusBadge: 'Techs Available',
+        pillars: [
+          { title: 'Fast Job Booking', subtitle: 'Pick Service, Date & Address', tone: 'primary' },
+          { title: 'Clear Quotes', subtitle: 'Upfront Rates & Job Updates', tone: 'accent' },
+          { title: 'Owner Dispatch', subtitle: 'Assign Staff From Your Phone', tone: 'green' },
+        ],
+        sidebarItems: ['Services', 'Book Job', 'Rates', 'Status', 'Admin'],
+        topActionLabel: 'Book Service',
+        heroHeadline: (b, city) =>
+          `Book Trusted ${b} Services${city ? ` in ${city}` : ''} — Fast Quotes & Confirmed Slots`,
+        heroTags: ['Verified Pros', 'Clear Upfront Rates', 'WhatsApp Job Updates'],
+        modeLabel: 'Available Services',
+        modeTabs: ['Popular Jobs', 'Express Call', 'Packages', 'Custom'],
+        subFilters: ['Open Today', 'Instant Confirm'],
+        tiles: [
+          { title: 'Standard Service Call', subtitle: 'Inspection & quick fix on site', priceOrMeta: '₦12,000', badge: 'POPULAR', icon: 'bolt', actionLabel: 'Book' },
+          { title: 'Full Installation / Job', subtitle: 'Complete setup with warranty', priceOrMeta: '₦35,000', badge: 'COMPLETE', icon: 'shield', actionLabel: 'Book' },
+          { title: 'Scheduled Maintenance', subtitle: 'Routine check for home or office', priceOrMeta: '₦18,000', badge: 'ROUTINE', icon: 'calendar', actionLabel: 'Book' },
+          { title: 'Custom Project Quote', subtitle: 'Upload photo & get exact quote', priceOrMeta: 'Direct', badge: 'QUOTE', icon: 'file', actionLabel: 'Request' },
+        ],
+        primaryCtaLabel: 'Confirm Service Slot',
+        mobileScreen: {
+          title: 'JOB TICKET SUMMARY',
+          statusLeft: 'Job Confirmed',
+          statusRight: 'Assigned',
+          headline: 'Technician Scheduled',
+          rows: [
+            { label: 'Service Type', value: 'Standard Service Call', active: true },
+            { label: 'Visit Window', value: 'Tomorrow · 10:00 AM' },
+            { label: 'Assigned Pro', value: 'Verified Team Member' },
+            { label: 'WhatsApp Alert', value: 'Sent to Customer' },
+          ],
+          footerStatus: 'Job tickets sync straight to your phone dispatch desk',
+        },
+        systemCards: [
+          {
+            title: 'JOB & STAFF ASSIGNMENT',
+            description: 'Accept bookings, assign technicians, and track completion live.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Accept Job', 'Reschedule'],
+          },
+          {
+            title: 'DEPOSITS & BILLING',
+            description: 'Collect Paystack checkout or verify bank transfer receipts fast.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'CLIENT & JOB RECORDS',
+            description: 'Save client addresses, job photos, and send automatic alerts.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['WhatsApp Job Alerts', 'Saved Client Notes', 'Edit Rates Anytime'],
+          },
+        ],
+      };
+
+    case 'custom_agro_factory':
+      return {
+        archetype: 'service_booking',
+        palette: 'forest_emerald',
+        tagline: 'Agro Operations, Booking & Supply Platform',
+        brandSubtitle: 'AGRO & FIELD OPERATIONS SYSTEM',
+        statusBadge: 'System Live',
+        pillars: [
+          { title: 'Field Ready', subtitle: 'Fast Mobile Access Anywhere', tone: 'primary' },
+          { title: 'Live Bookings', subtitle: 'Schedule Equipment & Supply', tone: 'accent' },
+          { title: 'Owner Ledger', subtitle: 'Track Output & Revenue Live', tone: 'green' },
+        ],
+        sidebarItems: ['Home', 'Book Slot', 'Tracker', 'Records', 'Admin'],
+        topActionLabel: 'New Request',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Book Resources, Track Operations & Manage Records`,
+        heroTags: ['Mobile Friendly', 'Live Slot Booking', 'Owner Ledger Sync'],
+        modeLabel: 'Operations & Booking',
+        modeTabs: ['Book / Hire', 'Active Jobs', 'Inventory', 'Reports'],
+        subFilters: ['Available', 'Scheduled'],
+        tiles: [
+          { title: 'Schedule & Booking', subtitle: 'Reserve dates, units or equipment', priceOrMeta: 'Live Dates', badge: 'CORE', icon: 'calendar', actionLabel: 'Book' },
+          { title: 'Output & Stock Log', subtitle: 'Record daily harvest, bags or stock', priceOrMeta: 'Real-Time', badge: 'LIVE', icon: 'chart', actionLabel: 'Log' },
+          { title: 'Dispatch & Pickup', subtitle: 'Assign drivers and confirm drops', priceOrMeta: 'Tracked', badge: 'FIELD', icon: 'truck', actionLabel: 'Track' },
+          { title: 'Revenue & Expense PDF', subtitle: 'Clear farm/factory summary sheet', priceOrMeta: '1-Click PDF', badge: 'EXPORT', icon: 'file', actionLabel: 'Export' },
+        ],
+        primaryCtaLabel: 'Open Operations Flow',
+        mobileScreen: {
+          title: 'LIVE FIELD VIEW',
+          statusLeft: 'Active Request',
+          statusRight: 'Synced',
+          headline: 'Scheduled Field Booking',
+          rows: [
+            { label: 'Booking Status', value: 'Confirmed Live', active: true },
+            { label: 'Assigned Unit', value: 'Ready for Dispatch' },
+            { label: 'WhatsApp Alert', value: 'Sent to Coordinator' },
+            { label: 'Cloud Record', value: 'Saved Safely' },
+          ],
+          footerStatus: 'Synced live between field users and your Admin Dashboard',
+        },
+        systemCards: [
+          {
+            title: 'ADMIN APPROVAL GATE',
+            description: 'Approve bookings, assign available units, and keep full control.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Hold'],
+          },
+          {
+            title: 'PAYMENTS & DEPOSITS',
+            description: 'Support online Paystack checkout or manual bank transfer verification.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'RECORDS & INSTANT ALERTS',
+            description: 'Automatic WhatsApp notices, permanent logs, and PDF reports.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['WhatsApp Alerts', 'Cloud Backup Ledger', 'Exportable Reports'],
+          },
+        ],
+      };
+
+    case 'custom_wholesale_b2b':
+      return {
+        archetype: 'marketplace_store',
+        palette: 'orange_charcoal',
+        tagline: 'Wholesale Catalog, Bulk Cart & Waybills',
+        brandSubtitle: 'WHOLESALE & BULK SUPPLY PORTAL',
+        statusBadge: 'Wholesale Live',
+        pillars: [
+          { title: 'Bulk Pricing', subtitle: 'Carton, Bag & Tier Discounts', tone: 'primary' },
+          { title: 'Fast Waybills', subtitle: 'Track Bulk Dispatch & Receipts', tone: 'accent' },
+          { title: 'Buyer Control', subtitle: 'Approve Resellers & Orders Live', tone: 'green' },
+        ],
+        sidebarItems: ['Catalog', 'Bulk Deals', 'Waybills', 'Resellers', 'Orders'],
+        topActionLabel: 'Bulk Order',
+        heroHeadline: (b, city) =>
+          `Order Wholesale Stock Direct on ${b}${city ? ` in ${city}` : ''} With Bulk Pricing`,
+        heroTags: ['Tiered Bulk Prices', 'Waybill Tracking', 'Direct WhatsApp'],
+        modeLabel: 'Wholesale Categories',
+        modeTabs: ['Cartons', 'Bags / Bulk', 'Pre-Order', 'Top Deals'],
+        subFilters: ['In Stock', 'MOQ Ready'],
+        tiles: [
+          { title: 'Bulk Price Tiers', subtitle: 'Auto discounts on 10+ units', priceOrMeta: 'Wholesale', badge: 'BULK', icon: 'bag', actionLabel: 'Order' },
+          { title: 'Carton & Bag Cart', subtitle: 'Fast multi-item reseller checkout', priceOrMeta: 'Instant', badge: 'FAST', icon: 'cart', actionLabel: 'Open' },
+          { title: 'Waybill & Dispatch', subtitle: 'Attach park waybill & driver contact', priceOrMeta: 'Tracked', badge: 'DISPATCH', icon: 'truck', actionLabel: 'Track' },
+          { title: 'Distributor Portal', subtitle: 'Saved reorder history & invoices', priceOrMeta: 'PDF Slip', badge: 'B2B', icon: 'file', actionLabel: 'View' },
+        ],
+        primaryCtaLabel: 'Start Wholesale Order',
+        mobileScreen: {
+          title: 'WHOLESALE ORDER VIEW',
+          statusLeft: 'Bulk Cart',
+          statusRight: 'Verified',
+          headline: 'Reseller Order Summary',
+          rows: [
+            { label: 'Order Volume', value: '20 Units · Bulk Tier', active: true },
+            { label: 'Dispatch Mode', value: 'Interstate Waybill' },
+            { label: 'Invoice Slip', value: 'Auto-Generated PDF' },
+            { label: 'WhatsApp Desk', value: 'Synced to Owner' },
+          ],
+          footerStatus: 'Works smoothly for resellers on phones and office laptops',
+        },
+        systemCards: [
+          {
+            title: 'ORDER APPROVAL GATE',
+            description: 'Confirm stock availability and approve bulk orders before dispatch.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve Order', 'Hold'],
+          },
+          {
+            title: 'WHOLESALE PAYMENTS',
+            description: 'Collect online Paystack checkout or confirm bank transfer receipts.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'WAYBILLS & RESELLER LOG',
+            description: 'Keep permanent reseller invoices, waybill numbers, and alerts.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Branded PDF Invoices', 'Waybill Status Alerts', 'Reseller Price List'],
+          },
+        ],
+      };
+
+    case 'custom_community_match':
+      return {
+        archetype: 'workspace_portal',
+        palette: 'navy_gold',
+        tagline: 'Verified Community, Matching & Feed Hub',
+        brandSubtitle: 'VERIFIED COMMUNITY & MATCHING HUB',
+        statusBadge: 'Community Live',
+        pillars: [
+          { title: 'Verified Users', subtitle: 'Admin-Checked Member Profiles', tone: 'primary' },
+          { title: 'Smart Filters', subtitle: 'Find Matches & Posts in Seconds', tone: 'accent' },
+          { title: 'Full Moderation', subtitle: 'Approve Posts & Stop Spam', tone: 'green' },
+        ],
+        sidebarItems: ['Explore', 'Matches', 'Posts', 'Inbox', 'Admin'],
+        topActionLabel: 'Join Now',
+        heroHeadline: (b, city) =>
+          `${b}${city ? ` (${city})` : ''} — Verified Community, Smart Discovery & Direct Updates`,
+        heroTags: ['Admin Moderated', 'Smart Filters', 'Mobile Friendly'],
+        modeLabel: 'Community Hub',
+        modeTabs: ['Explore', 'Top Picks', 'Saved', 'Messages'],
+        subFilters: ['Verified Only', 'Newest'],
+        tiles: [
+          { title: 'Verified Profiles', subtitle: 'Clean listings checked by admin', priceOrMeta: 'Checked', badge: 'SAFE', icon: 'shield', actionLabel: 'Browse' },
+          { title: 'Smart Match & Filter', subtitle: 'Filter by city, interest or topic', priceOrMeta: 'Instant', badge: 'SMART', icon: 'grid', actionLabel: 'Filter' },
+          { title: 'Direct Inbox & Alerts', subtitle: 'Connect safely without exposing info', priceOrMeta: 'Private', badge: 'DIRECT', icon: 'users', actionLabel: 'Open' },
+          { title: 'Saved & Bookmarks', subtitle: 'Keep top picks and updates handy', priceOrMeta: 'Synced', badge: 'SAVED', icon: 'heart', actionLabel: 'View' },
+        ],
+        primaryCtaLabel: 'Explore Community Hub',
+        mobileScreen: {
+          title: 'LIVE MEMBER FEED',
+          statusLeft: 'Verified Hub',
+          statusRight: 'Active',
+          headline: 'New Activity Overview',
+          rows: [
+            { label: 'Account Status', value: 'Verified Member', active: true },
+            { label: 'New Updates', value: '5 Fresh Today' },
+            { label: 'Moderation', value: 'Spam-Protected' },
+            { label: 'Alerts', value: 'Instant Phone Notice' },
+          ],
+          footerStatus: 'Owner moderates profiles and posts cleanly from Admin Desk',
+        },
+        systemCards: [
+          {
+            title: 'ADMIN MODERATION GATE',
+            description: 'Approve new profiles or posts before they appear publicly.',
+            kind: 'approve_reject',
+            accent: 'green',
+            items: ['Approve', 'Reject'],
+          },
+          {
+            title: 'MEMBERSHIP & ACCESS',
+            description: 'Support Paystack plans or verified bank transfers when needed.',
+            kind: 'dual_tiles',
+            accent: 'primary',
+            items: ['Paystack Online', 'Bank Transfer'],
+          },
+          {
+            title: 'SAFETY & MEMBER ALERTS',
+            description: 'Keep spam out with verification checks and instant updates.',
+            kind: 'checklist',
+            accent: 'accent',
+            items: ['Profile Verification', 'Instant Phone Alerts', 'Member Activity Log'],
+          },
+        ],
+      };
+
+    default:
+      return null;
+  }
+}
+
+function getDomainBlueprintSeed(domain: InstantDomainId, subVariant: InstantSubVariant = 'default'): DomainBlueprintSeed {
+  const subSeed = getSubVariantBlueprintSeed(subVariant);
+  if (subSeed) return subSeed;
+
   switch (domain) {
     case 'cbt_school':
       return {
@@ -1269,7 +2847,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'WAEC, NECO & UTME', subtitle: 'Random, Yearly & Topic-Wise', tone: 'accent' },
           { title: 'Dual Access', subtitle: 'Paystack Online & Offline PINs', tone: 'green' },
         ],
-        sidebarItems: ['Exam Hub', 'WAEC Questions', 'NECO Questions', 'UTME / JAMB', 'School CBT', 'Results'],
+        sidebarItems: ['Exam Hub', 'WAEC', 'NECO', 'JAMB', 'School CBT', 'Results'],
         topActionLabel: 'Activate / Enter PIN',
         heroHeadline: (_b, city) =>
           `Offline CBT & Past Questions${city ? ` in ${city}` : ''} — Write Exams Without Internet`,
@@ -1334,7 +2912,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Live Kitchen Desk', subtitle: 'Accept & Dispatch From Phone', tone: 'accent' },
           { title: 'Easy Checkout', subtitle: 'Paystack, Transfer & WhatsApp', tone: 'green' },
         ],
-        sidebarItems: ['Hot Meals', 'Native Soups', 'Grills & Sides', 'Chilled Drinks', 'Bulk Trays', 'Track Order'],
+        sidebarItems: ['Hot Meals', 'Soups', 'Grills', 'Drinks', 'Trays', 'Track'],
         topActionLabel: 'Open Food Cart',
         heroHeadline: (_b, city) =>
           `Order Fresh Hot Meals Online${city ? ` Across ${city}` : ''} — Delivered Fast`,
@@ -1399,7 +2977,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Admin Approval', subtitle: 'Full Owner Control Dashboard', tone: 'accent' },
           { title: 'Direct WhatsApp & Pay', subtitle: 'Instant Checkout or Seller Chat', tone: 'green' },
         ],
-        sidebarItems: ['Featured', 'Top Deals', 'Categories', 'New Arrivals', 'Verified Items', 'Orders'],
+        sidebarItems: ['Featured', 'Deals', 'Categories', 'New In', 'Verified', 'Orders'],
         topActionLabel: 'View Cart / Post',
         heroHeadline: (b, city) =>
           `Shop & Order Directly on ${b}${city ? ` in ${city}` : ''} With Full Confidence`,
@@ -1464,7 +3042,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Smart Filters', subtitle: 'Filter by Location & Price', tone: 'accent' },
           { title: 'Direct Inspections', subtitle: 'Book Viewings & WhatsApp Chat', tone: 'green' },
         ],
-        sidebarItems: ['Apartments', 'Lands & Plots', 'Shortlets', 'Commercial', 'Estates', 'Inspections'],
+        sidebarItems: ['Flats', 'Lands', 'Shortlets', 'Commercial', 'Estates', 'Viewings'],
         topActionLabel: 'Book Inspection',
         heroHeadline: (_b, city) =>
           `Find Verified Properties${city ? ` in ${city}` : ''} — Book Inspections Directly`,
@@ -1724,7 +3302,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Event Sign-Up', subtitle: 'Fast Registration on Phones', tone: 'accent' },
           { title: 'Admin Directory', subtitle: 'Manage Members & Records', tone: 'green' },
         ],
-        sidebarItems: ['Home Hub', 'Announcements', 'Events', 'Groups', 'Media / Notes', 'Admin Desk'],
+        sidebarItems: ['Home', 'Notices', 'Events', 'Groups', 'Media', 'Admin'],
         topActionLabel: 'Join / Register',
         heroHeadline: (b, city) =>
           `Stay Connected With ${b}${city ? ` in ${city}` : ''} — Events, Updates & Member Hub`,
@@ -1789,7 +3367,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Auto Calculations', subtitle: 'Zero Spreadsheet Mistakes', tone: 'accent' },
           { title: 'Printable Reports', subtitle: 'Instant PDF & Excel Sheets', tone: 'green' },
         ],
-        sidebarItems: ['Dashboard', 'Daily Entries', 'Inventory / Staff', 'Approvals', 'Reports', 'Settings'],
+        sidebarItems: ['Dashboard', 'Entries', 'Payroll', 'Approvals', 'Reports', 'Settings'],
         topActionLabel: '+ New Record',
         heroHeadline: (b, city) =>
           `${b}${city ? ` (${city})` : ''} — Real-Time Records, Reports & Staff Permissions`,
@@ -1854,7 +3432,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Fast Check-In', subtitle: 'Verify Guests in 2 Seconds', tone: 'accent' },
           { title: 'Easy Booking', subtitle: 'Fast Confirm & WhatsApp Pass', tone: 'green' },
         ],
-        sidebarItems: ['Upcoming', 'Tickets & Plans', 'My Pass', 'Schedule', 'Admin Check-In'],
+        sidebarItems: ['Upcoming', 'Tickets', 'My Pass', 'Schedule', 'Check-In'],
         topActionLabel: 'Reserve Seat',
         heroHeadline: (b, city) =>
           `Reserve Seats & Packages on ${b}${city ? ` in ${city}` : ''} With Instant Passes`,
@@ -2050,7 +3628,7 @@ function getDomainBlueprintSeed(domain: InstantDomainId): DomainBlueprintSeed {
           { title: 'Live Request Flow', subtitle: 'Simple Actions & Status Updates', tone: 'accent' },
           { title: 'Full Admin Control', subtitle: 'Approve, Track & Manage Live', tone: 'green' },
         ],
-        sidebarItems: ['Home Hub', 'Main Actions', 'Live Tracker', 'Records', 'Admin Desk'],
+        sidebarItems: ['Home', 'Actions', 'Tracker', 'Records', 'Admin'],
         topActionLabel: 'Get Started',
         heroHeadline: (b, city) =>
           `${b}${city ? ` (${city})` : ''} — Fast, Clean Platform Built for Your Users & Admin`,
@@ -2112,12 +3690,12 @@ export function buildInstantBlueprint(params: {
 }): PreviewBlueprint {
   const { spec, projectType, history = [] } = params;
   const signals = extractClientSignals(history, '', spec, projectType);
-  const seed = getDomainBlueprintSeed(signals.domain);
+  const seed = getDomainBlueprintSeed(signals.domain, signals.subVariant);
 
   const brand = (
-    (spec.businessName && isLikelyBrandNameCandidate(spec.businessName) ? spec.businessName : '') ||
+    (spec.businessName && isLikelyBrandNameCandidate(spec.businessName) ? toCleanTitleCase(spec.businessName) : '') ||
     signals.brandName ||
-    deriveWorkingName(signals.domain, signals.coreIdea, projectType)
+    deriveWorkingName(signals.domain, signals.subVariant, signals.coreIdea, projectType)
   ).trim();
 
   const brandUpper = trimUpperTag(brand, 28);
@@ -2207,6 +3785,16 @@ export function buildInstantBlueprint(params: {
     if (/payment/i.test(mobileScreen.headline)) {
       mobileScreen.headline = 'Account Activity Summary';
     }
+    mobileScreen.rows = mobileScreen.rows.map((row) => {
+      if (/\b(receipt|payment|order\s+total|paystack|transfer)\b/i.test(`${row.label} ${row.value}`)) {
+        return {
+          ...row,
+          label: /whatsapp/i.test(row.label) ? 'WhatsApp Alert' : 'Request Status',
+          value: /whatsapp/i.test(row.label) ? 'Sent to User' : 'Confirmed Live',
+        };
+      }
+      return row;
+    });
     systemCards[targetPayIdx] = {
       title: 'USER ACCESS & ACCOUNTS',
       description: 'Simple phone/email sign-in with role permissions, no payment setup needed.',
@@ -2277,7 +3865,12 @@ export function buildInstantBlueprint(params: {
     palette: seed.palette,
     brandSubtitle: seed.brandSubtitle,
     blueprintTag: `${brandUpper} · SYSTEM BLUEPRINT`,
-    domainOrWindowTitle: archetype === 'mobile_app_suite' ? `${brand} App` : domainHost,
+    domainOrWindowTitle:
+      archetype === 'mobile_app_suite'
+        ? /\bapp$/i.test(brand)
+          ? brand
+          : `${brand} App`
+        : domainHost,
     pillars,
     sidebarItems,
     topActionLabel,
