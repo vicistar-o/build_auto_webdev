@@ -15,6 +15,7 @@ import type {
   ScopingMessageDTO,
 } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
+import { triggerHaptic } from '../lib/haptics';
 import { recordTelemetryEvent } from '../lib/telemetry';
 
 interface ScopingArchitectChatProps {
@@ -23,6 +24,8 @@ interface ScopingArchitectChatProps {
   messages: ScopingMessageDTO[];
   sending: boolean;
   returnedFromBlueprint?: boolean;
+  failedDraft?: { text: string; nonce: number } | null;
+  onConsumeFailedDraft?: () => void;
   onSendMessage: (text: string) => Promise<void> | void;
   onUpdateBlueprint?: (changeNote: string) => Promise<void> | void;
   onGeneratePreview: () => void;
@@ -151,6 +154,8 @@ export function ScopingArchitectChat({
   messages,
   sending,
   returnedFromBlueprint = false,
+  failedDraft = null,
+  onConsumeFailedDraft,
   onSendMessage,
   onUpdateBlueprint,
   onGeneratePreview,
@@ -162,6 +167,7 @@ export function ScopingArchitectChat({
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
+  const [loadingPercent, setLoadingPercent] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -199,14 +205,39 @@ export function ScopingArchitectChat({
     }
   }, [returnedFromBlueprint, session.hasPreview]);
 
-  // Cycle reviewing copy smoothly while desk processes the answer
+  // Restore failed draft text into the input box for 1-tap retry on network error
   useEffect(() => {
-    if (!sending) return;
-    const t0 = window.setTimeout(() => setReviewPhase(0), 0);
+    if (!failedDraft) return;
+    const t = window.setTimeout(() => {
+      setInputText(failedDraft.text);
+      setShowCustomInput(true);
+      onConsumeFailedDraft?.();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [failedDraft, onConsumeFailedDraft]);
+
+  // Cycle reviewing copy and live ticking percentage smoothly while desk processes the answer
+  useEffect(() => {
+    if (!sending) {
+      const resetTimer = window.setTimeout(() => setLoadingPercent(0), 0);
+      return () => window.clearTimeout(resetTimer);
+    }
+    const t0 = window.setTimeout(() => {
+      setReviewPhase(0);
+      setLoadingPercent(14);
+    }, 0);
     const t1 = window.setTimeout(() => setReviewPhase(1), 900);
+    const tick = window.setInterval(() => {
+      setLoadingPercent((prev) => {
+        if (prev >= 93) return 93;
+        const step = Math.max(1, Math.round((95 - prev) * 0.24));
+        return Math.min(93, prev + step);
+      });
+    }, 220);
     return () => {
       window.clearTimeout(t0);
       window.clearTimeout(t1);
+      window.clearInterval(tick);
     };
   }, [sending]);
 
@@ -260,6 +291,12 @@ export function ScopingArchitectChat({
         question = activeAssistants[0].content.trim();
       }
       chips = activeAssistants[activeAssistants.length - 1]?.suggestedReplies || [];
+    } else if (!isTurnZero) {
+      const lastAssistant = [...filtered].reverse().find((m) => m.role === 'assistant');
+      if (lastAssistant) {
+        question = lastAssistant.content.trim();
+        chips = lastAssistant.suggestedReplies || [];
+      }
     } else if (isTurnZero) {
       question = getUniversalOpeningQuestion(session.projectType);
     }
@@ -282,19 +319,11 @@ export function ScopingArchitectChat({
     el.style.height = `${Math.max(minH, Math.min(el.scrollHeight, 200))}px`;
   }, [inputText, session.turnCount, qaPairs.length]);
 
-  // Endowed progress: starts at 25% and glides smoothly to 100%
+  // True AI-driven progress: starts at 25% on turn 0, reflects session.readinessPercent, 100% when ready
   const progressPercent = useMemo(() => {
     if (session.isReadyForPreview) return 100;
-    const mapped = Math.round(25 + (session.readinessPercent || 0) * 0.72);
-    const floorByTurn =
-      session.turnCount === 0
-        ? 25
-        : session.turnCount === 1
-        ? 55
-        : session.turnCount === 2
-        ? 78
-        : 90;
-    return Math.min(96, Math.max(25, mapped, floorByTurn));
+    if (session.turnCount === 0) return 25;
+    return Math.min(96, Math.max(25, Math.round(session.readinessPercent || 25)));
   }, [session.isReadyForPreview, session.readinessPercent, session.turnCount]);
 
   const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
@@ -326,6 +355,7 @@ export function ScopingArchitectChat({
     if (e) e.preventDefault();
     const cleaned = inputText.trim();
     if (!cleaned || sending) return;
+    triggerHaptic('medium');
     const wasPostPreviewTweak = session.hasPreview && showAddDetail;
     recordTelemetryEvent(session.id, 'submitted_scoping_answer', 'funnel', 'scoping', {
       length: cleaned.length,
@@ -347,6 +377,7 @@ export function ScopingArchitectChat({
 
   const handleQuickChip = (chip: string) => {
     if (sending) return;
+    triggerHaptic('medium');
     recordTelemetryEvent(session.id, 'tapped_suggested_chip', 'funnel', 'scoping', {
       chip,
       turnCount: session.turnCount,
@@ -465,10 +496,10 @@ export function ScopingArchitectChat({
                     ? 'UPDATE BLUEPRINT'
                     : 'NOTE FOR SENIOR EXPERT'
                   : session.isReadyForPreview
-                  ? 'BRIEF COMPLETE'
+                  ? 'PROJECT BRIEF · COMPLETE'
                   : sending
                   ? 'UPDATING BRIEF'
-                  : `PROJECT BRIEF · STEP ${Math.min(qaPairs.length + 1, 4)}`}
+                  : 'PROJECT BRIEF · IN PROGRESS'}
               </span>
               <div className="brief-banner-title">{projectDisplayName}</div>
             </div>
@@ -521,6 +552,36 @@ export function ScopingArchitectChat({
                   <div className="brief-spec-draft-head">
                     <span className="brief-spec-pulse-dot" />
                     <span className="brief-spec-draft-label">PROJECT SPEC · STRUCTURING</span>
+                    <span
+                      style={{
+                        marginLeft: 'auto',
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        color: '#065f46',
+                      }}
+                    >
+                      {loadingPercent}%
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      height: '5px',
+                      width: '100%',
+                      borderRadius: '999px',
+                      background: 'rgba(13, 138, 82, 0.14)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${loadingPercent}%`,
+                        borderRadius: '999px',
+                        background: 'linear-gradient(90deg, #0d8a52 0%, #10b981 100%)',
+                        transition: 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }}
+                    />
                   </div>
                   <div className="brief-shimmer-lines">
                     <div className="brief-shimmer-bar brief-spec-shimmer" style={{ width: '92%' }} />
@@ -577,6 +638,7 @@ export function ScopingArchitectChat({
                   type="button"
                   className="brief-submit-btn is-ready anim-sheen brief-stagger-3"
                   onClick={() => {
+                    triggerHaptic('medium');
                     recordTelemetryEvent(session.id, 'clicked_open_blueprint', 'funnel', 'scoping', {
                       hasPreview: session.hasPreview,
                     });

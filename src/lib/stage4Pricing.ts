@@ -1,10 +1,10 @@
 export type SupportedStage4Currency = 'NGN' | 'GBP' | 'USD' | 'EUR' | 'GHS' | 'KES' | 'ZAR';
 
-export const LAUNCH_TIMELINE_OPTIONS: readonly string[] = [
-  'As soon as possible',
+export const LAUNCH_TIMELINE_OPTIONS = [
   'Within 1 to 2 months',
-  'Flexible, no fixed rush',
-];
+  'As soon as possible',
+  'No fixed rush',
+] as const;
 
 export interface Stage4PricingProfile {
   currency: SupportedStage4Currency;

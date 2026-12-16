@@ -2300,6 +2300,137 @@ html[data-korapay-open='true'] .commitment-portal {
   color: #062417;
 }
 
+.budget-arrow-pill {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.budget-card:hover .budget-arrow-pill {
+  transform: translateX(2px);
+}
+
+.budget-card.budget-tier-0 {
+  background: #eefcf5;
+  border-color: #00c46a;
+}
+
+.budget-card.budget-tier-0 .budget-range-label {
+  color: #065f46;
+}
+
+.budget-card.budget-tier-0 .budget-arrow-pill {
+  background: #00c46a;
+  color: #042416;
+}
+
+.budget-card.budget-tier-1 {
+  background: #edf9f7;
+  border-color: #0d9488;
+}
+
+.budget-card.budget-tier-1 .budget-range-label {
+  color: #0f4c45;
+}
+
+.budget-card.budget-tier-1 .budget-arrow-pill {
+  background: #ccfbf1;
+  color: #0f4c45;
+}
+
+.budget-card.budget-tier-2 {
+  background: #f0f5f3;
+  border-color: #14532d;
+}
+
+.budget-card.budget-tier-2 .budget-range-label {
+  color: #052617;
+}
+
+.budget-card.budget-tier-2 .budget-arrow-pill {
+  background: #dcfce7;
+  color: #052617;
+}
+
+.budget-card.budget-tier-3 {
+  background: #fcf9ef;
+  border-color: #b58b2a;
+}
+
+.budget-card.budget-tier-3 .budget-range-label {
+  color: #052617;
+}
+
+.budget-card.budget-tier-3 .budget-arrow-pill {
+  background: #fef3c7;
+  color: #78550a;
+}
+
+/* Stage 4 Progressive Staggered Reveal */
+@keyframes stage4PillReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes stage4QuestionReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes stage4ItemReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.stage4-reveal-pill {
+  opacity: 0;
+  animation: stage4PillReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) 0ms forwards;
+}
+
+.stage4-reveal-question {
+  opacity: 0;
+  animation: stage4QuestionReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) 320ms forwards;
+}
+
+.stage4-reveal-item {
+  opacity: 0;
+  animation: stage4ItemReveal 360ms cubic-bezier(0.22, 1, 0.36, 1)
+    calc(850ms + var(--stagger-idx, 0) * 260ms) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage4-reveal-pill,
+  .stage4-reveal-question,
+  .stage4-reveal-item {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .recommended-tag {
   display: inline-flex;
   align-items: center;
@@ -3030,38 +3161,134 @@ html[data-korapay-open='true'] .commitment-portal {
   text-align: center;
 }
 
-/* Transfer Fallback Sheet */
+/* Transfer Fallback Sheet (Fintech Rebuild) */
 .transfer-sheet {
   margin-top: 14px;
-  padding: 16px;
-  border-radius: 16px;
-  background: #f8fbf9;
-  border: 1.5px solid #dcebe2;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1.5px solid #cde2d6;
+  box-shadow: 0 12px 30px rgba(5, 38, 23, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.transfer-sheet-head {
+  background: #052617;
+  color: #ffffff;
+  padding: 13px 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.transfer-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.transfer-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #6ee7b7;
+}
+
+.transfer-amount {
+  font-size: 18px;
+  font-weight: 800;
+  color: #00e079;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer-ref {
+  font-size: 11px;
+  font-weight: 700;
+  color: #d1fae5;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  padding: 4px 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.transfer-account-hero {
+  margin: 14px 14px 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: #f4fbf7;
+  border: 1.5px solid #cde2d6;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.transfer-sheet-head {
+.transfer-account-top {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 13.5px;
-  color: #062417;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 11px;
+  border-bottom: 1px dashed #cde2d6;
 }
 
-.transfer-ref {
-  font-size: 11px;
+.transfer-account-num-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.transfer-account-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
   color: #4a6457;
 }
 
-.transfer-bank-box {
-  padding: 12px;
-  border-radius: 12px;
-  background: #ffffff;
-  border: 1px solid #dcebe2;
+.transfer-account-number {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #052617;
+  line-height: 1.15;
+}
+
+.transfer-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: none;
+  background: #00c46a;
+  color: #042416;
   font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
+.transfer-copy-btn:active {
+  transform: scale(0.97);
+}
+
+.transfer-copy-btn.is-copied {
+  background: #052617;
+  color: #6ee7b7;
+}
+
+.transfer-bank-meta {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3069,26 +3296,116 @@ html[data-korapay-open='true'] .commitment-portal {
 
 .transfer-bank-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   color: #062417;
+  font-size: 13.5px;
 }
 
 .transfer-bank-row span {
   color: #4a6457;
-  font-size: 11.5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.transfer-bank-row strong {
+  font-weight: 800;
+  color: #052617;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 .transfer-upload-form {
+  padding: 12px 14px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
 }
 
-.transfer-file-input {
-  font-size: 12.5px;
-  color: #062417;
+.transfer-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 1.5px dashed #00c46a;
+  background: #f5fcf8;
+  border-radius: 14px;
+  padding: 14px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.transfer-dropzone:hover {
+  background: #ebf9f1;
+}
+
+.transfer-dropzone.has-file {
+  border-style: solid;
+  border-color: #00a859;
+  background: #eafaf1;
+}
+
+.transfer-dropzone-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: #dff7ea;
+  color: #065f46;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.transfer-dropzone.has-file .transfer-dropzone-icon {
+  background: #00c46a;
+  color: #042416;
+}
+
+.transfer-dropzone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.transfer-dropzone-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #052617;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-dropzone-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4a6457;
+}
+
+.transfer-submit-btn {
+  min-height: 50px;
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.transfer-submit-btn:disabled {
+  opacity: 1;
+  background: #e1ece6;
+  color: #315141;
+  border: 1px solid #c5d9ce;
+  box-shadow: none;
+}
+
+.transfer-reverify-btn {
+  margin: 0 14px 14px;
+  width: calc(100% - 28px);
 }
 
 /* Post-Payment Kickoff & Admin Dashboards */

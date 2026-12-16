@@ -319,6 +319,7 @@ export default {
           history,
           userMessage,
           prevSpec,
+          prevReadiness: session.readiness_percent || 25,
           visitorCountry: session.visitor_country || 'NG',
           alreadyReady: Boolean(session.is_ready_for_preview === 1 || session.preview_html),
         });

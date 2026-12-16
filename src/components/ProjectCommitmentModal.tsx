@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -317,6 +317,15 @@ function ProjectCommitmentModalInner({
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
+  const transferSheetRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showTransferSheet) return;
+    const timer = window.setTimeout(() => {
+      transferSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [showTransferSheet]);
 
   // Exit-Intent Inquiry
   const [inquiryWhatsapp, setInquiryWhatsapp] = useState(session.notifContact || '');
@@ -649,7 +658,7 @@ function ProjectCommitmentModalInner({
     runTactileChoiceTap(
       `ownership:${mode}`,
       () => {
-        triggerHaptic('rhythmTap');
+        triggerHaptic('medium');
         setOwnershipMode(mode);
         logFunnelTelemetry(session.id, 'selected_ownership_mode', 'funnel', 'ownership_setup', {
           mode,
@@ -671,7 +680,7 @@ function ProjectCommitmentModalInner({
     const cleanOwner = ownerName.trim();
     if (!cleanTitle || cleanOwner.length < 2) return;
 
-    triggerHaptic('medium');
+    triggerHaptic('heavy');
     setProjectTitle(cleanTitle);
     setOwnerName(cleanOwner);
     logFunnelTelemetry(session.id, 'submitted_project_file', 'funnel', 'workspace_entry', {
@@ -708,7 +717,7 @@ function ProjectCommitmentModalInner({
     runTactileChoiceTap(
       `notif:${method}`,
       () => {
-        triggerHaptic('rhythmTap');
+        triggerHaptic('medium');
         setNotifMethod(method);
         logFunnelTelemetry(session.id, 'selected_contact_channel', 'funnel', 'notif_select', {
           channel: method,
@@ -739,7 +748,7 @@ function ProjectCommitmentModalInner({
   const handleSubmitNotifContact = () => {
     if (!contactStepValid) return;
 
-    triggerHaptic('medium');
+    triggerHaptic('heavy');
     const cleanContact = notifContact.trim();
     const display =
       notifMethod === 'email'
@@ -768,7 +777,7 @@ function ProjectCommitmentModalInner({
 
   // Beat 3C: Instant Contact Confirm -> Beat 4 (launch_timeline)
   const handleConfirmNotifContact = () => {
-    triggerHaptic('medium');
+    triggerHaptic('heavy');
     logFunnelTelemetry(session.id, 'confirmed_contact_line', 'funnel', 'notif_confirm', {
       channel: notifMethod,
     });
@@ -784,7 +793,7 @@ function ProjectCommitmentModalInner({
     runTactileChoiceTap(
       `timeline:${timeline}`,
       () => {
-        triggerHaptic('rhythmTap');
+        triggerHaptic('medium');
         setLaunchTimeline(timeline);
         syncFunnelInBackground(session.id, {
           launchTimeline: timeline,
@@ -804,7 +813,7 @@ function ProjectCommitmentModalInner({
     runTactileChoiceTap(
       `budget:${budget}`,
       () => {
-        triggerHaptic('rhythmTap');
+        triggerHaptic('medium');
         setBudgetRange(budget);
         syncFunnelInBackground(session.id, {
           budgetRange: budget,
@@ -1104,8 +1113,17 @@ function ProjectCommitmentModalInner({
     try {
       await launchKorapayAttempt(false);
     } catch (err) {
+      const isNetworkOrOffline =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        (err instanceof Error && /network|fetch|offline|connect|timeout|failed/i.test(err.message));
       setShowTransferSheet(true);
-      setPaymentStatusNote(err instanceof Error ? err.message : 'Could not open payment window');
+      setPaymentStatusNote(
+        isNetworkOrOffline
+          ? 'Checkout could not connect right now. Use the Direct Bank Transfer details below to complete your setup.'
+          : err instanceof Error
+          ? err.message
+          : 'Checkout could not connect right now. Use the Direct Bank Transfer details below to complete your setup.'
+      );
     } finally {
       setPaymentBusy(false);
     }
@@ -1114,7 +1132,7 @@ function ProjectCommitmentModalInner({
   const handleUploadProof = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!proofFile || uploadingProof) return;
-    triggerHaptic('medium');
+    triggerHaptic('heavy');
     setUploadingProof(true);
     setPaymentStatusNote('');
     try {
@@ -1566,7 +1584,10 @@ function ProjectCommitmentModalInner({
                 {currentStep !== 'workspace_verifying' &&
                   currentStep !== 'final_commitment' &&
                   triggeredFeature && (
-                    <div className="context-banner">
+                    <div
+                      key={`ctx-${currentStep}-${navDirection}`}
+                      className={`context-banner ${isForward ? 'stage4-reveal-pill' : ''}`}
+                    >
                       <Lock size={13} />
                       <span>
                         {triggeredFeature.toLowerCase() === 'proceed to development'
@@ -1583,7 +1604,9 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 1: OWNERSHIP & DELIVERY MODE (15%) */}
                 {currentStep === 'ownership_setup' && (
                   <div>
-                    <h1 className="modal-h1">How should we build and run this for you?</h1>
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      How should we build and run this for you?
+                    </h1>
 
                     <div className="choice-stack">
                       <button
@@ -1591,7 +1614,10 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className={`choice-card ${
                           ownershipMode === 'managed_business_ownership' ? 'selected' : ''
-                        } ${tappedChoiceKey === 'ownership:managed_business_ownership' ? 'is-tapped' : ''}`}
+                        } ${tappedChoiceKey === 'ownership:managed_business_ownership' ? 'is-tapped' : ''} ${
+                          isForward ? 'stage4-reveal-item' : ''
+                        }`}
+                        style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
                         onClick={() => handleSelectOwnership('managed_business_ownership')}
                       >
                         <div className="choice-card-top">
@@ -1607,7 +1633,7 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">Build &amp; Manage Everything for Me</strong>
                             <span className="choice-desc">
-                              It belongs to you, and Aliax keeps it online, working, and updated for you.
+                              It belongs to me, while Aliax keeps it online, working, and updated for me.
                             </span>
                           </div>
                         </div>
@@ -1618,7 +1644,10 @@ function ProjectCommitmentModalInner({
                         type="button"
                         className={`choice-card ${
                           ownershipMode === 'direct_code_handover' ? 'selected' : ''
-                        } ${tappedChoiceKey === 'ownership:direct_code_handover' ? 'is-tapped' : ''}`}
+                        } ${tappedChoiceKey === 'ownership:direct_code_handover' ? 'is-tapped' : ''} ${
+                          isForward ? 'stage4-reveal-item' : ''
+                        }`}
+                        style={isForward ? ({ '--stagger-idx': 1 } as CSSProperties) : undefined}
                         onClick={() => handleSelectOwnership('direct_code_handover')}
                       >
                         <div className="choice-card-top">
@@ -1634,7 +1663,7 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">Send Me the Files to Run Myself</strong>
                             <span className="choice-desc">
-                              We hand over all the code and files so you or your own developer can run it.
+                              Hand over all the code and files to me or my developer to run.
                             </span>
                           </div>
                         </div>
@@ -1646,9 +1675,14 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 2A: WORKSPACE & OWNER ENTRY (35%) */}
                 {currentStep === 'workspace_entry' && (
                   <div>
-                    <h1 className="modal-h1">Who should this project file be registered under?</h1>
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      Who should this project file be registered under?
+                    </h1>
 
-                    <div className="field-group">
+                    <div
+                      className={`field-group ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
+                    >
                       <label className="field-label" htmlFor="workspace-title-input">
                         Project or App Name
                       </label>
@@ -1662,7 +1696,10 @@ function ProjectCommitmentModalInner({
                       />
                     </div>
 
-                    <div className="field-group">
+                    <div
+                      className={`field-group ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 1 } as CSSProperties) : undefined}
+                    >
                       <label className="field-label" htmlFor="workspace-owner-input">
                         Your Full Name
                       </label>
@@ -1676,7 +1713,14 @@ function ProjectCommitmentModalInner({
                       />
                     </div>
 
-                    <div style={{ marginTop: 22 }}>
+                    <div
+                      className={isForward ? 'stage4-reveal-item' : ''}
+                      style={
+                        isForward
+                          ? ({ marginTop: 22, '--stagger-idx': 2 } as CSSProperties)
+                          : { marginTop: 22 }
+                      }
+                    >
                       <button
                         id="verify-workspace-btn"
                         type="button"
@@ -1734,12 +1778,20 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 2C: OFFICIAL ALIAX PROJECT FILE CARD (35%) */}
                 {currentStep === 'workspace_confirm' && (
                   <div>
-                    <h1 className="modal-h1">Project File Ready</h1>
-                    <p className="modal-sub">
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      Project File Ready
+                    </h1>
+                    <p
+                      className={`modal-sub ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
+                    >
                       Confirm your registration details below before we lock your delivery channel.
                     </p>
 
-                    <div className="trophy-card">
+                    <div
+                      className={`trophy-card ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 1 } as CSSProperties) : undefined}
+                    >
                       <div className="trophy-banner">
                         <div className="trophy-banner-emblem">
                           <FileCheck2 size={18} />
@@ -1774,13 +1826,20 @@ function ProjectCommitmentModalInner({
                       </div>
                     </div>
 
-                    <div className="stage4-btn-stack" style={{ marginTop: 20 }}>
+                    <div
+                      className={`stage4-btn-stack ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={
+                        isForward
+                          ? ({ marginTop: 20, '--stagger-idx': 2 } as CSSProperties)
+                          : { marginTop: 20 }
+                      }
+                    >
                       <button
                         id="confirm-workspace-btn"
                         type="button"
                         className="btn stage4-btn-primary btn-full"
                         onClick={() => {
-                          triggerHaptic('medium');
+                          triggerHaptic('heavy');
                           logFunnelTelemetry(
                             session.id,
                             'confirmed_project_file',
@@ -1823,7 +1882,7 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 3A: DELIVERY CHANNEL SELECTION (55%) */}
                 {currentStep === 'notif_select' && (
                   <div>
-                    <h1 className="modal-h1">
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
                       Where should your Senior Engineer send your sample preview link?
                     </h1>
 
@@ -1831,16 +1890,14 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-whatsapp-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'whatsapp' ? 'selected' : ''} ${
+                        className={`choice-card ${
                           tappedChoiceKey === 'notif:whatsapp' ? 'is-tapped' : ''
-                        }`}
+                        } ${isForward ? 'stage4-reveal-item' : ''}`}
+                        style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
                         onClick={() => handleSelectNotifMethod('whatsapp')}
                       >
                         <div className="choice-card-top">
                           <span className="recommended-tag">Recommended</span>
-                          <span className="choice-check" aria-hidden="true">
-                            <Check size={14} strokeWidth={2.8} />
-                          </span>
                         </div>
                         <div className="choice-row">
                           <div className="choice-icon">
@@ -1858,9 +1915,10 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-sms-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'sms' ? 'selected' : ''} ${
+                        className={`choice-card ${
                           tappedChoiceKey === 'notif:sms' ? 'is-tapped' : ''
-                        }`}
+                        } ${isForward ? 'stage4-reveal-item' : ''}`}
+                        style={isForward ? ({ '--stagger-idx': 1 } as CSSProperties) : undefined}
                         onClick={() => handleSelectNotifMethod('sms')}
                       >
                         <div className="choice-row">
@@ -1879,9 +1937,10 @@ function ProjectCommitmentModalInner({
                       <button
                         id="notif-email-btn"
                         type="button"
-                        className={`choice-card ${notifMethod === 'email' ? 'selected' : ''} ${
+                        className={`choice-card ${
                           tappedChoiceKey === 'notif:email' ? 'is-tapped' : ''
-                        }`}
+                        } ${isForward ? 'stage4-reveal-item' : ''}`}
+                        style={isForward ? ({ '--stagger-idx': 2 } as CSSProperties) : undefined}
                         onClick={() => handleSelectNotifMethod('email')}
                       >
                         <div className="choice-row">
@@ -1903,7 +1962,7 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 3B: GEO-AWARE CONTACT INPUT (55%) */}
                 {currentStep === 'notif_input' && (
                   <div>
-                    <h1 className="modal-h1">
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
                       Enter your{' '}
                       {notifMethod === 'email'
                         ? 'email address'
@@ -1912,7 +1971,10 @@ function ProjectCommitmentModalInner({
                         : 'SMS phone number'}
                     </h1>
 
-                    <div className="field-group">
+                    <div
+                      className={`field-group ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
+                    >
                       <label className="field-label" htmlFor="notif-contact-input">
                         {notifMethod === 'email'
                           ? 'Email Address'
@@ -1967,7 +2029,14 @@ function ProjectCommitmentModalInner({
                       )}
                     </div>
 
-                    <div style={{ marginTop: 22 }}>
+                    <div
+                      className={isForward ? 'stage4-reveal-item' : ''}
+                      style={
+                        isForward
+                          ? ({ marginTop: 22, '--stagger-idx': 1 } as CSSProperties)
+                          : { marginTop: 22 }
+                      }
+                    >
                       <button
                         id="submit-notif-btn"
                         type="button"
@@ -1985,12 +2054,20 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 3C: INSTANT CONTACT CONFIRMATION (55%, NO DELAY) */}
                 {currentStep === 'notif_confirm' && (
                   <div>
-                    <h1 className="modal-h1">Confirm your contact line</h1>
-                    <p className="modal-sub">
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      Confirm your contact line
+                    </h1>
+                    <p
+                      className={`modal-sub ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
+                    >
                       Make sure this is accurate so your Senior Expert can reach you without delay.
                     </p>
 
-                    <div className="stage4-confirm-box">
+                    <div
+                      className={`stage4-confirm-box ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 1 } as CSSProperties) : undefined}
+                    >
                       <span className="field-label">
                         {notifMethod === 'email'
                           ? 'Delivery Email'
@@ -2005,7 +2082,14 @@ function ProjectCommitmentModalInner({
                       </p>
                     </div>
 
-                    <div className="stage4-btn-stack" style={{ marginTop: 20 }}>
+                    <div
+                      className={`stage4-btn-stack ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={
+                        isForward
+                          ? ({ marginTop: 20, '--stagger-idx': 2 } as CSSProperties)
+                          : { marginTop: 20 }
+                      }
+                    >
                       <button
                         id="confirm-notif-btn"
                         type="button"
@@ -2042,7 +2126,9 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 4: LAUNCH TIMELINE (70%, 1-TAP) */}
                 {currentStep === 'launch_timeline' && (
                   <div>
-                    <h1 className="modal-h1">When would you like to launch this?</h1>
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      When would you like to launch this?
+                    </h1>
 
                     <div className="choice-stack">
                       {LAUNCH_TIMELINE_OPTIONS.map((option, idx) => (
@@ -2052,7 +2138,10 @@ function ProjectCommitmentModalInner({
                           type="button"
                           className={`choice-card choice-card-compact ${
                             launchTimeline === option ? 'selected' : ''
-                          } ${tappedChoiceKey === `timeline:${option}` ? 'is-tapped' : ''}`}
+                          } ${tappedChoiceKey === `timeline:${option}` ? 'is-tapped' : ''} ${
+                            isForward ? 'stage4-reveal-item' : ''
+                          }`}
+                          style={isForward ? ({ '--stagger-idx': idx } as CSSProperties) : undefined}
                           onClick={() => handleSelectTimeline(option)}
                         >
                           <div className="choice-row choice-row-between">
@@ -2073,8 +2162,13 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 5: PROJECT BUDGET RANGE (85%, 1-TAP, EXACT LOCKED SPEC) */}
                 {currentStep === 'budget_select' && (
                   <div>
-                    <h1 className="modal-h1">What budget do you have in mind for this project?</h1>
-                    <p className="stage4-expert-sub">
+                    <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
+                      What budget do you have in mind for this project?
+                    </h1>
+                    <p
+                      className={`stage4-expert-sub ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
+                    >
                       <ShieldCheck size={15} />
                       <span>A Senior Expert will review this.</span>
                     </p>
@@ -2085,14 +2179,23 @@ function ProjectCommitmentModalInner({
                           key={option}
                           id={`budget-option-${idx}`}
                           type="button"
-                          className={`choice-card choice-card-compact ${
+                          className={`choice-card choice-card-compact budget-card budget-tier-${idx} ${
                             budgetRange === option ? 'selected' : ''
-                          } ${tappedChoiceKey === `budget:${option}` ? 'is-tapped' : ''}`}
+                          } ${tappedChoiceKey === `budget:${option}` ? 'is-tapped' : ''} ${
+                            isForward ? 'stage4-reveal-item' : ''
+                          }`}
+                          style={
+                            isForward
+                              ? ({ '--stagger-idx': idx + 1 } as CSSProperties)
+                              : undefined
+                          }
                           onClick={() => handleSelectBudget(option)}
                         >
                           <div className="choice-row choice-row-between">
                             <strong className="budget-range-label">{option}</strong>
-                            <ArrowRight size={17} className="choice-arrow" />
+                            <span className="budget-arrow-pill" aria-hidden="true">
+                              <ArrowRight size={15} strokeWidth={2.5} />
+                            </span>
                           </div>
                         </button>
                       ))}
@@ -2103,7 +2206,13 @@ function ProjectCommitmentModalInner({
                 {/* BEAT 6: FINAL COMMITMENT (100% — ZERO-SCROLL MOBILE LAYOUT) */}
                 {currentStep === 'final_commitment' && (
                   <div className="stage4-final-wrap">
-                    <h1 className="modal-h1 stage4-final-h1">Review &amp; start your project</h1>
+                    <h1
+                      className={`modal-h1 stage4-final-h1 ${
+                        isForward ? 'stage4-reveal-question' : ''
+                      }`}
+                    >
+                      Review &amp; start your project
+                    </h1>
 
                     {/* Entirely Tappable Voice Note Card */}
                     {config.audioEnabled && (
@@ -2113,7 +2222,10 @@ function ProjectCommitmentModalInner({
                         tabIndex={0}
                         className={`audio-card audio-card-tappable ${
                           audioHighlight ? 'highlight' : ''
-                        } ${isPlayingAudio ? 'playing' : ''}`}
+                        } ${isPlayingAudio ? 'playing' : ''} ${
+                          isForward ? 'stage4-reveal-item' : ''
+                        }`}
+                        style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
                         onClick={handleToggleAudio}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -2232,7 +2344,16 @@ function ProjectCommitmentModalInner({
                     )}
 
                     {/* Sealed Green-Outlined Project File Dossier Card */}
-                    <div className="receipt-summary-card receipt-summary-card-featured">
+                    <div
+                      className={`receipt-summary-card receipt-summary-card-featured ${
+                        isForward ? 'stage4-reveal-item' : ''
+                      }`}
+                      style={
+                        isForward
+                          ? ({ '--stagger-idx': config.audioEnabled ? 1 : 0 } as CSSProperties)
+                          : undefined
+                      }
+                    >
                       <div className="receipt-card-header">
                         <Lock size={13} />
                         <span className="receipt-card-header-title">
@@ -2296,7 +2417,14 @@ function ProjectCommitmentModalInner({
                     </div>
 
                     {/* Primary CTA Gate (Zero Price Mentioned on Button) */}
-                    <div className="stage4-final-cta-wrap">
+                    <div
+                      className={`stage4-final-cta-wrap ${isForward ? 'stage4-reveal-item' : ''}`}
+                      style={
+                        isForward
+                          ? ({ '--stagger-idx': config.audioEnabled ? 2 : 1 } as CSSProperties)
+                          : undefined
+                      }
+                    >
                       {!config.audioEnabled || audioQualified ? (
                         <button
                           id="final-pay-cta-btn"
@@ -2335,12 +2463,20 @@ function ProjectCommitmentModalInner({
                     </div>
 
                     {(!config.audioEnabled || audioQualified || showTransferSheet) && (
-                      <div className="stage4-post-cta-links">
+                      <div
+                        className={`stage4-post-cta-links ${isForward ? 'stage4-reveal-item' : ''}`}
+                        style={
+                          isForward
+                            ? ({ '--stagger-idx': config.audioEnabled ? 3 : 2 } as CSSProperties)
+                            : undefined
+                        }
+                      >
                         <button
                           id="toggle-transfer-sheet-btn"
                           type="button"
                           className="stage4-transfer-toggle"
-                          onClick={() =>
+                          onClick={() => {
+                            triggerHaptic('medium');
                             setShowTransferSheet((prev) => {
                               const next = !prev;
                               logFunnelTelemetry(
@@ -2351,8 +2487,8 @@ function ProjectCommitmentModalInner({
                                 { open: next }
                               );
                               return next;
-                            })
-                          }
+                            });
+                          }}
                         >
                           {showTransferSheet
                             ? 'Hide Direct Bank Transfer'
@@ -2365,36 +2501,35 @@ function ProjectCommitmentModalInner({
                       <p className="stage4-status-note">{paymentStatusNote}</p>
                     )}
 
-                    {/* Direct Bank Transfer & Receipt Upload Sheet */}
+                    {/* Direct Bank Transfer & Receipt Upload Sheet (Fintech Rebuild) */}
                     {showTransferSheet && (
-                      <div className="transfer-sheet anim-fade-in">
+                      <div ref={transferSheetRef} className="transfer-sheet anim-fade-in">
                         <div className="transfer-sheet-head">
-                          <strong>
-                            Direct Transfer ({formatMoney(activePayAmount, activePayCurrency)})
-                          </strong>
+                          <div className="transfer-head-left">
+                            <span className="transfer-kicker">DIRECT BANK TRANSFER</span>
+                            <strong className="transfer-amount">
+                              {formatMoney(activePayAmount, activePayCurrency)}
+                            </strong>
+                          </div>
                           <span className="mono transfer-ref">
                             {activePayReference || `#${session.referenceCode}`}
                           </span>
                         </div>
 
-                        <div className="transfer-bank-box">
-                          <div className="transfer-bank-row">
-                            <span>Bank</span>
-                            <strong>{config.fallbackBankName}</strong>
-                          </div>
-                          <div className="transfer-bank-row">
-                            <div>
-                              <span>Account No</span>
-                              <strong className="mono" style={{ display: 'block', fontSize: 16 }}>
+                        <div className="transfer-account-hero">
+                          <div className="transfer-account-top">
+                            <div className="transfer-account-num-col">
+                              <span className="transfer-account-label">Account Number</span>
+                              <strong className="mono transfer-account-number">
                                 {config.fallbackAccountNumber}
                               </strong>
                             </div>
                             <button
                               id="copy-fallback-account-btn"
                               type="button"
-                              className="btn stage4-btn-secondary"
-                              style={{ minHeight: 34, padding: '4px 10px', fontSize: 12 }}
+                              className={`transfer-copy-btn ${copiedAccount ? 'is-copied' : ''}`}
                               onClick={() => {
+                                triggerHaptic('medium');
                                 void navigator.clipboard?.writeText(config.fallbackAccountNumber);
                                 logFunnelTelemetry(
                                   session.id,
@@ -2406,31 +2541,60 @@ function ProjectCommitmentModalInner({
                                 setTimeout(() => setCopiedAccount(false), 1800);
                               }}
                             >
-                              {copiedAccount ? <Check size={13} /> : <Copy size={13} />}
+                              {copiedAccount ? <Check size={14} strokeWidth={2.8} /> : <Copy size={14} />}
                               <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
                             </button>
                           </div>
-                          <div className="transfer-bank-row">
-                            <span>Account Name</span>
-                            <strong>{config.fallbackAccountName}</strong>
+
+                          <div className="transfer-bank-meta">
+                            <div className="transfer-bank-row">
+                              <span>Bank</span>
+                              <strong>{config.fallbackBankName}</strong>
+                            </div>
+                            <div className="transfer-bank-row">
+                              <span>Account Name</span>
+                              <strong>{config.fallbackAccountName}</strong>
+                            </div>
                           </div>
                         </div>
 
                         <form onSubmit={handleUploadProof} className="transfer-upload-form">
-                          <label className="field-label" htmlFor="upload-receipt-input">
-                            Upload Transfer Screenshot or PDF Receipt
+                          <label
+                            htmlFor="upload-receipt-input"
+                            className={`transfer-dropzone ${proofFile ? 'has-file' : ''}`}
+                          >
+                            <input
+                              id="upload-receipt-input"
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,application/pdf"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] || null;
+                                if (file) triggerHaptic('medium');
+                                setProofFile(file);
+                              }}
+                              className="sr-only"
+                            />
+                            <div className="transfer-dropzone-icon">
+                              {proofFile ? (
+                                <CheckCircle2 size={20} strokeWidth={2.4} />
+                              ) : (
+                                <Upload size={20} strokeWidth={2.2} />
+                              )}
+                            </div>
+                            <div className="transfer-dropzone-copy">
+                              <strong className="transfer-dropzone-title">
+                                {proofFile ? proofFile.name : 'Tap to upload payment receipt'}
+                              </strong>
+                              <span className="transfer-dropzone-sub">
+                                {proofFile ? 'Receipt ready · Tap to change file' : 'PNG, JPG, or PDF'}
+                              </span>
+                            </div>
                           </label>
-                          <input
-                            id="upload-receipt-input"
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,application/pdf"
-                            onChange={(e) => setProofFile(e.target.files?.[0] || null)}
-                            className="transfer-file-input"
-                          />
+
                           <button
                             id="submit-receipt-btn"
                             type="submit"
-                            className="btn stage4-btn-primary btn-full"
+                            className="btn stage4-btn-primary btn-full transfer-submit-btn"
                             disabled={!proofFile || uploadingProof}
                           >
                             {uploadingProof ? (
@@ -2451,12 +2615,12 @@ function ProjectCommitmentModalInner({
                           <button
                             id="reverify-korapay-btn"
                             type="button"
-                            className="btn stage4-btn-secondary btn-full"
+                            className="btn stage4-btn-secondary btn-full transfer-reverify-btn"
                             disabled={paymentBusy}
                             onClick={handleReverifyKorapayPayment}
                           >
                             <RefreshCw size={15} />
-                            <span>I Already Paid - Re-Verify Transfer</span>
+                            <span>I Already Paid · Re-Verify Transfer</span>
                           </button>
                         )}
 

@@ -97,7 +97,7 @@ async function callOpenRouterChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   maxTokens?: number,
   useJsonFormat = false,
-  timeoutMs = 12000
+  timeoutMs = 8500
 ): Promise<string> {
   const body: Record<string, unknown> = {
     model,
@@ -206,22 +206,45 @@ function resolveReasoningForModel(model: string, preferred: 'off' | 'low' | 'med
   return preferred;
 }
 
-// 100% STATIC cacheable system prompt (~410 tokens) — zero per-user variables inside system message!
-const COMPACT_SCOPING_SYSTEM = `You are a calm, busy, authoritative Principal Software Engineer at Aliax Services scoping a mobile/web project on mobile.
-Rules:
-- Plain everyday English. No jargon, em-dashes, bullets, or hype ("Great idea/Awesome/Amazing/Wonderful/Perfect/Understood/sir/boss/Your blueprint is ready/Experience the Art of/get value/via").
-- NEVER start with "Okay", "Got it", "I understand", "We will build", "We build", "The system will handle", "Confirming:", "is noted", or parrot the user's Turn 1 sentence word-for-word.
+function isAbortOrHardFailure(err: unknown): boolean {
+  if (!err) return false;
+  const name = err instanceof Error ? err.name : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    name === 'AbortError' ||
+    /abort|timed?\s*out|401|402|403|429|502|503|504|insufficient credits|rate limit/i.test(msg)
+  );
+}
+
+const GENERIC_PLACEHOLDER_NAME_RE =
+  /^(?:verve\s+platform|apex\s+hub|nova\s*app|my\s+business|custom\s+(?:mobile\s+)?app|custom\s+website|untitled|project\s+name|app\s+name|your\s+app|your\s+website|business\s+app|business\s+hub)$/i;
+
+// 100% STATIC cacheable system prompt (~480 tokens) — zero per-user variables inside system message!
+const COMPACT_SCOPING_SYSTEM = `You are a calm, senior Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
+Tone & English Rules:
+- Warm, direct, plain everyday English that any regular person understands instantly.
+- ZERO tech jargon ("approval chain", "permissions", "fulfillment", "reconciliation", "PWA", "FCCPC", "workflow", "architecture", "modules", "stakeholders") inside user-facing replies r.
+- ZERO hype or filler ("Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "sir", "boss", "Your blueprint is ready", em-dashes, bullets).
+- NEVER start with "Okay", "Got it", "I understand", "We will build", "Confirming:", or "is noted".
 - Never assume they own a business; say "this app/website/project" or "people using it". Never quote prices.
 - Use geo/mkt silently (never say "I see you are in X"). Match currency/examples to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
-- Output ONLY minified JSON: {"r":["line1","optional Q2"],"q":[],"p":45,"ok":false,"n":"","s":"1-2 sentence plain summary of all answers so far","m":["3-6 short concrete modules"]}
-- n: ONLY fill if the user explicitly gave a brand/app name (exact casing); MUST stay "" when unnamed.
-- r: 1 or 2 items, 8-22 words each. q: [] unless genuine closed choice or Turn 3 name chip.
-- Price-fishing: If user asks price/cost first, calmly explain in 1 plain sentence that cost depends on what the system must run (e.g. simple showcase vs live payments, dispatch, or admin approvals), then ask ONE concrete question about what people do on it.
-- Turn plan (see T in user msg):
-  T=1: ALWAYS q=[]. r[0]=crisp 1-sentence engineering diagnosis of what makes their specific system work. r[1]=ONE sharp operational question on approvals, roles, fulfillment, or core workflow (NEVER "How will customers browse and add to cart?", NEVER jump straight to payments before core workflow, NEVER "Phones or laptops?" unless lab/hardware is core). p=45, ok=false.
-  T=2: If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"]. Otherwise: r[0]=MANDATORY 1-line practical insight when triggered (Loan/thrift: Google Play blocks loan apps without an FCCPC license, so an installable mobile web app/PWA keeps you live; School CBT lab: offline-first lab mode keeps all PCs running if internet drops and syncs scores to admin PC; Transfer-heavy NG flows: pairing online checkout with transfer-receipt upload lets staff confirm alerts before releasing orders); else concise reflection of T=1 mechanics. r[1]=ONE deepening operational rule on payments, approvals, reconciliation, or access (never repeat T=1 topic; never UI trivia like color pickers). q=[] unless closed A/B choice. p=72, ok=false.
-  T=3: Update s and m with T=2 answer. If user already gave a brand/app name (in name= or current msg), set n=<exact name>, ok=true, p=100, q=[]. If name empty, ask calmly: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false.
-  T>=4: Force ok=true, p=100, q=[]. If name empty, set a clean domain working name in n.`;
+- Output ONLY minified JSON: {"r":["line1","optional question"],"q":[],"p":40,"ok":false,"n":"","s":"1-2 sentence plain summary of everything clear so far","m":["3-6 short concrete features"]}
+- r: 1 or 2 short sentences (8-22 words each). Always end with ONE clear question when ok=false.
+- Price-fishing: If user asks price/cost first, explain calmly in 1 plain sentence that cost depends on what the project needs to do (for example a simple showcase vs online orders, bookings, or payments), then ask ONE simple question about their idea. Do NOT advance p much.
+
+Comprehension Checklist (drive p and ok by real understanding, NOT fixed turn count):
+1. IDEA & USERS (p=28..48): Do you clearly know what this project is and what people will do on it?
+   - If the user is vague, too short, or confused (e.g. "My business", "I don't understand", "anything", "for my company"), DO NOT guess features or move on! Calmly clarify in 1 short sentence with 2 everyday examples (like selling items online, taking bookings, tracking orders/records, or sharing updates) and ask what kind of work it is for and what people should do on it. Keep p low (30..38), ok=false, and optionally offer 2-3 simple q chips.
+2. MAIN ACTIONS (p=48..70): Once Pillar 1 is genuinely clear, ask ONE simple everyday question about the main thing users or staff will do inside it.
+3. PAYMENTS / ACCESS / MARKET (p=70..88):
+   - If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"].
+   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay online, send bank transfer, or use it free with no payment?). Skip straight to Pillar 4 if already clear.
+4. PROJECT NAME (p=88..100): ONLY when Pillars 1-3 are genuinely understood!
+   - If the user already gave a real brand/app name, set n=<exact name>, ok=true, p=100, q=[], r=["Details saved for <name>.","Open your preview below to see how everything fits together."].
+   - If unnamed, ask calmly: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false.
+   - If the user says they don't have a name yet (or asks you to pick one), invent ONE crisp, authentic 2-word brand name tailored to their exact idea (NEVER generic names like "Verve Platform", "Apex Hub", "Custom App", or "NovaApp"), set n=<invented name>, ok=true, p=100, q=[], r=["We'll use <invented name> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
+- n MUST stay "" on Pillars 1-3 unless the user explicitly named their project.
+- Safety cap: If T>=8, finalize cleanly with ok=true, p=100 and a fitting working name in n if still unnamed.`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -286,6 +309,7 @@ export async function runScopingTurn(params: {
   history: ScopingMessageRow[];
   userMessage: string;
   prevSpec: ExtractedSpec;
+  prevReadiness?: number;
   visitorCountry?: string;
   alreadyReady?: boolean;
 }): Promise<ScopingTurnResult> {
@@ -296,6 +320,7 @@ export async function runScopingTurn(params: {
     history,
     userMessage,
     prevSpec,
+    prevReadiness = 25,
     visitorCountry = 'NG',
     alreadyReady = false,
   } = params;
@@ -318,8 +343,6 @@ export async function runScopingTurn(params: {
     };
   }
 
-  // Zero-cost deterministic fast-path ONLY for answering the final naming prompt (or Turn 5+ overflow).
-  // Turns 1, 2, and 3 stay on live AI so the Principal Engineer reacts to real operational answers!
   const prevAssistantContent =
     history.length > 0 && history[history.length - 1].role === 'assistant'
       ? history[history.length - 1].content
@@ -328,11 +351,17 @@ export async function runScopingTurn(params: {
     /\bwhat name\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b|\bwhat is the name\b|\bname for this\b/i.test(
       prevAssistantContent
     );
+  const isNoNameResponse =
+    /\b(don'?t|do not|no|haven'?t|not yet)\b.*\bname\b|\bno name\b|\bsuggest one\b|\byou pick\b|\bpick one\b|\bgenerate one\b|\bany name\b/i.test(
+      userMessage.trim()
+    );
 
+  // Zero-cost fast-path for post-blueprint extra notes, explicit user-typed brand name lock, or Turn 9+ overflow.
+  // When the user taps "I don't have a name yet", stay on LIVE AI so it invents a crisp, domain-tailored name!
   if (
     alreadyReady ||
-    (userTurnNumber >= 2 && isAnsweringNamePrompt) ||
-    (userTurnNumber >= 5 && Boolean(prevSpec.businessName))
+    (userTurnNumber >= 2 && isAnsweringNamePrompt && !isNoNameResponse) ||
+    (userTurnNumber >= 9 && Boolean(prevSpec.businessName))
   ) {
     const fast = runInstantScopingTurn({
       userMessage,
@@ -342,7 +371,7 @@ export async function runScopingTurn(params: {
       visitorCountry,
       forceFinalizeNameOnly: true,
     });
-    // Preserve the richer AI-synthesized summary & modules captured during Turns 1-3
+    // Preserve the richer AI-synthesized summary & modules captured during live scoping
     const preservedSummary =
       prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fast.extractedSpec.coreSummary.trim().length
         ? prevSpec.coreSummary.trim()
@@ -353,8 +382,8 @@ export async function runScopingTurn(params: {
         : fast.extractedSpec.keyModules;
     const readyReplies = alreadyReady
       ? [
-          `Note saved for ${fast.extractedSpec.businessName || prevSpec.businessName || 'your brief'}.`,
-          'Open the system blueprint below to review the updated layout.',
+          `Note saved for ${fast.extractedSpec.businessName || prevSpec.businessName || 'your project'}.`,
+          'Open your preview below to review the updated layout.',
         ]
       : fast.replies;
     return {
@@ -412,7 +441,7 @@ export async function runScopingTurn(params: {
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
     : '|mkt_clarify=0';
-  const compactUserTurn = `T=${userTurnNumber}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const compactUserTurn = `T=${userTurnNumber}|prev_p=${prevReadiness}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -426,9 +455,10 @@ export async function runScopingTurn(params: {
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, undefined, true);
-    } catch {
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, undefined, false);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, 420, true, 8500);
+    } catch (firstErr) {
+      if (isAbortOrHardFailure(firstErr)) throw firstErr;
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, 420, false, 6500);
     }
 
     const parsed = safeJsonParseObject<{
@@ -473,11 +503,10 @@ export async function runScopingTurn(params: {
     }
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
-    const signals = extractClientSignals(history, userMessage, prevSpec, projectType);
     const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
-    const forceReady = userTurnNumber >= 4;
+    const forceReady = userTurnNumber >= 8;
 
-    // Guard against AI inventing placeholder names (e.g. "ChurchConnect", "WigOrderNG") on Turns 1-3 before the user names it
+    // Guard against AI inventing placeholder names early on before user names it or asks AI to invent one
     const userMessagesDesc = [
       userMessage,
       ...history
@@ -496,16 +525,28 @@ export async function runScopingTurn(params: {
         (rawAiCompact.length >= 3 && userCorpusCompact.includes(rawAiCompact)) ||
         Boolean(prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiLower));
 
+    const cleanInventedAiName =
+      rawAiName && !GENERIC_PLACEHOLDER_NAME_RE.test(rawAiName) && rawAiName.length >= 2 && rawAiName.length <= 42
+        ? rawAiName
+        : '';
+
     const casedAiName = aiNameMentionedByUser
       ? recoverExactBrandCasing(rawAiName, userMessagesDesc, instantTurn.extractedSpec.businessName)
+      : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanInventedAiName
+      ? cleanInventedAiName
       : '';
 
-    let isReady = forceReady || Boolean(parsed.ok ?? parsed.isReadyForPreview);
     let verifiedBrandName =
       casedAiName || instantTurn.extractedSpec.businessName || prevSpec.businessName || '';
 
-    if (forceReady && !verifiedBrandName) {
-      verifiedBrandName = rawAiName || instantTurn.extractedSpec.businessName;
+    const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
+    const allowTurn1Ready = userTurnNumber > 1 || (userWordCount >= 10 && Boolean(verifiedBrandName));
+    let isReady = forceReady || (allowTurn1Ready && Boolean(parsed.ok ?? parsed.isReadyForPreview));
+
+    // If user just replied to the final name prompt (with a real name OR "I don't have a name yet"),
+    // ensure we finalize smoothly once we have a clean name.
+    if (isAnsweringNamePrompt && (verifiedBrandName || isNoNameResponse)) {
+      isReady = true;
     }
 
     const productLabel =
@@ -515,61 +556,45 @@ export async function runScopingTurn(params: {
         ? 'website'
         : 'website and app';
 
+    // Dynamic AI-driven readiness: never hardcode jumps on vague inputs, only advance smoothly with comprehension
+    const rawAiProgress = Number(parsed.p ?? parsed.readinessPercent);
+    const hasValidAiProgress = Number.isFinite(rawAiProgress) && rawAiProgress > 0;
+    const boundedAiProgress = hasValidAiProgress
+      ? Math.max(28, Math.min(92, Math.round(rawAiProgress)))
+      : Math.min(88, Math.max(30, prevReadiness + 12));
+    const gentleFloor = Math.min(88, prevReadiness + 3);
+
     let finalReplies = cleanedReplies;
     const rawSuggestions = Array.isArray(parsed.q)
       ? parsed.q
       : Array.isArray(parsed.suggestedReplies)
       ? parsed.suggestedReplies
       : [];
+    const suppressTurn1Chips = userTurnNumber === 1 && boundedAiProgress > 40;
     let suggestions =
-      isReady || userTurnNumber === 1
+      isReady || suppressTurn1Chips
         ? []
         : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
-    let readiness = isReady
-      ? 100
-      : Math.max(
-          30,
-          Math.min(95, Number(parsed.p ?? parsed.readinessPercent) || userTurnNumber * 28)
-        );
 
-    if (
-      userTurnNumber === 2 &&
-      !isReady &&
-      signals.domain === 'lending_fintech' &&
-      signals.subVariant !== 'ajo_thrift' &&
-      !/fccpc|play store|pwa|installable/i.test(finalReplies.join(' '))
-    ) {
-      const fccpcInsight =
-        'Google Play blocks private loan apps without an FCCPC license, so an installable mobile web app keeps you live.';
-      finalReplies =
-        finalReplies.length >= 2
-          ? [fccpcInsight, finalReplies[1]]
-          : [fccpcInsight, finalReplies[0]];
-    }
-
-    if (userTurnNumber === 3) {
+    // Never jump to 100% ready without asking for a name first (unless user explicitly asked AI to pick or safety cap hit)
+    if (isReady && !verifiedBrandName && !isNoNameResponse && !forceReady) {
+      isReady = false;
+      suggestions = ["I don't have a name yet"];
       const nameQuestion = `What name should appear on this ${productLabel}?`;
-      if (!verifiedBrandName) {
-        isReady = false;
-        readiness = 88;
-        suggestions = ["I don't have a name yet"];
-        const firstBubble =
-          finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
-            ? finalReplies[0]
-            : null;
-        finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
-      } else {
-        isReady = true;
-        readiness = 100;
-        suggestions = [];
-        finalReplies = [
-          `Brief recorded for ${verifiedBrandName}.`,
-          'Open the system blueprint below to review the layout and modules.',
-        ];
-      }
+      const firstBubble =
+        finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
+          ? finalReplies[0]
+          : null;
+      finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
     }
 
-    if (!isReady && userTurnNumber <= 2) {
+    if (isReady && !verifiedBrandName) {
+      verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
+    }
+
+    const readiness = isReady ? 100 : Math.min(92, Math.max(gentleFloor, boundedAiProgress));
+
+    if (!isReady) {
       const normCurrent = finalReplies.join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
       const normPrev = prevAssistantContent.toLowerCase().replace(/\s+/g, ' ').trim();
       const isVerbatimRepeat =
@@ -1442,10 +1467,12 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
           { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
           { role: 'user', content: compactUserPrompt },
         ],
-        undefined,
-        true
+        900,
+        true,
+        11000
       );
-    } catch {
+    } catch (firstErr) {
+      if (isAbortOrHardFailure(firstErr)) throw firstErr;
       raw = await callOpenRouterChat(
         apiKey,
         model,
@@ -1454,8 +1481,9 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
           { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
           { role: 'user', content: compactUserPrompt },
         ],
-        undefined,
-        false
+        900,
+        false,
+        8500
       );
     }
 

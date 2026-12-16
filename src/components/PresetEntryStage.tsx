@@ -179,6 +179,7 @@ export function PresetEntryStage({
   }, []);
 
   const handleHeaderTermsClick = () => {
+    triggerHaptic('medium');
     recordTelemetryEvent(activeSession?.id ?? null, 'clicked_our_terms', 'engagement', 'entry');
     setAgreementOpen(true);
     certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -186,7 +187,7 @@ export function PresetEntryStage({
 
   const handlePresetTap = (projectType: ProjectType) => {
     if (presetTapTimerRef.current !== null) return;
-    triggerHaptic('rhythmTap');
+    triggerHaptic('medium');
     setTappedPreset(projectType);
     recordTelemetryEvent(activeSession?.id ?? null, 'tapped_preset_card', 'funnel', 'entry', {
       projectType,
@@ -293,12 +294,13 @@ export function PresetEntryStage({
                   id="inspect-paid-project-btn"
                   to={`/project/${primaryPaid.slug}`}
                   className="entry-paid-primary-btn anim-sheen"
-                  onClick={() =>
+                  onClick={() => {
+                    triggerHaptic('medium');
                     recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_inspect', 'engagement', 'entry', {
                       slug: primaryPaid.slug,
                       ref: primaryPaid.referenceCode,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <span>Inspect Project &amp; Receipt</span>
                   <ArrowRight size={15} strokeWidth={2.4} />
@@ -310,12 +312,13 @@ export function PresetEntryStage({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="entry-paid-wa-btn"
-                  onClick={() =>
+                  onClick={() => {
+                    triggerHaptic('medium');
                     recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_whatsapp', 'engagement', 'entry', {
                       slug: primaryPaid.slug,
                       ref: primaryPaid.referenceCode,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <MessageCircle size={15} strokeWidth={2.2} />
                   <span>WhatsApp Engineer</span>
@@ -349,7 +352,10 @@ export function PresetEntryStage({
               <button
                 id="resume-saved-step4-btn"
                 type="button"
-                onClick={onResumeSavedStep4}
+                onClick={() => {
+                  triggerHaptic('medium');
+                  onResumeSavedStep4();
+                }}
                 className="entry-resume-continue"
               >
                 <span>Continue</span>
@@ -469,9 +475,10 @@ export function PresetEntryStage({
         <button
           type="button"
           className="entry-scroll-cue"
-          onClick={() =>
-            certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
+          onClick={() => {
+            triggerHaptic('medium');
+            certSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
         >
           <span>CAC Registration &amp; Written Agreement</span>
           <ArrowDown size={14} className="anim-float-cue" />
@@ -526,7 +533,8 @@ export function PresetEntryStage({
               type="button"
               className="entry-agreement-toggle"
               aria-expanded={agreementOpen}
-              onClick={() =>
+              onClick={() => {
+                triggerHaptic('medium');
                 setAgreementOpen((prev) => {
                   const next = !prev;
                   recordTelemetryEvent(
@@ -537,8 +545,8 @@ export function PresetEntryStage({
                     { open: next }
                   );
                   return next;
-                })
-              }
+                });
+              }}
             >
               <span className="entry-agreement-toggle-left">
                 <FileCheck2 size={15} strokeWidth={2.2} />
@@ -635,6 +643,7 @@ export function PresetEntryStage({
                   type="button"
                   className="entry-switch-primary anim-sheen"
                   onClick={() => {
+                    triggerHaptic('heavy');
                     setPendingSwitchType(null);
                     onContinueActiveProject?.();
                   }}
@@ -652,6 +661,7 @@ export function PresetEntryStage({
                   type="button"
                   className="entry-switch-secondary"
                   onClick={() => {
+                    triggerHaptic('medium');
                     const nextType = pendingSwitchType;
                     setPendingSwitchType(null);
                     onClearAndStartFresh?.(nextType);

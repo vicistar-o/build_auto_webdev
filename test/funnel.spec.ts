@@ -1929,4 +1929,158 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(adminData.forensicSummary.totalEvents).toBe(505);
     expect(adminData.forensicSummary.lastActionName).toBe('final_505th_action');
   });
+
+  it('keeps dynamic readiness low on vague answers and lets live AI invent a fitting name on "I don\'t have a name yet"', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: '' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) {
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        return mockOpenRouterScopingJson({
+          r: [
+            'To map this properly, tell me what kind of work you do, like selling items, taking bookings, or tracking orders.',
+            'What should people be able to do inside this mobile app?',
+          ],
+          q: ['Sell products', 'Take bookings', 'Track staff or records'],
+          p: 32,
+          ok: false,
+          n: '',
+          s: 'User wants a mobile app for their business; core purpose still being clarified.',
+          m: [],
+        });
+      }
+      if (callCount === 2) {
+        return mockOpenRouterScopingJson({
+          r: [
+            'For example, a shop app lets customers order shoes, while a clinic app lets patients book visits.',
+            'Which kind of business or service is this app for?',
+          ],
+          q: ['Online store', 'Bookings & appointments', 'Delivery & dispatch'],
+          p: 36,
+          ok: false,
+          n: '',
+          s: 'Clarifying what the mobile app should help people do.',
+          m: [],
+        });
+      }
+      if (callCount === 3) {
+        return mockOpenRouterScopingJson({
+          r: [
+            'A shoe store mobile app needs a clear catalog, size selection, and delivery updates.',
+            'Will shoppers pay online, send bank transfer, or pay on delivery?',
+          ],
+          q: ['Pay online', 'Bank transfer', 'Pay on delivery'],
+          p: 68,
+          ok: false,
+          n: '',
+          s: 'Lagos shoe store mobile app for browsing sizes and ordering delivery.',
+          m: ['Shoe Catalog', 'Size Selection', 'Order Tracking'],
+        });
+      }
+      if (callCount === 4) {
+        return mockOpenRouterScopingJson({
+          r: ['What name should appear on this mobile app?'],
+          q: ["I don't have a name yet"],
+          p: 88,
+          ok: false,
+          n: '',
+          s: 'Lagos shoe store mobile app with bank transfer confirmation and order tracking.',
+          m: ['Shoe Catalog', 'Bank Transfer Upload', 'Order Tracking'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: [
+          "We'll use Stride Lagos as a working name for now, and you can change it anytime.",
+          'Open your preview below to see how it comes together.',
+        ],
+        q: [],
+        p: 100,
+        ok: true,
+        n: 'Stride Lagos',
+        s: 'Stride Lagos shoe store mobile app with bank transfer confirmation and order tracking.',
+        m: ['Shoe Catalog', 'Bank Transfer Upload', 'Order Tracking'],
+      });
+    });
+
+    // Turn 1: vague input -> stays low at 32%, keeps helpful starter chips, NOT ready!
+    const r1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'My business' }),
+    });
+    const d1 = (await r1.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean };
+      messages: Array<{ suggestedReplies: string[] }>;
+    };
+    expect(d1.session.readinessPercent).toBe(32);
+    expect(d1.session.isReadyForPreview).toBe(false);
+    expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+
+    // Turn 2: confused input -> gentle nudge to 36%, NOT forced ahead!
+    const r2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I don't understand" }),
+    });
+    const d2 = (await r2.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean };
+    };
+    expect(d2.session.readinessPercent).toBe(36);
+    expect(d2.session.isReadyForPreview).toBe(false);
+
+    // Turn 3: real answer -> advances naturally to 68%
+    const r3 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'I sell shoes in Lagos and want customers to pick sizes and order' }),
+    });
+    const d3 = (await r3.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean };
+    };
+    expect(d3.session.readinessPercent).toBe(68);
+    expect(d3.session.isReadyForPreview).toBe(false);
+
+    // Turn 4: payment answer -> asks for name at 88% (NOT forced ready at Turn 4!)
+    const r4 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Bank transfer' }),
+    });
+    const d4 = (await r4.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean };
+    };
+    expect(d4.session.readinessPercent).toBe(88);
+    expect(d4.session.isReadyForPreview).toBe(false);
+
+    // Turn 5: "I don't have a name yet" -> hits LIVE AI and uses AI-invented "Stride Lagos" (NOT "Verve Platform"!)
+    const r5 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I don't have a name yet" }),
+    });
+    const d5 = (await r5.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: { businessName: string };
+      };
+      engineSource?: string;
+    };
+    expect(callCount).toBe(5);
+    expect(d5.engineSource).toBe('openrouter');
+    expect(d5.session.isReadyForPreview).toBe(true);
+    expect(d5.session.readinessPercent).toBe(100);
+    expect(d5.session.extractedSpec.businessName).toBe('Stride Lagos');
+  });
 });

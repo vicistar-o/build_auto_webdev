@@ -4,6 +4,7 @@ import type { ProjectSessionDTO } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
 import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
+import { triggerHaptic } from '../lib/haptics';
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
@@ -15,6 +16,7 @@ interface BuildTheatreAndPreviewProps {
 
 function BuildLoadingTheatre({ projectName }: { projectName: string }) {
   const [buildStep, setBuildStep] = useState(0);
+  const [draftPercent, setDraftPercent] = useState(15);
 
   useEffect(() => {
     const t1 = window.setTimeout(() => setBuildStep(1), 650);
@@ -23,6 +25,22 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
+  }, []);
+
+  useEffect(() => {
+    const start = performance.now();
+    let rafId = 0;
+    const tick = (now: number) => {
+      const elapsed = (now - start) / 1000;
+      const progress = 1 - Math.exp(-elapsed * 0.58);
+      const next = Math.min(96, Math.round(15 + (96 - 15) * progress));
+      setDraftPercent(next);
+      if (next < 96) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
   }, []);
 
   const steps = [
@@ -43,13 +61,18 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
         </div>
 
         {/* Live SVG CAD Schematic Drawing Preview */}
-        <div className="bpa-cad-sketch-box" aria-hidden="true">
+        <div className="bpa-cad-sketch-box">
           <div className="bpa-cad-sketch-head">
-            <span className="brief-spec-pulse-dot" />
-            <span>SYSTEM BLUEPRINT · WIRING LAYOUT</span>
+            <div className="bpa-cad-sketch-title">
+              <span className="brief-spec-pulse-dot" />
+              <span>SYSTEM BLUEPRINT · WIRING LAYOUT</span>
+            </div>
+            <span className="bpa-cad-percent" aria-live="off">
+              {draftPercent}%
+            </span>
           </div>
 
-          <svg className="bpa-cad-svg" viewBox="0 0 360 156" fill="none">
+          <svg className="bpa-cad-svg" viewBox="0 0 360 156" fill="none" aria-hidden="true">
             {/* Desktop Frame Outline */}
             <rect
               x="8"
@@ -62,7 +85,7 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
               className="bpa-cad-draw-1"
             />
             <line x1="8" y1="28" x2="186" y2="28" stroke="#cbd5e1" strokeWidth="1.1" />
-            <circle cx="19" cy="19" r="2.6" fill="#00c46a" />
+            <circle cx="19" cy="19" r="2.6" fill="#00c46a" className="bpa-cad-node-pulse" />
             <circle cx="28" cy="19" r="2.6" fill="#cbd5e1" />
             <circle cx="37" cy="19" r="2.6" fill="#cbd5e1" />
 
@@ -102,8 +125,10 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
               stroke="#00c46a"
               strokeWidth="1.6"
               strokeDasharray="3 3"
-              className="bpa-cad-draw-3"
+              className="bpa-cad-wire-flow"
             />
+            <circle cx="188" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
+            <circle cx="206" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
 
             {/* Mobile Phone Frame */}
             <rect
@@ -117,15 +142,18 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
               className="bpa-cad-draw-2"
             />
             <rect x="228" y="24" width="20" height="3" rx="1.5" fill="#052617" />
-            <rect x="216" y="36" width="44" height="18" rx="3" fill="#e7f5ee" stroke="#00c46a" strokeWidth="1" />
-            <rect x="216" y="60" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
-            <rect x="216" y="80" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
-            <rect x="216" y="100" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" />
+            <rect x="216" y="36" width="44" height="18" rx="3" fill="#e7f5ee" stroke="#00c46a" strokeWidth="1" className="bpa-cad-node-pulse" />
+            <rect x="216" y="60" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
+            <rect x="216" y="80" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
+            <rect x="216" y="100" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
 
             {/* Connectors to Backend Modules */}
-            <line x1="270" y1="42" x2="290" y2="42" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
-            <line x1="270" y1="78" x2="290" y2="78" stroke="#00c46a" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
-            <line x1="270" y1="114" x2="290" y2="114" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-draw-3" />
+            <line x1="270" y1="42" x2="290" y2="42" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
+            <line x1="270" y1="78" x2="290" y2="78" stroke="#00c46a" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
+            <line x1="270" y1="114" x2="290" y2="114" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
+            <circle cx="290" cy="42" r="2.2" fill="#052617" className="bpa-cad-node-pulse" />
+            <circle cx="290" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
+            <circle cx="290" cy="114" r="2.2" fill="#052617" className="bpa-cad-node-pulse" />
 
             {/* 3 System Module Cards */}
             <rect x="292" y="24" width="60" height="32" rx="5" stroke="#052617" strokeWidth="1.2" className="bpa-cad-draw-3" />
@@ -302,6 +330,7 @@ export function BuildTheatreAndPreview({
                 type="button"
                 className="bpa-inspect-go-btn"
                 onClick={() => {
+                  triggerHaptic('heavy');
                   const feature = inspectedFeature;
                   recordTelemetryEvent(
                     session.id,
@@ -327,13 +356,14 @@ export function BuildTheatreAndPreview({
         <div className="bpa-sticky-inner">
           <div className="bpa-sticky-meta">
             <span className="bpa-sticky-meta-dot" />
-            <span>Senior Expert Review &amp; Stage-1 Build</span>
+            <span>Senior Engineer Review &amp; Sample Preview</span>
           </div>
           <button
             id="open-commitment-modal-btn"
             type="button"
             className="bpa-proceed-cta anim-sheen"
             onClick={() => {
+              triggerHaptic('heavy');
               recordTelemetryEvent(
                 session.id,
                 'clicked_proceed_to_development',

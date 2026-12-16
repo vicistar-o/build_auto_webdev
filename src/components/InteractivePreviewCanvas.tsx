@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
-  Check,
+  Activity,
   CheckCircle2,
   ChevronRight,
+  CreditCard,
+  Layers,
   Lock,
   Search,
   ShieldCheck,
-  Smartphone,
-  Monitor,
-  X,
 } from 'lucide-react';
 import type {
   BlueprintArchitecture,
@@ -128,147 +127,86 @@ function splitBrandName(name: string): { first: string; rest: string } {
   };
 }
 
-function SystemArchitectureCard({
-  card,
+function formatSystemRowTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'System Module';
+  // Convert ALL-CAPS architectural headers into crisp, scannable Title Case
+  if (trimmed === trimmed.toUpperCase()) {
+    const minor = new Set(['and', 'or', 'of', 'the', 'in', 'to', 'for', '&']);
+    return trimmed
+      .toLowerCase()
+      .split(/\s+/)
+      .map((word, idx) => {
+        if (idx > 0 && minor.has(word)) return word;
+        return word.charAt(0).toUpperCase() + word.slice(1);
+      })
+      .join(' ');
+  }
+  return trimmed;
+}
+
+function BackendIncludedCard({
+  cards,
   palette,
-  cardIndex,
   visible,
-  onInspectFeature,
 }: {
-  card: BlueprintSystemCard;
+  cards: BlueprintSystemCard[];
   palette: BlueprintThemeTokens;
-  cardIndex: number;
   visible: boolean;
-  onInspectFeature: (label: string) => void;
 }) {
-  const [gateState, setGateState] = useState<'idle' | 'approved' | 'rejected'>('idle');
-  const accentColor =
-    card.accent === 'primary'
-      ? palette.primary
-      : card.accent === 'accent'
-      ? palette.accent
-      : palette.green;
-  const accentSoft =
-    card.accent === 'primary'
-      ? palette.primarySoft
-      : card.accent === 'accent'
-      ? palette.accentSoft
-      : palette.greenSoft;
-
   return (
-    <div
-      className={`bpa-sys-card ${visible ? 'is-wired' : ''}`}
-      style={
-        {
-          '--card-accent': accentColor,
-          '--card-soft': accentSoft,
-          transitionDelay: visible ? `${cardIndex * 115}ms` : '0ms',
-        } as CSSProperties
-      }
-    >
-      <div className="bpa-sys-card-head">
-        <span className="bpa-sys-card-dot" style={{ background: accentColor }} />
-        <h4 className="bpa-sys-card-title">{card.title}</h4>
+    <div className={`bpa-backend-card ${visible ? 'is-wired' : ''}`}>
+      <div className="bpa-backend-card-head">
+        <div className="bpa-backend-head-left">
+          <span className="bpa-backend-head-dot" style={{ background: palette.green }} />
+          <h4 className="bpa-backend-card-title">WHAT RUNS BEHIND THE SCENES</h4>
+        </div>
+        <span className="bpa-backend-included-pill">INCLUDED</span>
       </div>
-      <p className="bpa-sys-card-desc">{card.description}</p>
 
-      {card.kind === 'action_button' && (
-        <button
-          type="button"
-          className="bpa-sys-action-btn"
-          onClick={() => onInspectFeature(card.items[0] || card.title)}
-        >
-          <span>{card.items[0] || '+ Open Module'}</span>
-        </button>
-      )}
+      <div className="bpa-backend-rows">
+        {cards.slice(0, 3).map((card, idx) => {
+          const accentColor =
+            card.accent === 'primary'
+              ? palette.primary
+              : card.accent === 'accent'
+              ? palette.accent
+              : palette.green;
+          const accentSoft =
+            card.accent === 'primary'
+              ? palette.primarySoft
+              : card.accent === 'accent'
+              ? palette.accentSoft
+              : palette.greenSoft;
 
-      {card.kind === 'dual_tiles' && (
-        <div className="bpa-sys-dual-grid">
-          {card.items.slice(0, 2).map((item, idx) => (
-            <button
-              key={item}
-              type="button"
-              className="bpa-sys-mini-tile"
-              onClick={() => onInspectFeature(item)}
+          const IconComponent =
+            card.kind === 'approve_reject'
+              ? ShieldCheck
+              : card.kind === 'dual_tiles'
+              ? CreditCard
+              : Activity;
+
+          return (
+            <div
+              key={`${card.title}-${idx}`}
+              className={`bpa-backend-row ${visible ? 'is-wired' : ''}`}
+              style={{ transitionDelay: visible ? `${idx * 95}ms` : '0ms' }}
             >
-              <span className="bpa-sys-mini-icon">
-                <WireframeIcon
-                  icon={idx === 0 ? 'wallet' : 'shield'}
-                  size={20}
-                  stroke={accentColor}
-                />
-              </span>
-              <span>{item}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {card.kind === 'approve_reject' && (
-        <div className="bpa-sys-gate-wrap">
-          {(() => {
-            const firstLabel = card.items[0] || 'Approve';
-            const secondLabel = card.items[1] || 'Reject';
-            const isNegativeSecond = /reject|decline|cancel|hold|deny|reschedule|pause/i.test(
-              secondLabel
-            );
-            return (
-              <>
-                <div className="bpa-sys-gate-row">
-                  <button
-                    type="button"
-                    className={`bpa-gate-btn is-approve ${
-                      gateState === 'approved' ? 'is-active' : ''
-                    }`}
-                    onClick={() => setGateState('approved')}
-                  >
-                    <Check size={12} strokeWidth={2.8} />
-                    <span>{firstLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`bpa-gate-btn ${
-                      isNegativeSecond ? 'is-reject' : 'is-secondary'
-                    } ${gateState === 'rejected' ? 'is-active' : ''}`}
-                    onClick={() => setGateState('rejected')}
-                  >
-                    {isNegativeSecond ? (
-                      <X size={12} strokeWidth={2.8} />
-                    ) : (
-                      <Check size={12} strokeWidth={2.6} />
-                    )}
-                    <span>{secondLabel}</span>
-                  </button>
-                </div>
-                {gateState !== 'idle' && (
-                  <div className="bpa-gate-feedback">
-                    {gateState === 'approved'
-                      ? `✓ Demo: "${firstLabel}" triggered.`
-                      : `• Demo: "${secondLabel}" triggered.`}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {card.kind === 'checklist' && (
-        <ul className="bpa-sys-checklist">
-          {card.items.slice(0, 4).map((item, idx) => (
-            <li key={item}>
-              <span
-                className="bpa-sys-check-dot"
-                style={{
-                  background:
-                    idx === 0 ? palette.primary : idx === 1 ? palette.accent : palette.green,
-                }}
-              />
-              <span>{item}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+              <div
+                className="bpa-backend-icon-badge"
+                style={{ background: accentSoft, color: accentColor }}
+                aria-hidden="true"
+              >
+                <IconComponent size={17} strokeWidth={2.2} />
+              </div>
+              <div className="bpa-backend-row-copy">
+                <div className="bpa-backend-row-title">{formatSystemRowTitle(card.title)}</div>
+                <p className="bpa-backend-row-desc">{card.description}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -299,7 +237,6 @@ export function InteractivePreviewCanvas({
   });
 
   // Live interactive UI state inside the blueprint (so tapping controls feels alive!)
-  const [mobileViewMode, setMobileViewMode] = useState<'primary' | 'secondary'>('primary');
   const [activeSidebarIdx, setActiveSidebarIdx] = useState(0);
   const [activeModeIdx, setActiveModeIdx] = useState(0);
   const [activeSubFilterIdx, setActiveSubFilterIdx] = useState(0);
@@ -366,7 +303,9 @@ export function InteractivePreviewCanvas({
   return (
     <div
       id="interactive-preview-canvas"
-      className={`bpa-root archetype-${arch.archetype}`}
+      className={`bpa-root archetype-${arch.archetype} ${
+        wireStep >= 1 && wireStep < 6 ? 'is-wiring-active' : ''
+      } ${wireStep >= 1 ? 'is-wired' : ''}`}
       style={themeVars}
     >
       {/* 1. ARCHITECTURAL BLUEPRINT HEADER (Beat 1 + Beat 2) */}
@@ -408,34 +347,10 @@ export function InteractivePreviewCanvas({
         </div>
       </header>
 
-      {/* Mobile / Portrait-Tablet Crisp Screen Switcher (hidden on wide desktop >= 980px) */}
-      <div className={`bpa-mobile-switcher ${wireStep >= 3 ? 'is-wired' : ''}`}>
-        <button
-          type="button"
-          className={`bpa-switch-btn ${mobileViewMode === 'primary' ? 'is-active' : ''}`}
-          onClick={() => setMobileViewMode('primary')}
-        >
-          {isMobileSuite ? <Smartphone size={14} /> : <Monitor size={14} />}
-          <span>{isMobileSuite ? 'Main App Screen' : 'Main System View'}</span>
-        </button>
-        <button
-          type="button"
-          className={`bpa-switch-btn ${mobileViewMode === 'secondary' ? 'is-active' : ''}`}
-          onClick={() => setMobileViewMode('secondary')}
-        >
-          <Smartphone size={14} />
-          <span>{isMobileSuite ? 'Live Action Screen' : 'Mobile Phone View'}</span>
-        </button>
-      </div>
-
       {/* 2. MAIN ARCHITECTURAL BENTO WORKSPACE (Desktop 3-col / Mobile Vertical Sheet) */}
       <div className="bpa-workspace-grid">
         {/* COLUMN A: PRIMARY DEVICE FRAME (Beat 3 + Beat 4) */}
-        <div
-          className={`bpa-col-primary ${
-            mobileViewMode === 'secondary' ? 'bpa-mobile-hidden' : ''
-          } ${wireStep >= 3 ? 'is-wired' : ''}`}
-        >
+        <div className={`bpa-col-primary ${wireStep >= 3 ? 'is-wired' : ''}`}>
           {isMobileSuite ? (
             /* PURE MOBILE APP ARCHETYPE — PHONE 1 (Main App Home Screen) */
             <div className="bpa-phone-frame bpa-phone-primary">
@@ -714,11 +629,45 @@ export function InteractivePreviewCanvas({
           </svg>
         </div>
 
-        {/* COLUMN B: LIVE MOBILE ACTION SCREEN (Beat 5) */}
+        {/* MOBILE COMPACT KEY FLOWS STRIP (replaces dead tab toggle on < 980px) */}
+        <div className={`bpa-key-flows-card ${wireStep >= 5 ? 'is-wired' : ''}`}>
+          <div className="bpa-key-flows-head">
+            <div className="bpa-key-flows-title-wrap">
+              <Layers size={14} strokeWidth={2.3} style={{ color: palette.primary }} />
+              <span className="bpa-key-flows-kicker">KEY FLOWS INCLUDED</span>
+            </div>
+            <span className="bpa-key-flows-status">{arch.mobileScreen.statusLeft}</span>
+          </div>
+
+          <div className="bpa-key-flows-sub">{arch.mobileScreen.headline}</div>
+
+          <div className="bpa-key-flows-rows">
+            {arch.mobileScreen.rows.slice(0, 4).map((row, idx) => (
+              <div
+                key={`${row.label}-${idx}`}
+                className={`bpa-key-flow-row ${row.active ? 'is-highlighted' : ''}`}
+              >
+                <div className="bpa-key-flow-left">
+                  <span
+                    className="bpa-key-flow-dot"
+                    style={{ background: row.active ? palette.green : palette.primary }}
+                  />
+                  <span className="bpa-key-flow-label">{row.label}</span>
+                </div>
+                {row.value && <span className="bpa-key-flow-val">{row.value}</span>}
+              </div>
+            ))}
+          </div>
+
+          <div className="bpa-key-flows-footer">
+            <CheckCircle2 size={13} strokeWidth={2.4} style={{ color: palette.green, flexShrink: 0 }} />
+            <span>{arch.mobileScreen.footerStatus}</span>
+          </div>
+        </div>
+
+        {/* COLUMN B: LIVE MOBILE ACTION SCREEN (Desktop 3-Col Bento, Beat 5) */}
         <div
-          className={`bpa-col-mobile ${
-            mobileViewMode === 'primary' ? 'bpa-mobile-hidden' : ''
-          } ${wireStep >= 5 ? 'is-wired' : ''}`}
+          className={`bpa-col-mobile bpa-desktop-only-col ${wireStep >= 5 ? 'is-wired' : ''}`}
         >
           <div className="bpa-phone-frame">
             <div className="bpa-phone-notch" aria-hidden="true">
@@ -881,28 +830,23 @@ export function InteractivePreviewCanvas({
           </svg>
         </div>
 
-        {/* MOBILE VERTICAL CONNECTOR (shown below active screen on < 980px) */}
+        {/* MOBILE VERTICAL CONNECTOR (shown below Key Flows on < 980px) */}
         <div
           className={`bpa-v-connector ${wireStep >= 5 ? 'is-wired' : ''}`}
           aria-hidden="true"
         >
           <div className="bpa-v-connector-line" />
-          <span className="bpa-v-connector-pill">CONNECTED BACKEND &amp; ADMIN SYSTEMS</span>
+          <span className="bpa-v-connector-node" />
           <div className="bpa-v-connector-line" />
         </div>
 
-        {/* COLUMN C: 3 CONNECTED SYSTEM ARCHITECTURE CARDS (Beat 6) */}
+        {/* COLUMN C: CLEAN SCANNABLE BACKEND INCLUDED CARD (Beat 6) */}
         <div className="bpa-col-systems">
-          {arch.systemCards.slice(0, 3).map((card, idx) => (
-            <SystemArchitectureCard
-              key={`${card.title}-${idx}`}
-              card={card}
-              palette={palette}
-              cardIndex={idx}
-              visible={wireStep >= 6}
-              onInspectFeature={onInspectFeature}
-            />
-          ))}
+          <BackendIncludedCard
+            cards={arch.systemCards}
+            palette={palette}
+            visible={wireStep >= 6}
+          />
         </div>
       </div>
 

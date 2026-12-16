@@ -7,22 +7,24 @@ export type HapticPattern =
   | 'cardReveal'
   | 'accountFilled'
   | 'stagePulse'
+  | 'confirm'
   | 'celebration'
   | 'error'
   | 'success';
 
 const PATTERNS: Record<HapticPattern, number | number[]> = {
-  light: 12,
-  medium: 24,
+  light: 14,
+  medium: 28,
   heavy: 42,
-  tick: 10,
-  rhythmTap: [16, 30, 16],
-  cardReveal: 14,
-  accountFilled: [18, 30, 24],
-  stagePulse: [20, 40, 20],
-  celebration: [25, 45, 35, 45, 55],
-  error: [40, 40, 40],
-  success: [20, 30, 35],
+  tick: 12,
+  rhythmTap: 22,
+  cardReveal: 16,
+  accountFilled: [20, 30, 26],
+  stagePulse: [22, 40, 22],
+  confirm: [24, 30, 36],
+  celebration: [25, 35, 30, 40, 50],
+  error: [45, 40, 45],
+  success: [20, 40, 35],
 };
 
 export function triggerHaptic(pattern: HapticPattern): void {

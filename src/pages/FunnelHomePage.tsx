@@ -274,6 +274,7 @@ export function FunnelHomePage() {
   );
   const [cameBackFromBlueprint, setCameBackFromBlueprint] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
+  const [failedDraft, setFailedDraft] = useState<{ text: string; nonce: number } | null>(null);
 
   const [savedStep4, setSavedStep4] = useState<SavedStep4Progress | null>(initialBoot.savedStep4);
   const [paidProjects, setPaidProjects] = useState<SavedPaidProject[]>(initialBoot.paidProjects);
@@ -766,12 +767,15 @@ export function FunnelHomePage() {
     if (!session) return;
     userInteractionVersionRef.current += 1;
     setErrorBanner('');
+    setFailedDraft(null);
     const flowToken = activeFlowTokenRef.current;
     const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     const startedAt = Date.now();
 
+    optimisticMsgIdRef.current -= 1;
+    const optimisticId = optimisticMsgIdRef.current;
     const optimisticUser: ScopingMessageDTO = {
-      id: Date.now(),
+      id: optimisticId,
       role: 'user',
       content,
       suggestedReplies: [],
@@ -786,8 +790,8 @@ export function FunnelHomePage() {
       const res = await sendScopingMessage(targetId, content);
       if (activeFlowTokenRef.current !== flowToken) return;
 
-      // Calm, deliberate minimum review pause so the brief feels reviewed by a real desk
-      const minReviewMs = 1850;
+      // Fast, responsive minimum review pause so responses land crisply
+      const minReviewMs = 350;
       const elapsed = Date.now() - startedAt;
       if (elapsed < minReviewMs) {
         await waitMs(minReviewMs - elapsed);
@@ -797,7 +801,11 @@ export function FunnelHomePage() {
       setSession(res.session);
       setMessages(res.messages);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
+      if (activeFlowTokenRef.current === flowToken) {
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        setFailedDraft({ text: content, nonce: Date.now() });
+        setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
+      }
     } finally {
       if (activeFlowTokenRef.current === flowToken) {
         setSendingMessage(false);
@@ -1082,6 +1090,8 @@ export function FunnelHomePage() {
           messages={messages}
           sending={sendingMessage}
           returnedFromBlueprint={cameBackFromBlueprint}
+          failedDraft={failedDraft}
+          onConsumeFailedDraft={() => setFailedDraft(null)}
           onSendMessage={handleSendMessage}
           onUpdateBlueprint={handleUpdateBlueprintWithMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}

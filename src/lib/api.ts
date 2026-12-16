@@ -281,11 +281,24 @@ export async function sendScopingMessage(
   messages: ScopingMessageDTO[];
   usedFallback?: boolean;
 }> {
-  return apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/messages`;
+  const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content }),
-  });
+  };
+
+  try {
+    return await apiFetch(endpoint, init);
+  } catch (err) {
+    // Retry once silently on transient network drop (e.g. mobile tower switch / Failed to fetch)
+    const msg = err instanceof Error ? err.message : '';
+    const isNetworkError =
+      err instanceof TypeError || /failed to fetch|networkerror|load failed|aborted/i.test(msg);
+    if (!isNetworkError) throw err;
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+    return apiFetch(endpoint, init);
+  }
 }
 
 export async function generateFrontPreviewRequest(

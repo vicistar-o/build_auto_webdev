@@ -86,7 +86,8 @@
 .bpa-cad-sketch-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 800;
@@ -94,10 +95,129 @@
   color: #052617;
 }
 
+.bpa-cad-sketch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.bpa-cad-percent {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  border: 1px solid rgba(0, 196, 106, 0.35);
+  color: #065f46;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 .bpa-cad-svg {
   width: 100%;
   height: auto;
   display: block;
+}
+
+/* Continuous Looping CAD Wiring Keyframes (overrides single-shot animations) */
+@keyframes bpa-cad-loop-1 {
+  0% {
+    stroke-dashoffset: 680;
+    opacity: 0.25;
+  }
+  32%,
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  94%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.2;
+  }
+}
+
+@keyframes bpa-cad-loop-2 {
+  0%,
+  10% {
+    stroke-dashoffset: 460;
+    opacity: 0.2;
+  }
+  44%,
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  94%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.2;
+  }
+}
+
+@keyframes bpa-cad-loop-3 {
+  0%,
+  20% {
+    stroke-dashoffset: 340;
+    opacity: 0.18;
+  }
+  56%,
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  94%,
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.18;
+  }
+}
+
+@keyframes bpa-cad-wire-signal {
+  from {
+    stroke-dashoffset: 18;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bpa-cad-node-glow {
+  0% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px rgba(0, 196, 106, 0.55));
+  }
+}
+
+.bpa-cad-svg .bpa-cad-draw-1 {
+  stroke-dasharray: 680;
+  stroke-dashoffset: 680;
+  animation: bpa-cad-loop-1 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bpa-cad-svg .bpa-cad-draw-2 {
+  stroke-dasharray: 460;
+  stroke-dashoffset: 460;
+  animation: bpa-cad-loop-2 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bpa-cad-svg .bpa-cad-draw-3 {
+  stroke-dasharray: 340;
+  stroke-dashoffset: 340;
+  animation: bpa-cad-loop-3 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.bpa-cad-svg .bpa-cad-wire-flow {
+  animation: bpa-cad-wire-signal 1.05s linear infinite;
+}
+
+.bpa-cad-svg .bpa-cad-node-pulse {
+  animation: bpa-cad-node-glow 1.3s ease-in-out infinite alternate;
 }
 
 .bpa-theatre-steps {
@@ -263,10 +383,37 @@
 /* =========================================================================
    3C. ARCHITECTURAL SYSTEM BLUEPRINT ROOT & PROGRESSIVE WIRING STATES
    ========================================================================= */
+@keyframes bpa-grid-pulse {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(0, 196, 106, 0.25);
+  }
+  50% {
+    box-shadow: inset 0 0 28px rgba(0, 196, 106, 0.14);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+@keyframes bpa-border-trace {
+  0% {
+    box-shadow: 0 0 0 2px rgba(0, 196, 106, 0.52), 0 8px 24px rgba(0, 196, 106, 0.14);
+  }
+  100% {
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  }
+}
+
 .bpa-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  border-radius: 18px;
+}
+
+.bpa-root.is-wiring-active {
+  animation: bpa-grid-pulse 1.5s ease-out 1;
 }
 
 /* Top Blueprint Header Bar */
@@ -288,6 +435,7 @@
 .bpa-header-bar.is-wired {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+  animation: bpa-border-trace 0.85s ease-out 1;
 }
 
 .bpa-header-top-row {
@@ -378,33 +526,30 @@
   line-height: 1.3;
 }
 
-/* 3 Color-Coded Feature Pillar Pills (compact horizontal strip on phones so wireframe starts above the fold) */
+/* 3 Color-Coded Feature Pillar Pills (compact 2-col grid on mobile, zero horizontal scroll) */
 .bpa-pillars-row {
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 2px;
-}
-
-.bpa-pillars-row::-webkit-scrollbar {
-  display: none;
 }
 
 .bpa-pillar-pill {
-  flex: 1 0 154px;
+  min-width: 0;
   border-radius: 10px;
   padding: 8px 10px;
   color: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
   opacity: 0;
   transform: translate3d(0, 10px, 0) scale(0.97);
   transition: opacity 0.42s cubic-bezier(0.16, 1, 0.3, 1),
     transform 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bpa-pillar-pill:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .bpa-pillar-pill.is-wired {
@@ -413,16 +558,18 @@
 }
 
 .bpa-pillar-pill strong {
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 800;
   line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
 .bpa-pillar-pill span {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   opacity: 0.92;
   line-height: 1.25;
+  overflow-wrap: break-word;
 }
 
 .bpa-pillar-pill.tone-primary {
@@ -437,47 +584,6 @@
   background: linear-gradient(135deg, var(--bpa-green) 0%, var(--bpa-green-dark) 100%);
 }
 
-/* Mobile Screen Switcher (< 980px) */
-.bpa-mobile-switcher {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-  padding: 5px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1.5px solid #cbd5e1;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
-  opacity: 0;
-  transform: translate3d(0, 8px, 0);
-  transition: opacity 0.38s ease, transform 0.38s ease;
-}
-
-.bpa-mobile-switcher.is-wired {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-}
-
-.bpa-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 9px 10px;
-  border-radius: 10px;
-  border: none;
-  background: transparent;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.bpa-switch-btn.is-active {
-  background: var(--bpa-primary);
-  color: #ffffff;
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.16);
-}
-
 /* =========================================================================
    3D. MAIN WORKSPACE BENTO GRID (Stacked on Mobile -> 3-Col Bento on Desktop)
    ========================================================================= */
@@ -487,7 +593,7 @@
   gap: 14px;
 }
 
-.bpa-mobile-hidden {
+.bpa-desktop-only-col {
   display: none;
 }
 
@@ -507,6 +613,138 @@
 .bpa-col-mobile.is-wired {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+}
+
+.bpa-col-primary.is-wired .bpa-window-frame,
+.bpa-col-primary.is-wired .bpa-phone-frame {
+  animation: bpa-border-trace 0.9s ease-out 1;
+}
+
+/* Mobile Compact Key Flows Strip (< 980px, replaces dead tab toggle) */
+.bpa-key-flows-card {
+  background: rgba(255, 255, 255, 0.97);
+  border: 1.5px solid #cbd5e1;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.985);
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bpa-key-flows-card.is-wired {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  animation: bpa-border-trace 0.85s ease-out 1;
+}
+
+.bpa-key-flows-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bpa-key-flows-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bpa-key-flows-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: #0f172a;
+}
+
+.bpa-key-flows-status {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bpa-green-soft);
+  color: var(--bpa-green-text);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.bpa-key-flows-sub {
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+}
+
+.bpa-key-flows-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bpa-key-flow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.bpa-key-flow-row.is-highlighted {
+  background: var(--bpa-primary-soft);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.bpa-key-flow-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bpa-key-flow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bpa-key-flow-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.bpa-key-flow-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  text-align: right;
+  flex-shrink: 0;
+  max-width: 48%;
+  line-height: 1.25;
+}
+
+.bpa-key-flows-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bpa-green-soft);
+  color: var(--bpa-green-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 /* Desktop Browser / App Window Frame */
@@ -1349,13 +1587,13 @@
 }
 
 /* =========================================================================
-   3F. CONNECTED BACKEND & ADMIN SYSTEM CARDS (Beat 6)
+   3F. CLEAN SCANNABLE BACKEND INCLUDED CARD (Beat 6)
    ========================================================================= */
 .bpa-v-connector {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   opacity: 0;
   transition: opacity 0.45s ease;
 }
@@ -1366,213 +1604,144 @@
 
 .bpa-v-connector-line {
   width: 2px;
-  height: 12px;
+  height: 10px;
   border-left: 2px dashed var(--bpa-primary);
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
-.bpa-v-connector-pill {
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #334155;
+.bpa-v-connector-node {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bpa-green);
+  box-shadow: 0 0 0 3px var(--bpa-green-soft);
 }
 
 .bpa-col-systems {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
-.bpa-sys-card {
-  background: #ffffff;
+.bpa-backend-card {
+  background: rgba(255, 255, 255, 0.98);
   border: 1.5px solid #cbd5e1;
-  border-left: 4px solid var(--card-accent);
-  border-radius: 13px;
-  padding: 13px 13px 12px;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 11px;
   opacity: 0;
-  transform: translate3d(0, 12px, 0) scale(0.98);
-  transition: opacity 0.44s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.44s cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translate3d(0, 12px, 0) scale(0.985);
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.bpa-sys-card.is-wired {
+.bpa-backend-card.is-wired {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+  animation: bpa-border-trace 0.85s ease-out 1;
 }
 
-.bpa-sys-card-head {
+.bpa-backend-card-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef2f6;
 }
 
-.bpa-sys-card-dot {
+.bpa-backend-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.bpa-backend-head-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
-.bpa-sys-card-title {
+.bpa-backend-card-title {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #0f172a;
+}
+
+.bpa-backend-included-pill {
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: var(--bpa-green-soft);
+  color: var(--bpa-green-text);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
   letter-spacing: 0.04em;
-  color: #0f172a;
+  flex-shrink: 0;
 }
 
-.bpa-sys-card-desc {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.42;
-  color: #475569;
-}
-
-.bpa-sys-action-btn {
-  width: 100%;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #0f172a;
-  font-size: 12px;
-  font-weight: 800;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.bpa-sys-action-btn:hover {
-  border-color: var(--card-accent);
-  background: var(--card-soft);
-}
-
-.bpa-sys-dual-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.bpa-sys-mini-tile {
-  padding: 9px 8px;
-  border-radius: 9px;
-  border: 1px solid #d5dfe9;
-  background: #f8fafc;
-  color: #0f172a;
-  font-size: 11px;
-  font-weight: 700;
+.bpa-backend-rows {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  text-align: center;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  gap: 9px;
 }
 
-.bpa-sys-mini-tile:hover {
-  border-color: var(--card-accent);
-  background: var(--card-soft);
-}
-
-.bpa-sys-mini-icon {
-  display: inline-flex;
-}
-
-.bpa-sys-gate-wrap {
+.bpa-backend-row {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  transition: opacity 0.38s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.bpa-sys-gate-row {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+.bpa-backend-row.is-wired {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
-.bpa-gate-btn {
-  padding: 8px 7px;
-  border-radius: 8px;
-  border: none;
-  font-size: 10.5px;
-  font-weight: 800;
-  line-height: 1.2;
-  color: #ffffff;
+.bpa-backend-icon-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  text-align: center;
-  transition: transform 0.14s ease, opacity 0.15s ease;
-}
-
-.bpa-gate-btn svg {
   flex-shrink: 0;
 }
 
-.bpa-gate-btn.is-approve {
-  background: #18a344;
-}
-
-.bpa-gate-btn.is-reject {
-  background: #d9413a;
-}
-
-.bpa-gate-btn.is-secondary {
-  background: #1e293b;
-}
-
-.bpa-gate-btn:active {
-  transform: scale(0.96);
-}
-
-.bpa-gate-feedback {
-  font-size: 11px;
-  font-weight: 700;
-  color: #065f46;
-  background: #ecfdf5;
-  border: 1px solid rgba(0, 196, 106, 0.3);
-  border-radius: 7px;
-  padding: 6px 8px;
-}
-
-.bpa-sys-checklist {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.bpa-backend-row-copy {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
+  min-width: 0;
 }
 
-.bpa-sys-checklist li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 11px;
-  font-weight: 700;
-  color: #1e293b;
+.bpa-backend-row-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.25;
 }
 
-.bpa-sys-check-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
+.bpa-backend-row-desc {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #475569;
+  line-height: 1.38;
 }
 
 /* Assurance Strip */
@@ -1806,6 +1975,10 @@
     padding: 9px 12px;
   }
 
+  .bpa-pillar-pill:last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+
   .bpa-chrome-right-tag {
     display: block;
   }
@@ -1825,12 +1998,6 @@
 
   .bpa-tiles-grid:not(.is-two-col) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .bpa-col-systems {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
   }
 }
 
@@ -1859,13 +2026,13 @@
     max-width: 620px;
   }
 
-  .bpa-mobile-switcher,
+  .bpa-key-flows-card,
   .bpa-v-connector {
     display: none;
   }
 
-  .bpa-mobile-hidden {
-    display: block;
+  .bpa-desktop-only-col {
+    display: flex;
   }
 
   /* True 3-Column Bento Blueprint matching Wrightsville CBT & eliMama */
@@ -1934,5 +2101,28 @@
   .bpa-stamp-box {
     width: 100%;
     text-align: center;
+  }
+}
+
+@media (max-width: 339px) {
+  .bpa-pillars-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bpa-cad-svg .bpa-cad-draw-1,
+  .bpa-cad-svg .bpa-cad-draw-2,
+  .bpa-cad-svg .bpa-cad-draw-3,
+  .bpa-cad-svg .bpa-cad-wire-flow,
+  .bpa-cad-svg .bpa-cad-node-pulse,
+  .bpa-root.is-wiring-active,
+  .bpa-header-bar.is-wired,
+  .bpa-col-primary.is-wired .bpa-window-frame,
+  .bpa-col-primary.is-wired .bpa-phone-frame,
+  .bpa-key-flows-card.is-wired,
+  .bpa-backend-card.is-wired {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
   }
 }
