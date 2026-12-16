@@ -325,6 +325,34 @@ export function FunnelHomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Silently sync pending manual bank transfers on mount so Homepage card flips to Paid as soon as Admin confirms
+  useEffect(() => {
+    const pendingTransfers = initialBoot.paidProjects.filter(
+      (proj) => proj.paymentStatus === 'proof_uploaded'
+    );
+    if (pendingTransfers.length === 0) return;
+    let active = true;
+    Promise.all(
+      pendingTransfers.map((proj) =>
+        fetchSession(proj.id)
+          .then((res) => {
+            if (!active) return;
+            if (res.session.paymentStatus === 'paid') {
+              const updated = savePaidProject(res.session);
+              setPaidProjects(updated);
+            }
+          })
+          .catch(() => {
+            // Non-fatal: keep cached pending badge offline
+          })
+      )
+    );
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     stageRef.current = stage;
     modalOpenRef.current = modalOpen;

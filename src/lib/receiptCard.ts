@@ -70,14 +70,16 @@ export function buildPaidWhatsAppReceiptText(
   const projectTitle = resolveProjectTitle(session);
   const projectTypeLabel = formatProjectTypeLabel(session.projectType);
   const statusLabel =
-    session.paymentStatus === 'paid' ? 'PAID' : 'TRANSFER RECEIPT SUBMITTED';
+    session.paymentStatus === 'paid'
+      ? 'PAID · CREDITED TO MAIN PROJECT'
+      : 'TRANSFER RECEIPT SUBMITTED';
   const leadFirstName = (config.leadEngineerName || 'Engineering').trim().split(/\s+/)[0];
   const origin = resolveReceiptOrigin();
   const kickoffUrl = `${origin}/project/${session.slug}`;
   const owner = session.ownerName?.trim() || 'Confirmed Client';
 
   const lines: string[] = [
-    `OFFICIAL PAYMENT RECEIPT - ALIAX SERVICES (CAC ${config.cacNumber})`,
+    `*OFFICIAL PAYMENT RECEIPT — ALIAX SERVICES (CAC ${config.cacNumber})*`,
     '',
     `Status: ${statusLabel}`,
     `Ref: #${session.referenceCode}`,
@@ -97,7 +99,7 @@ export function buildPaidWhatsAppReceiptText(
   lines.push(
     `Kickoff Room: ${kickoffUrl}`,
     '',
-    `Hello ${leadFirstName}, my setup deposit is complete and I am ready for my Senior Engineer to begin my clickable sample preview.`
+    `Hello ${leadFirstName}, my setup deposit is confirmed and I am ready to review my clickable sample preview with my Senior Engineer.`
   );
 
   return lines.join('\n');
@@ -398,36 +400,7 @@ export async function shareOrDownloadReceiptToWhatsApp(
   session: ProjectSessionDTO,
   config: PublicPlatformConfig
 ): Promise<'shared' | 'downloaded_and_opened'> {
-  const { blob, dataUrl, filename } = await generateReceiptPng(session, config);
-  const receiptText = buildPaidWhatsAppReceiptText(session, config);
-  const projectTitle = resolveProjectTitle(session);
-  const file = new File([blob], filename, { type: 'image/png' });
-
-  const isMobile =
-    typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent || '');
-
-  if (
-    isMobile &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function' &&
-    navigator.canShare({ files: [file] })
-  ) {
-    try {
-      await navigator.share({
-        title: `Aliax Official Receipt - ${projectTitle}`,
-        text: receiptText,
-        files: [file],
-      });
-      return 'shared';
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        return 'shared';
-      }
-    }
-  }
-
+  const { dataUrl, filename } = await generateReceiptPng(session, config);
   triggerReceiptDownload(dataUrl, filename);
   const waUrl = buildPaidWhatsAppUrl(session, config);
   if (typeof window !== 'undefined') {

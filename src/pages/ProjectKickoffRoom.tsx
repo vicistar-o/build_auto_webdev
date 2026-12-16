@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -8,17 +8,19 @@ import {
   Download,
   ExternalLink,
   FileCheck2,
+  Lock,
   MessageSquare,
   Receipt,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
 import { fetchSession, savePaidProject } from '../lib/api';
+import { triggerHaptic } from '../lib/haptics';
 import { formatMoney } from '../lib/stage4Pricing';
 import {
   buildPaidWhatsAppUrl,
   generateReceiptPng,
-  shareOrDownloadReceiptToWhatsApp,
   triggerReceiptDownload,
 } from '../lib/receiptCard';
 import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas';
@@ -40,8 +42,13 @@ export function ProjectKickoffRoom() {
     dataUrl: string;
     filename: string;
   } | null>(null);
-  const [sharingBusy, setSharingBusy] = useState(false);
-  const [shareFeedback, setShareFeedback] = useState('');
+  const [showReceiptSpotlight, setShowReceiptSpotlight] = useState(false);
+  const [downloadFeedback, setDownloadFeedback] = useState(false);
+  const [spotlightSaved, setSpotlightSaved] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [verificationNotice, setVerificationNotice] = useState('');
+  const celebratedSessionRef = useRef<string | null>(null);
+  const downloadFeedbackTimerRef = useRef<number | null>(null);
 
   useScrollDepthTracker(session?.id ?? null, 'kickoff_room');
 
@@ -104,6 +111,27 @@ export function ProjectKickoffRoom() {
         ) {
           savePaidProject(res.session);
         }
+        if (res.session.paymentStatus === 'paid') {
+          let alreadyRevealed = false;
+          try {
+            alreadyRevealed =
+              window.localStorage.getItem(`aliax_receipt_revealed_${res.session.id}`) === '1';
+          } catch {
+            alreadyRevealed = false;
+          }
+          if (!alreadyRevealed && celebratedSessionRef.current !== res.session.id) {
+            celebratedSessionRef.current = res.session.id;
+            setShowReceiptSpotlight(true);
+            triggerHaptic('celebration');
+            recordTelemetryEvent(
+              res.session.id,
+              'auto_opened_receipt_spotlight',
+              'engagement',
+              'kickoff_room',
+              { slug: res.session.slug }
+            );
+          }
+        }
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Project not found');
@@ -114,7 +142,7 @@ export function ProjectKickoffRoom() {
   }, [slug]);
 
   useEffect(() => {
-    if (!session || !config) return;
+    if (!session || !config || session.paymentStatus !== 'paid') return;
     let active = true;
     generateReceiptPng(session, config)
       .then((res) => {
@@ -128,6 +156,37 @@ export function ProjectKickoffRoom() {
       active = false;
     };
   }, [session, config]);
+
+  useEffect(() => {
+    return () => {
+      if (downloadFeedbackTimerRef.current !== null) {
+        window.clearTimeout(downloadFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showReceiptSpotlight || !session) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        try {
+          window.localStorage.setItem(`aliax_receipt_revealed_${session.id}`, '1');
+        } catch {
+          // Ignore storage restrictions
+        }
+        recordTelemetryEvent(
+          session.id,
+          'dismissed_receipt_spotlight',
+          'engagement',
+          'kickoff_room',
+          { slug: session.slug }
+        );
+        setShowReceiptSpotlight(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showReceiptSpotlight, session]);
 
   const lightCanvasStyle: React.CSSProperties = {
     minHeight: '100dvh',
@@ -184,43 +243,371 @@ export function ProjectKickoffRoom() {
   const projectTitle = session.projectTitle || session.extractedSpec.businessName || 'Your System';
   const waUrl = buildPaidWhatsAppUrl(session, config);
 
-  async function handleShareReceiptToWhatsApp() {
-    if (!session || !config || sharingBusy) return;
+  function markReceiptRevealed(sessionId: string) {
+    try {
+      window.localStorage.setItem(`aliax_receipt_revealed_${sessionId}`, '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  function handleDismissSpotlight() {
+    if (session) {
+      markReceiptRevealed(session.id);
+      recordTelemetryEvent(
+        session.id,
+        'dismissed_receipt_spotlight',
+        'engagement',
+        'kickoff_room',
+        { slug: session.slug }
+      );
+    }
+    setShowReceiptSpotlight(false);
+  }
+
+  function handleOpenSpotlight() {
+    if (!session) return;
+    triggerHaptic('cardReveal');
+    setSpotlightSaved(false);
+    setShowReceiptSpotlight(true);
     recordTelemetryEvent(
       session.id,
-      'clicked_kickoff_share_receipt_whatsapp',
+      'opened_receipt_spotlight',
       'engagement',
       'kickoff_room',
       { slug: session.slug }
     );
-    setSharingBusy(true);
-    setShareFeedback('');
-    try {
-      const outcome = await shareOrDownloadReceiptToWhatsApp(session, config);
-      if (outcome === 'downloaded_and_opened') {
-        setShareFeedback('Official Receipt PNG downloaded and WhatsApp opened.');
-      } else {
-        setShareFeedback('Receipt ready to send.');
-      }
-    } catch {
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
-    } finally {
-      setSharingBusy(false);
-    }
   }
 
-  async function handleDownloadReceipt() {
+  async function handleDownloadReceipt(
+    source: 'kickoff_card' | 'receipt_spotlight' | 'preview_card' = 'kickoff_card'
+  ) {
     if (!session || !config) return;
     recordTelemetryEvent(session.id, 'downloaded_receipt_png', 'engagement', 'kickoff_room', {
       slug: session.slug,
+      source,
     });
+    triggerHaptic('confirm');
     if (receiptPreview) {
       triggerReceiptDownload(receiptPreview.dataUrl, receiptPreview.filename);
-      return;
+    } else {
+      const generated = await generateReceiptPng(session, config);
+      setReceiptPreview({ dataUrl: generated.dataUrl, filename: generated.filename });
+      triggerReceiptDownload(generated.dataUrl, generated.filename);
     }
-    const generated = await generateReceiptPng(session, config);
-    setReceiptPreview({ dataUrl: generated.dataUrl, filename: generated.filename });
-    triggerReceiptDownload(generated.dataUrl, generated.filename);
+    if (source === 'receipt_spotlight') {
+      setSpotlightSaved(true);
+    }
+    setDownloadFeedback(true);
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+    }
+    downloadFeedbackTimerRef.current = window.setTimeout(() => {
+      setDownloadFeedback(false);
+    }, 3500);
+  }
+
+  async function handleCheckVerificationStatus() {
+    if (!slug || !session || checkingVerification) return;
+    triggerHaptic('medium');
+    setCheckingVerification(true);
+    setVerificationNotice('');
+    recordTelemetryEvent(
+      session.id,
+      'clicked_check_verification_status',
+      'engagement',
+      'kickoff_room',
+      { slug: session.slug, paymentStatus: session.paymentStatus }
+    );
+    try {
+      const res = await fetchSession(slug);
+      setSession(res.session);
+      setConfig(res.config);
+      if (res.session.paymentStatus === 'paid') {
+        savePaidProject(res.session);
+        let alreadyRevealed = false;
+        try {
+          alreadyRevealed =
+            window.localStorage.getItem(`aliax_receipt_revealed_${res.session.id}`) === '1';
+        } catch {
+          alreadyRevealed = false;
+        }
+        if (!alreadyRevealed && celebratedSessionRef.current !== res.session.id) {
+          celebratedSessionRef.current = res.session.id;
+          setShowReceiptSpotlight(true);
+          triggerHaptic('celebration');
+        }
+      } else {
+        const timeLabel = new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setVerificationNotice(
+          `Still verifying against our bank alert — check again shortly. (Checked at ${timeLabel})`
+        );
+      }
+    } catch {
+      setVerificationNotice('Unable to reach server right now. Please try again in a moment.');
+    } finally {
+      setCheckingVerification(false);
+    }
+  }
+
+  if (session.paymentStatus !== 'paid') {
+    const isProofUploaded = session.paymentStatus === 'proof_uploaded';
+    return (
+      <div style={lightCanvasStyle}>
+        <div className="main-container" style={{ paddingTop: 16, paddingBottom: 36 }}>
+          <header className="entry-topbar-pill" style={{ marginBottom: 14 }}>
+            <Link to="/" className="entry-brand-lockup" style={{ textDecoration: 'none', color: 'inherit' }}>
+              <div className="entry-logo-slot">
+                <img
+                  src="/aliax-logo.svg"
+                  alt="Aliax logo"
+                  width={30}
+                  height={30}
+                  className="entry-logo-img"
+                />
+              </div>
+              <span className="entry-wordmark">aliax</span>
+              <span className="entry-webdev-badge">
+                <span className="entry-status-dot" />
+                <span>WEBDEV</span>
+              </span>
+            </Link>
+
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 11px',
+                borderRadius: 999,
+                background: '#ecfdf5',
+                border: '1px solid rgba(5, 150, 105, 0.25)',
+                color: '#052617',
+                fontSize: 11,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <ShieldCheck size={13} color="#059669" />
+              <span>CAC {config.cacNumber}</span>
+            </span>
+          </header>
+
+          <div style={{ marginBottom: 12 }}>
+            <Link
+              id="back-to-home-link"
+              to="/"
+              onClick={() =>
+                recordTelemetryEvent(
+                  session.id,
+                  'clicked_kickoff_back_home',
+                  'navigation',
+                  'kickoff_room',
+                  { slug: session.slug, paymentStatus: session.paymentStatus }
+                )
+              }
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 13,
+                fontWeight: 700,
+                color: '#052617',
+                textDecoration: 'none',
+                padding: '7px 12px',
+                borderRadius: 999,
+                background: '#ffffff',
+                border: '1px solid rgba(5, 38, 23, 0.14)',
+              }}
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Home</span>
+            </Link>
+          </div>
+
+          <div className="kickoff-pending-card">
+            <div className="kickoff-pending-header">
+              <span className="kickoff-pending-pill">
+                <Clock size={14} />
+                <span>
+                  {isProofUploaded
+                    ? 'PENDING VERIFICATION · TRANSFER UNDER REVIEW'
+                    : 'PAYMENT PENDING · KICKOFF LOCKED'}
+                </span>
+              </span>
+              <span className="mono" style={{ fontSize: 13, fontWeight: 800, color: '#fde68a' }}>
+                Ref #{session.referenceCode}
+              </span>
+            </div>
+
+            <div style={{ padding: 20 }}>
+              <h1
+                style={{
+                  margin: '0 0 8px',
+                  fontSize: 'clamp(1.3rem, 4vw, 1.75rem)',
+                  fontWeight: 800,
+                  color: '#052617',
+                  letterSpacing: '-0.02em',
+                  lineHeight: 1.25,
+                }}
+              >
+                {isProofUploaded
+                  ? 'Transfer Proof Submitted · Verification in Progress'
+                  : `${projectTitle} · Payment Required to Unlock`}
+              </h1>
+              <p style={{ margin: 0, fontSize: 14, color: '#475569', lineHeight: 1.6 }}>
+                {isProofUploaded
+                  ? 'Our team is matching your transfer proof against our bank alert. Verification typically takes 30 minutes to 1 hour. Once confirmed, your Official Payment Receipt and Senior Engineer Kickoff Room will unlock here automatically.'
+                  : 'Complete your setup deposit to unlock your Official Payment Receipt and Senior Engineer Kickoff Room.'}
+              </p>
+
+              {isProofUploaded && (
+                <div className="kickoff-pending-checklist" aria-label="Verification progress">
+                  <div className="kickoff-pending-step">
+                    <CheckCircle2 size={16} color="#059669" style={{ flexShrink: 0 }} />
+                    <span>Project brief &amp; scope saved</span>
+                  </div>
+                  <div className="kickoff-pending-step">
+                    <CheckCircle2 size={16} color="#059669" style={{ flexShrink: 0 }} />
+                    <span>Transfer proof received ({formattedFee})</span>
+                  </div>
+                  <div className="kickoff-pending-step kickoff-pending-step--waiting">
+                    <Clock size={16} color="#d97706" style={{ flexShrink: 0 }} />
+                    <span>Bank alert confirmation in progress (30–60 mins)</span>
+                  </div>
+                  <div className="kickoff-pending-step kickoff-pending-step--locked">
+                    <Lock size={16} color="#64748b" style={{ flexShrink: 0 }} />
+                    <span>
+                      Official Receipt &amp; Senior Engineer WhatsApp unlock automatically once confirmed
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <button
+                  id="check-verification-status-btn"
+                  type="button"
+                  onClick={handleCheckVerificationStatus}
+                  disabled={checkingVerification}
+                  className="btn"
+                  style={{
+                    width: '100%',
+                    background: '#052617',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    justifyContent: 'center',
+                    padding: '12px 16px',
+                  }}
+                >
+                  <RefreshCw
+                    size={16}
+                    className={checkingVerification ? 'anim-spin' : undefined}
+                  />
+                  <span>
+                    {checkingVerification
+                      ? 'Checking Verification Status...'
+                      : 'Check Verification Status'}
+                  </span>
+                </button>
+
+                {verificationNotice && (
+                  <p
+                    id="verification-status-notice"
+                    style={{
+                      margin: 0,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: '#92400e',
+                      background: '#fef3c7',
+                      border: '1px solid rgba(217, 119, 6, 0.30)',
+                      borderRadius: 10,
+                      padding: '8px 12px',
+                    }}
+                  >
+                    {verificationNotice}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ ...lightCardStyle, marginBottom: 16 }}>
+            <h2 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 800, color: '#052617' }}>
+              Project File Summary
+            </h2>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                gap: 12,
+                fontSize: 12.5,
+              }}
+            >
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Registered Owner</span>
+                <strong style={{ color: '#052617' }}>{session.ownerName || 'Pending Owner'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Project Name</span>
+                <strong style={{ color: '#052617' }}>{projectTitle}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Delivery Line</span>
+                <strong className="mono" style={{ color: '#052617' }}>
+                  {session.notifDisplay || session.notifContact || 'Saved'}
+                </strong>
+              </div>
+              {session.budgetRange && (
+                <div>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Project Budget</span>
+                  <strong style={{ color: '#052617' }}>{session.budgetRange}</strong>
+                </div>
+              )}
+              {session.launchTimeline && (
+                <div>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Launch Timeline</span>
+                  <strong style={{ color: '#052617' }}>{session.launchTimeline}</strong>
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                marginTop: 16,
+                paddingTop: 14,
+                borderTop: '1px solid rgba(15, 23, 42, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+              }}
+            >
+              <span style={{ fontSize: 12, color: '#64748b' }}>
+                You can safely close this page — return anytime from the homepage to check your status.
+              </span>
+              <Link
+                to="/"
+                className="btn btn-outline"
+                style={{
+                  background: '#ffffff',
+                  color: '#052617',
+                  borderColor: 'rgba(5, 38, 23, 0.18)',
+                  fontWeight: 700,
+                }}
+              >
+                <ArrowLeft size={14} />
+                <span>Back to Home</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -305,6 +692,28 @@ export function ProjectKickoffRoom() {
             <ArrowLeft size={14} />
             <span>Back to Home / New Project</span>
           </Link>
+
+          <button
+            id="view-official-receipt-btn"
+            type="button"
+            onClick={handleOpenSpotlight}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 13,
+              fontWeight: 700,
+              color: '#052617',
+              padding: '7px 13px',
+              borderRadius: 999,
+              background: '#ecfdf5',
+              border: '1px solid rgba(5, 150, 105, 0.30)',
+              cursor: 'pointer',
+            }}
+          >
+            <Receipt size={14} color="#059669" />
+            <span>View Official Receipt</span>
+          </button>
         </div>
 
         {/* Primary Light Studio Kickoff Card with #052617 Forest Header Accent */}
@@ -383,11 +792,21 @@ export function ProjectKickoffRoom() {
               }}
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <button
-                  id="share-receipt-whatsapp-btn"
-                  type="button"
-                  onClick={handleShareReceiptToWhatsApp}
-                  disabled={sharingBusy}
+                <a
+                  id="priority-whatsapp-btn"
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    triggerHaptic('heavy');
+                    recordTelemetryEvent(
+                      session.id,
+                      'clicked_kickoff_direct_whatsapp',
+                      'engagement',
+                      'kickoff_room',
+                      { slug: session.slug, source: 'kickoff_card' }
+                    );
+                  }}
                   className="btn"
                   style={{
                     width: '100%',
@@ -396,70 +815,41 @@ export function ProjectKickoffRoom() {
                     fontWeight: 800,
                     boxShadow: '0 8px 20px rgba(0, 196, 106, 0.24)',
                     justifyContent: 'center',
+                    textDecoration: 'none',
                   }}
                 >
                   <MessageSquare size={18} />
-                  <span>
-                    {sharingBusy
-                      ? 'Preparing Official Receipt...'
-                      : 'Send Receipt & Message Engineer on WhatsApp'}
-                  </span>
+                  <span>Message Senior Engineer on WhatsApp</span>
                   <ArrowRight size={17} />
+                </a>
+
+                <button
+                  id="download-receipt-png-btn"
+                  type="button"
+                  onClick={() => handleDownloadReceipt('kickoff_card')}
+                  className="btn btn-outline"
+                  style={{
+                    width: '100%',
+                    background: '#ffffff',
+                    color: downloadFeedback ? '#047857' : '#052617',
+                    borderColor: downloadFeedback
+                      ? 'rgba(5, 150, 105, 0.45)'
+                      : 'rgba(5, 38, 23, 0.18)',
+                    fontWeight: 700,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Download size={16} />
+                  <span>
+                    {downloadFeedback
+                      ? 'Official Receipt Saved ✓'
+                      : 'Download Official Receipt (PNG)'}
+                  </span>
                 </button>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <a
-                    id="priority-whatsapp-btn"
-                    href={waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() =>
-                      recordTelemetryEvent(
-                        session.id,
-                        'clicked_kickoff_direct_whatsapp',
-                        'engagement',
-                        'kickoff_room',
-                        { slug: session.slug }
-                      )
-                    }
-                    className="btn btn-outline"
-                    style={{
-                      flex: '1 1 200px',
-                      background: '#ffffff',
-                      color: '#052617',
-                      borderColor: 'rgba(5, 38, 23, 0.18)',
-                      fontWeight: 700,
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <MessageSquare size={16} />
-                    <span>Open WhatsApp Chat Directly</span>
-                  </a>
-
-                  <button
-                    id="download-receipt-png-btn"
-                    type="button"
-                    onClick={handleDownloadReceipt}
-                    className="btn btn-outline"
-                    style={{
-                      flex: '1 1 200px',
-                      background: '#ffffff',
-                      color: '#052617',
-                      borderColor: 'rgba(5, 38, 23, 0.18)',
-                      fontWeight: 700,
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Download size={16} />
-                    <span>Download Official Receipt (PNG)</span>
-                  </button>
-                </div>
-
-                {shareFeedback && (
-                  <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#047857' }}>
-                    {shareFeedback}
-                  </p>
-                )}
+                <p style={{ margin: 0, fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
+                  Your receipt details &amp; reference code are pre-filled in WhatsApp. Save the PNG copy for your records.
+                </p>
               </div>
             </div>
 
@@ -579,7 +969,7 @@ export function ProjectKickoffRoom() {
               </div>
               <button
                 type="button"
-                onClick={handleDownloadReceipt}
+                onClick={() => handleDownloadReceipt('preview_card')}
                 className="btn btn-outline"
                 style={{
                   padding: '6px 12px',
@@ -590,7 +980,7 @@ export function ProjectKickoffRoom() {
                 }}
               >
                 <Download size={14} />
-                <span>Save PNG</span>
+                <span>{downloadFeedback ? 'Saved ✓' : 'Save PNG'}</span>
               </button>
             </div>
             <div
@@ -754,6 +1144,167 @@ export function ProjectKickoffRoom() {
           </div>
         )}
       </div>
+
+      {/* Cinematic Official Receipt Spotlight Overlay */}
+      {showReceiptSpotlight && (
+        <div
+          id="official-receipt-spotlight"
+          className="receipt-spotlight-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-spotlight-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              handleDismissSpotlight();
+            }
+          }}
+        >
+          <div className="receipt-spotlight-sheet">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span className="receipt-spotlight-badge">
+                <CheckCircle2 size={13} />
+                <span>
+                  {session.paymentStatus === 'paid'
+                    ? 'Payment Confirmed'
+                    : 'Receipt Submitted'}
+                </span>
+              </span>
+              <span className="mono" style={{ fontSize: 12, fontWeight: 800, color: '#059669' }}>
+                Ref #{session.referenceCode}
+              </span>
+            </div>
+
+            <div>
+              <h2
+                id="receipt-spotlight-title"
+                style={{
+                  margin: 0,
+                  fontSize: 17,
+                  fontWeight: 800,
+                  color: '#052617',
+                  letterSpacing: '-0.02em',
+                  lineHeight: 1.25,
+                }}
+              >
+                {projectTitle} · {formattedFee} Official Receipt
+              </h2>
+            </div>
+
+            <div className="receipt-spotlight-frame">
+              {receiptPreview ? (
+                <img
+                  src={receiptPreview.dataUrl}
+                  alt={`Official Payment Receipt for ${projectTitle}`}
+                  style={{
+                    width: '100%',
+                    maxHeight: '46dvh',
+                    objectFit: 'contain',
+                    borderRadius: 10,
+                    display: 'block',
+                  }}
+                />
+              ) : (
+                <div
+                  className="receipt-spotlight-skeleton"
+                  aria-label="Preparing your official receipt"
+                />
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <a
+                id="spotlight-whatsapp-btn"
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  triggerHaptic('heavy');
+                  markReceiptRevealed(session.id);
+                  recordTelemetryEvent(
+                    session.id,
+                    'clicked_kickoff_direct_whatsapp',
+                    'engagement',
+                    'kickoff_room',
+                    { slug: session.slug, source: 'receipt_spotlight' }
+                  );
+                }}
+                className="btn"
+                style={{
+                  width: '100%',
+                  background: '#00c46a',
+                  color: '#052617',
+                  fontWeight: 800,
+                  boxShadow: '0 8px 20px rgba(0, 196, 106, 0.24)',
+                  justifyContent: 'center',
+                  textDecoration: 'none',
+                  padding: '11px 16px',
+                }}
+              >
+                <MessageSquare size={17} />
+                <span>Message Senior Engineer on WhatsApp</span>
+                <ArrowRight size={16} />
+              </a>
+
+              <button
+                id="spotlight-download-receipt-btn"
+                type="button"
+                onClick={() => handleDownloadReceipt('receipt_spotlight')}
+                className="btn btn-outline"
+                style={{
+                  width: '100%',
+                  background: '#ffffff',
+                  color: spotlightSaved ? '#047857' : '#052617',
+                  borderColor: spotlightSaved
+                    ? 'rgba(5, 150, 105, 0.45)'
+                    : 'rgba(5, 38, 23, 0.18)',
+                  fontWeight: 700,
+                  justifyContent: 'center',
+                  padding: '10px 14px',
+                }}
+              >
+                <Download size={16} />
+                <span>
+                  {spotlightSaved
+                    ? 'Receipt Saved to Device ✓'
+                    : 'Download Official Receipt (PNG)'}
+                </span>
+              </button>
+
+              <button
+                id="dismiss-receipt-spotlight-btn"
+                type="button"
+                onClick={handleDismissSpotlight}
+                style={{
+                  width: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#052617',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  padding: '8px 12px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <span>Continue to Project Room</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

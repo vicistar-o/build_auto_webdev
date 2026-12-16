@@ -260,14 +260,20 @@ export function PresetEntryStage({
 
       {/* SECTION 1: Hero + Authority Seal + Typewriter Headline + 3 Selection Cards */}
       <section className="entry-hero-fold">
-        {primaryPaid && (
-          <div className="entry-paid-card anim-step-panel" role="region" aria-label="Active paid project">
+        {primaryPaid && (() => {
+          const isPendingVerification = primaryPaid.paymentStatus === 'proof_uploaded';
+          return (
+          <div
+            className={`entry-paid-card anim-step-panel${isPendingVerification ? ' entry-paid-card--pending' : ''}`}
+            role="region"
+            aria-label={isPendingVerification ? 'Pending verification project' : 'Active paid project'}
+          >
             <div className="entry-paid-header">
               <div className="entry-paid-status">
                 <span className="entry-paid-dot" aria-hidden="true" />
                 <span>
-                  {primaryPaid.paymentStatus === 'proof_uploaded'
-                    ? 'RECEIPT RECEIVED · VERIFYING'
+                  {isPendingVerification
+                    ? 'PENDING VERIFICATION'
                     : 'PAID · ACTIVE PROJECT'}
                 </span>
               </div>
@@ -281,12 +287,16 @@ export function PresetEntryStage({
                     {primaryPaid.projectTitle || getFriendlyProjectType(primaryPaid.projectType)}
                   </div>
                   <div className="entry-paid-subtitle">
-                    {primaryPaid.stage1Published
-                      ? 'Sample preview ready to view'
-                      : 'Senior Engineer assigned · Sample preview in progress'}
+                    {isPendingVerification
+                      ? 'Transfer under review · Usually confirmed within 30–60 mins'
+                      : primaryPaid.stage1Published
+                        ? 'Sample preview ready to view'
+                        : 'Senior Engineer assigned · Sample preview in progress'}
                   </div>
                 </div>
-                <span className="entry-paid-amount-pill">{primaryPaidAmountText} paid</span>
+                <span className="entry-paid-amount-pill">
+                  {primaryPaidAmountText} {isPendingVerification ? '· pending' : 'paid'}
+                </span>
               </div>
 
               <div className="entry-paid-actions">
@@ -299,30 +309,37 @@ export function PresetEntryStage({
                     recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_inspect', 'engagement', 'entry', {
                       slug: primaryPaid.slug,
                       ref: primaryPaid.referenceCode,
+                      paymentStatus: primaryPaid.paymentStatus,
                     });
                   }}
                 >
-                  <span>Inspect Project &amp; Receipt</span>
+                  <span>
+                    {isPendingVerification
+                      ? 'Check Verification Status'
+                      : 'Inspect Project & Receipt'}
+                  </span>
                   <ArrowRight size={15} strokeWidth={2.4} />
                 </Link>
 
-                <a
-                  id="whatsapp-paid-engineer-btn"
-                  href={buildPaidWhatsAppLink(primaryPaid, config)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="entry-paid-wa-btn"
-                  onClick={() => {
-                    triggerHaptic('medium');
-                    recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_whatsapp', 'engagement', 'entry', {
-                      slug: primaryPaid.slug,
-                      ref: primaryPaid.referenceCode,
-                    });
-                  }}
-                >
-                  <MessageCircle size={15} strokeWidth={2.2} />
-                  <span>WhatsApp Engineer</span>
-                </a>
+                {primaryPaid.paymentStatus === 'paid' && (
+                  <a
+                    id="whatsapp-paid-engineer-btn"
+                    href={buildPaidWhatsAppLink(primaryPaid, config)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="entry-paid-wa-btn"
+                    onClick={() => {
+                      triggerHaptic('medium');
+                      recordTelemetryEvent(primaryPaid.id, 'clicked_paid_card_whatsapp', 'engagement', 'entry', {
+                        slug: primaryPaid.slug,
+                        ref: primaryPaid.referenceCode,
+                      });
+                    }}
+                  >
+                    <MessageCircle size={15} strokeWidth={2.2} />
+                    <span>WhatsApp Engineer</span>
+                  </a>
+                )}
               </div>
 
               {extraPaid.length > 0 && (
@@ -341,7 +358,8 @@ export function PresetEntryStage({
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {savedStep4 && (
           <div className="entry-resume-pill">

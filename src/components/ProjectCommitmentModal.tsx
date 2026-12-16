@@ -2605,7 +2605,7 @@ function ProjectCommitmentModalInner({
                             ) : (
                               <>
                                 <Upload size={16} />
-                                <span>Submit Receipt &amp; Open Kickoff Room</span>
+                                <span>Submit Transfer Proof</span>
                               </>
                             )}
                           </button>

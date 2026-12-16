@@ -3654,6 +3654,45 @@ html[data-korapay-open='true'] .commitment-portal {
   overflow: hidden;
 }
 
+.entry-paid-card--pending {
+  border-color: #d97706;
+  box-shadow: 0 12px 30px rgba(180, 83, 9, 0.10);
+}
+
+.entry-paid-card--pending .entry-paid-header {
+  background: linear-gradient(135deg, #451a03 0%, #78350f 100%);
+}
+
+.entry-paid-card--pending .entry-paid-status {
+  color: #fde68a;
+}
+
+.entry-paid-card--pending .entry-paid-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28);
+}
+
+.entry-paid-card--pending .entry-paid-amount-pill {
+  background: #fef3c7;
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #92400e;
+}
+
+.entry-paid-card--pending .entry-paid-actions {
+  grid-template-columns: 1fr;
+}
+
+.entry-paid-card--pending .entry-paid-primary-btn {
+  background: #f59e0b;
+  color: #451a03;
+  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.22);
+}
+
+.entry-paid-card--pending .entry-paid-primary-btn:hover {
+  background: #d97706;
+  color: #ffffff;
+}
+
 .entry-paid-header {
   display: flex;
   align-items: center;
@@ -4541,4 +4580,228 @@ html[data-korapay-open='true'] .commitment-portal {
 
 .forensic-chat-msg.assistant {
   border-left: 3px solid #059669;
+}
+
+/* =========================================================
+   Post-Payment Official Receipt Spotlight (Aliax Light Studio)
+   ========================================================= */
+@keyframes receiptSpotlightBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes receiptSpotlightCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes receiptBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes receiptCardShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes receiptSkeletonPulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.receipt-spotlight-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(5, 38, 23, 0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  animation: receiptSpotlightBackdropIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.receipt-spotlight-sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100dvh - 24px);
+  background: #ffffff;
+  border-radius: 22px;
+  border: 1px solid rgba(5, 38, 23, 0.14);
+  box-shadow: 0 24px 60px rgba(5, 38, 23, 0.24), 0 4px 16px rgba(5, 38, 23, 0.08);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  animation: receiptSpotlightCardIn 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.receipt-spotlight-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #052617;
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  animation: receiptBadgePop 480ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.receipt-spotlight-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #f4faf6;
+  border: 1px solid rgba(5, 38, 23, 0.10);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+}
+
+.receipt-spotlight-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+  animation: receiptCardShimmer 1.35s ease-out 280ms 1 both;
+}
+
+.receipt-spotlight-skeleton {
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 960 / 1160;
+  max-height: 46dvh;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 50%, #ecfdf5 100%);
+  border: 1px solid rgba(5, 150, 105, 0.20);
+  animation: receiptSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .receipt-spotlight-backdrop,
+  .receipt-spotlight-sheet,
+  .receipt-spotlight-badge,
+  .receipt-spotlight-frame::after,
+  .receipt-spotlight-skeleton {
+    animation: none !important;
+  }
+}
+
+/* =========================================================
+   Kickoff Room: Pending Verification Gate (proof_uploaded)
+   ========================================================= */
+.kickoff-pending-card {
+  background: #ffffff;
+  border-radius: 18px;
+  border: 1.5px solid rgba(217, 119, 6, 0.35);
+  box-shadow: 0 10px 28px rgba(180, 83, 9, 0.08);
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.kickoff-pending-header {
+  background: linear-gradient(135deg, #451a03 0%, #78350f 100%);
+  color: #ffffff;
+  padding: 14px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kickoff-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.kickoff-pending-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #fffbeb;
+  border: 1px solid rgba(217, 119, 6, 0.24);
+}
+
+.kickoff-pending-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #052617;
+}
+
+.kickoff-pending-step--waiting {
+  color: #92400e;
+  font-weight: 700;
+}
+
+.kickoff-pending-step--locked {
+  color: #64748b;
 }
