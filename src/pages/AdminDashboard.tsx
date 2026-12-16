@@ -520,8 +520,8 @@ export function AdminDashboard() {
         text_gate_enabled: Boolean(Number(configState.text_gate_enabled)),
         admin_whatsapp: String(configState.admin_whatsapp || '2347081912104'),
         lead_engineer_name: String(configState.lead_engineer_name || 'Victor Ogazie'),
-        scoping_model: String(configState.scoping_model || 'google/gemini-2.5-flash-lite'),
-        preview_model: String(configState.preview_model || 'google/gemini-2.5-flash-lite'),
+        scoping_model: String(configState.scoping_model || 'openai/gpt-oss-20b'),
+        preview_model: String(configState.preview_model || 'openai/gpt-oss-20b'),
         ai_mode: configState.ai_mode === 'instant_only' ? 'instant_only' : 'hybrid',
         reasoning_effort: String(configState.reasoning_effort || 'medium'),
         korapay_public_key: String(configState.korapay_public_key || ''),
@@ -1633,20 +1633,27 @@ export function AdminDashboard() {
                 <div>
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Scoping AI Model (OpenRouter)</label>
                   <input
+                    list="openrouter-model-presets"
                     className="admin-input mono"
-                    value={configState.scoping_model ?? 'google/gemini-2.5-flash-lite'}
-                    placeholder="google/gemini-2.5-flash-lite"
+                    value={configState.scoping_model ?? 'openai/gpt-oss-20b'}
+                    placeholder="openai/gpt-oss-20b"
                     onChange={(e) => setConfigState((p) => ({ ...p, scoping_model: e.target.value }))}
                   />
                 </div>
                 <div>
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Preview / Blueprint Model</label>
                   <input
+                    list="openrouter-model-presets"
                     className="admin-input mono"
-                    value={configState.preview_model ?? 'google/gemini-2.5-flash-lite'}
-                    placeholder="google/gemini-2.5-flash-lite"
+                    value={configState.preview_model ?? 'openai/gpt-oss-20b'}
+                    placeholder="openai/gpt-oss-20b"
                     onChange={(e) => setConfigState((p) => ({ ...p, preview_model: e.target.value }))}
                   />
+                  <datalist id="openrouter-model-presets">
+                    <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Recommended Default)</option>
+                    <option value="google/gemini-2.5-flash-lite">google/gemini-2.5-flash-lite</option>
+                    <option value="google/gemini-3.8-flash">google/gemini-3.8-flash</option>
+                  </datalist>
                 </div>
                 <div>
                   <label className="field-label" style={{ display: 'block', marginBottom: 4 }}>Scoping &amp; Blueprint Engine Mode</label>

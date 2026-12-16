@@ -114,6 +114,19 @@ async function callOpenRouterChat(
   } else if (reasoningEffort && ['low', 'medium', 'high'].includes(reasoningEffort)) {
     body.reasoning = { effort: reasoningEffort };
   }
+
+  if (/gpt-oss/i.test(model)) {
+    const resolvedEffort =
+      reasoningEffort && ['low', 'medium', 'high'].includes(reasoningEffort) ? reasoningEffort : 'low';
+    body.reasoning = { effort: resolvedEffort, exclude: true };
+    body.provider = {
+      only: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
+      order: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
+      require_parameters: useJsonFormat,
+      allow_fallbacks: true,
+    };
+  }
+
   if (useJsonFormat) {
     body.response_format = { type: 'json_object' };
   }
@@ -198,9 +211,9 @@ function normalizeHighStatusBubble(raw: string): string {
 }
 
 function resolveReasoningForModel(model: string, preferred: 'off' | 'low' | 'medium' | 'high'): string {
-  // Gemini 3.8 Flash rejects reasoning.enabled=false on OpenRouter; lowest allowed is 'low'.
+  // Gemini 3.8 Flash and gpt-oss models reject reasoning.enabled=false on OpenRouter; lowest allowed is 'low'.
   // Gemini 2.5 Flash Lite & 3.1 Flash Lite support reasoning.enabled=false (0 reasoning tokens!).
-  if (preferred === 'off' && /gemini-3\.[678]-flash/i.test(model)) {
+  if (preferred === 'off' && (/gemini-3\.[678]-flash/i.test(model) || /gpt-oss/i.test(model))) {
     return 'low';
   }
   return preferred;
@@ -449,16 +462,17 @@ export async function runScopingTurn(params: {
     { role: 'user', content: compactUserTurn },
   ];
 
-  const model = config.scoping_model || 'google/gemini-2.5-flash-lite';
+  const model = config.scoping_model || 'openai/gpt-oss-20b';
   const reasoning = resolveReasoningForModel(model, 'off');
+  const scopingMaxTokens = /gpt-oss/i.test(model) ? 650 : 420;
 
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, 420, true, 8500);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, true, 8500);
     } catch (firstErr) {
       if (isAbortOrHardFailure(firstErr)) throw firstErr;
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, 420, false, 6500);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, false, 6500);
     }
 
     const parsed = safeJsonParseObject<{
@@ -1453,8 +1467,9 @@ export async function generateFrontPreview(params: {
   const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|city=${signals.city || market.label}|payment=${signals.paymentPref}
 idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${updateLines}`;
 
-  const model = config.preview_model || 'google/gemini-2.5-flash-lite';
+  const model = config.preview_model || 'openai/gpt-oss-20b';
   const reasoning = resolveReasoningForModel(model, 'off');
+  const blueprintMaxTokens = /gpt-oss/i.test(model) ? 1200 : 900;
 
   try {
     let raw = '';
@@ -1467,7 +1482,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
           { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
           { role: 'user', content: compactUserPrompt },
         ],
-        900,
+        blueprintMaxTokens,
         true,
         11000
       );
@@ -1481,7 +1496,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
           { role: 'system', content: LEAN_BLUEPRINT_SYSTEM },
           { role: 'user', content: compactUserPrompt },
         ],
-        900,
+        blueprintMaxTokens,
         false,
         8500
       );
@@ -1575,7 +1590,7 @@ Client Chat Transcript:
 ${transcript}`;
 
   const model =
-    config.preview_model && !/flash-lite/i.test(config.preview_model)
+    config.preview_model && !/flash-lite|gpt-oss/i.test(config.preview_model)
       ? config.preview_model
       : 'google/gemini-3.8-flash';
   const effort = config.reasoning_effort || 'medium';

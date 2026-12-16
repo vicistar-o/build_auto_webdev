@@ -2083,4 +2083,60 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(d5.session.readinessPercent).toBe(100);
     expect(d5.session.extractedSpec.businessName).toBe('Stride Lagos');
   });
+
+  it('sends enterprise provider pinning and reasoning.exclude for openai/gpt-oss-20b scoping calls', async () => {
+    await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({
+        scoping_model: 'openai/gpt-oss-20b',
+        ai_mode: 'hybrid',
+      }),
+    });
+
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Logistics' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let capturedBody: Record<string, unknown> | null = null;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+        capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return mockOpenRouterScopingJson({
+          r: ['What delivery zones should this app cover?'],
+          q: ['Lagos only', 'Nationwide', 'Same-day express'],
+          p: 45,
+          ok: false,
+          n: '',
+          s: 'Logistics mobile app for managing deliveries.',
+          m: ['Dispatch Tracker', 'Rider App', 'Delivery Alerts'],
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const res = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'I want a dispatch rider app in Lagos' }),
+    });
+    expect(res.status).toBe(200);
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody!.model).toBe('openai/gpt-oss-20b');
+    expect(capturedBody!.max_tokens).toBe(650);
+    expect(capturedBody!.reasoning).toEqual({ effort: 'low', exclude: true });
+    expect(capturedBody!.provider).toEqual({
+      only: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
+      order: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
+      require_parameters: true,
+      allow_fallbacks: true,
+    });
+  });
 });
