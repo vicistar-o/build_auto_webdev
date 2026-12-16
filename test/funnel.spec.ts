@@ -2139,4 +2139,266 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       allow_fallbacks: true,
     });
   });
+
+  it('holds progress at 25% on stalling phrases ("Let me think", "Ok I\'m thinking", "I\'m still thinking") and enforces strict 4-pillar progression', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let callCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) {
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }
+      callCount += 1;
+      if (callCount === 1) {
+        // Even if model mistakenly tries to mark idea=true or invent a name, server stalling guard must block it!
+        return mockOpenRouterScopingJson({
+          r: ['Take your time.', 'Whenever you are ready, tell me what this website should do.'],
+          q: ['Sell products online', 'Take bookings', 'Share info & services'],
+          c: { idea: true, actions: false, access: false, name: false },
+          n: 'Think Hub',
+          s: '',
+          m: [],
+        });
+      }
+      if (callCount === 2) {
+        // Even if model tries to jump straight to payments on "Ok I'm thinking", server must override to Pillar 1!
+        return mockOpenRouterScopingJson({
+          r: ['Will people pay inside it, send bank transfers, or is no payment needed?'],
+          q: ['Pay online', 'Bank transfer', 'No payment needed'],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: 'Think Hub',
+          s: 'Generic website',
+          m: ['User login', 'Content browsing'],
+        });
+      }
+      if (callCount === 3) {
+        return mockOpenRouterScopingJson({
+          r: ['No rush at all. Tell me in plain words what you want this website to help people do.'],
+          q: ['Sell products online', 'Take bookings', 'Share info & services'],
+          c: { idea: false, actions: false, access: false, name: false },
+          n: '',
+          s: '',
+          m: [],
+        });
+      }
+      if (callCount === 4) {
+        return mockOpenRouterScopingJson({
+          r: [
+            'A Lagos laundry pickup website makes booking and rider tracking simple.',
+            'What main things should customers or staff do inside it each day?',
+          ],
+          q: ['Schedule pickup & wash type', 'Track rider status', 'Manage orders & drivers'],
+          c: { idea: true, actions: false, access: false, name: false },
+          n: '',
+          s: 'Website for Lagos customers to book home laundry pickup and track delivery.',
+          m: ['Pickup Scheduling', 'Delivery Tracking'],
+        });
+      }
+      if (callCount === 5) {
+        return mockOpenRouterScopingJson({
+          r: ['Will people pay inside it, send bank transfers, or is no payment needed?'],
+          q: ['Pay online', 'Bank transfer', 'No payment needed'],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: '',
+          s: 'Lagos laundry pickup website with wash type selection and rider status tracking.',
+          m: ['Pickup Scheduling', 'Wash & Fold Selector', 'Rider Status Tracker'],
+        });
+      }
+      if (callCount === 6) {
+        return mockOpenRouterScopingJson({
+          r: ['What name should appear on this website?'],
+          q: ["I don't have a name yet"],
+          c: { idea: true, actions: true, access: true, name: false },
+          n: '',
+          s: 'Lagos laundry pickup website with wash type selection, rider tracking, and free booking.',
+          m: ['Pickup Scheduling', 'Wash & Fold Selector', 'Rider Status Tracker'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: [
+          "We'll use FreshFold Lagos as a working name for now, and you can change it anytime.",
+          'Open your preview below to see how it comes together.',
+        ],
+        q: [],
+        c: { idea: true, actions: true, access: true, name: true },
+        n: 'FreshFold Lagos',
+        s: 'FreshFold Lagos laundry pickup website with wash type selection and rider tracking.',
+        m: ['Pickup Scheduling', 'Wash & Fold Selector', 'Rider Status Tracker'],
+      });
+    });
+
+    // Turn 1: "Let me think" -> MUST stay at 25%, idea=false, businessName=""
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Let me think' }),
+    });
+    const d1 = (await t1.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: ExtractedSpec;
+      };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(d1.session.readinessPercent).toBe(25);
+    expect(d1.session.isReadyForPreview).toBe(false);
+    expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
+    expect(d1.session.extractedSpec.businessName).toBe('');
+    expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer|what name/i);
+
+    // Turn 2: "Ok I'm thinking" -> MUST stay at 25%, MUST NOT jump to payments!
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "Ok I'm thinking" }),
+    });
+    const d2 = (await t2.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: ExtractedSpec;
+      };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(d2.session.readinessPercent).toBe(25);
+    expect(d2.session.isReadyForPreview).toBe(false);
+    expect(d2.session.extractedSpec.scopingPillars?.idea).toBe(false);
+    expect(d2.session.extractedSpec.businessName).toBe('');
+    expect(d2.messages[d2.messages.length - 1].content).not.toMatch(/pay inside|bank transfer|what name/i);
+
+    // Turn 3: "I'm still thinking" -> MUST STILL stay at 25%
+    const t3 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I'm still thinking" }),
+    });
+    const d3 = (await t3.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: ExtractedSpec;
+      };
+    };
+    expect(d3.session.readinessPercent).toBe(25);
+    expect(d3.session.isReadyForPreview).toBe(false);
+    expect(d3.session.extractedSpec.scopingPillars?.idea).toBe(false);
+
+    // Turn 4: Real idea -> advances to 48% (idea=true, actions=false)
+    const t4 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'I want a website where Lagos customers can book home laundry pickup and track delivery',
+      }),
+    });
+    const d4 = (await t4.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+    };
+    expect(d4.session.readinessPercent).toBe(48);
+    expect(d4.session.isReadyForPreview).toBe(false);
+    expect(d4.session.extractedSpec.scopingPillars).toEqual({
+      idea: true,
+      actions: false,
+      access: false,
+      name: false,
+    });
+
+    // Turn 5: Main actions -> advances to 70%
+    const t5 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'Customers pick a pickup date, choose wash & fold or ironing, and track rider status',
+      }),
+    });
+    const d5 = (await t5.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+    };
+    expect(d5.session.readinessPercent).toBe(70);
+    expect(d5.session.isReadyForPreview).toBe(false);
+    expect(d5.session.extractedSpec.scopingPillars).toEqual({
+      idea: true,
+      actions: true,
+      access: false,
+      name: false,
+    });
+
+    // Turn 6: Access/payment -> advances to 88%
+    const t6 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'No payment needed' }),
+    });
+    const d6 = (await t6.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+    };
+    expect(d6.session.readinessPercent).toBe(88);
+    expect(d6.session.isReadyForPreview).toBe(false);
+    expect(d6.session.extractedSpec.scopingPillars).toEqual({
+      idea: true,
+      actions: true,
+      access: true,
+      name: false,
+    });
+
+    // Turn 7: "I don't have a name yet" -> 100% ready with FreshFold Lagos
+    const t7 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: "I don't have a name yet" }),
+    });
+    const d7 = (await t7.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+    };
+    expect(d7.session.readinessPercent).toBe(100);
+    expect(d7.session.isReadyForPreview).toBe(true);
+    expect(d7.session.extractedSpec.businessName).toBe('FreshFold Lagos');
+    expect(d7.session.extractedSpec.scopingPillars).toEqual({
+      idea: true,
+      actions: true,
+      access: true,
+      name: true,
+    });
+  });
+
+  it('keeps instant fallback engine at 25% on stalling inputs without jumping to payments', async () => {
+    await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-passcode': 'aliax-admin-2026',
+      },
+      body: JSON.stringify({ ai_mode: 'instant_only' }),
+    });
+
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    const r1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Let me think' }),
+    });
+    const d1 = (await r1.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+      messages: Array<{ content: string; suggestedReplies: string[] }>;
+    };
+    expect(d1.session.readinessPercent).toBe(25);
+    expect(d1.session.isReadyForPreview).toBe(false);
+    expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
+    expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer/i);
+    expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+  });
 });

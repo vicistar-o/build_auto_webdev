@@ -1814,6 +1814,58 @@ export function runInstantScopingTurn(params: {
   ).length;
   const userTurnNumber = substantivePriorTurns + 1;
 
+  const prevPillars = prevSpec.scopingPillars || {
+    idea: Boolean(prevSpec.coreSummary && prevSpec.coreSummary.trim().length > 10),
+    actions: false,
+    access: false,
+    name: Boolean(prevSpec.businessName),
+  };
+  const stallingCleaned = userMessage
+    .toLowerCase()
+    .replace(/['’]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isStallingInput =
+    /^(?:let me think|i m thinking|im thinking|ok i m thinking|okay i m thinking|i m still thinking|im still thinking|still thinking|thinking|hold on|wait|wait a sec|one sec|give me a minute|give me a moment|not sure|i don t know|idk|i dont know|no idea|hmm|uhh|nothing yet|ok|okay|yes|no|test|hello|hi|hey)$/.test(
+      stallingCleaned
+    );
+
+  if (isStallingInput && !prevPillars.idea) {
+    const productLabel =
+      projectType === 'mobile_app'
+        ? 'mobile app'
+        : projectType === 'website'
+        ? 'website'
+        : 'website and app';
+    const calmReplies = [
+      'Take your time.',
+      `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
+    ];
+    return {
+      reply: calmReplies.join('\n\n'),
+      replies: calmReplies,
+      suggestedReplies:
+        projectType === 'website'
+          ? ['Sell products online', 'Take bookings', 'Share info & services']
+          : ['Sell products online', 'Take bookings', 'Track orders or records'],
+      readinessPercent: 25,
+      isReadyForPreview: false,
+      extractedSpec: {
+        ...prevSpec,
+        businessName: '',
+        projectTitle:
+          projectType === 'mobile_app'
+            ? 'Custom Mobile App'
+            : projectType === 'website'
+            ? 'Custom Website'
+            : 'Website & Mobile App',
+        scopingPillars: { idea: false, actions: false, access: false, name: false },
+      },
+      usedFallback: true,
+    };
+  }
+
   const signals = extractClientSignals(history, userMessage, prevSpec, projectType);
   const market = resolveTargetMarket(visitorCountry, [
     ...history,
@@ -1934,6 +1986,12 @@ export function runInstantScopingTurn(params: {
     keyModules: mergedModules.length > 0 ? mergedModules : meta.defaultModules,
     scopeAssuranceBadge: prevSpec.scopeAssuranceBadge || meta.scopeAssurance,
     nigerianOperationalNotes: Array.from(new Set(notes)).slice(0, 3),
+    scopingPillars: {
+      idea: true,
+      actions: true,
+      access: signals.paymentPref !== 'unknown',
+      name: Boolean(signals.brandName || prevSpec.businessName),
+    },
   };
 
   // When finalizing a live AI naming prompt, never loop backwards to ask devices/market/payments.
@@ -2002,7 +2060,10 @@ export function runInstantScopingTurn(params: {
       suggestedReplies: [],
       readinessPercent: 32,
       isReadyForPreview: false,
-      extractedSpec,
+      extractedSpec: {
+        ...extractedSpec,
+        scopingPillars: { idea: false, actions: false, access: false, name: false },
+      },
       usedFallback: true,
     };
   }

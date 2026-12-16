@@ -67,6 +67,13 @@ export interface SessionForensicSummary {
   tabHiddenCount: number;
 }
 
+export interface ScopingPillars {
+  idea: boolean;
+  actions: boolean;
+  access: boolean;
+  name: boolean;
+}
+
 export interface ExtractedSpec {
   businessName: string;
   projectTitle: string;
@@ -77,6 +84,7 @@ export interface ExtractedSpec {
   keyModules: string[];
   scopeAssuranceBadge: string;
   nigerianOperationalNotes: string[];
+  scopingPillars?: ScopingPillars;
 }
 
 export type BlueprintArchetype =

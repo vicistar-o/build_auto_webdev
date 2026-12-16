@@ -378,6 +378,15 @@ export function parseExtractedSpec(raw: string): ExtractedSpec {
       nigerianOperationalNotes: Array.isArray(parsed.nigerianOperationalNotes)
         ? parsed.nigerianOperationalNotes.filter((v) => typeof v === 'string')
         : [],
+      scopingPillars:
+        parsed.scopingPillars && typeof parsed.scopingPillars === 'object'
+          ? {
+              idea: Boolean(parsed.scopingPillars.idea),
+              actions: Boolean(parsed.scopingPillars.actions),
+              access: Boolean(parsed.scopingPillars.access),
+              name: Boolean(parsed.scopingPillars.name),
+            }
+          : undefined,
     };
   } catch {
     return fallback;

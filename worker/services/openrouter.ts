@@ -13,6 +13,7 @@ import type {
   PreviewBlueprintView,
   ProjectType,
   ScopingMessageRow,
+  ScopingPillars,
 } from '../types';
 import {
   buildInstantBlueprint,
@@ -194,6 +195,7 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
       'Full Custom Modules & Admin Controls Included'
     ).trim(),
     nigerianOperationalNotes,
+    scopingPillars: next.scopingPillars ?? prev.scopingPillars,
   };
 }
 
@@ -230,9 +232,86 @@ function isAbortOrHardFailure(err: unknown): boolean {
 }
 
 const GENERIC_PLACEHOLDER_NAME_RE =
-  /^(?:verve\s+platform|apex\s+hub|nova\s*app|my\s+business|custom\s+(?:mobile\s+)?app|custom\s+website|untitled|project\s+name|app\s+name|your\s+app|your\s+website|business\s+app|business\s+hub)$/i;
+  /^(?:verve\s+platform|apex\s+hub|nova\s*app|think\s+hub|my\s+business|custom\s+(?:mobile\s+)?app|custom\s+website|untitled|project\s+name|app\s+name|your\s+app|your\s+website|business\s+app|business\s+hub)$/i;
 
-// 100% STATIC cacheable system prompt (~480 tokens) — zero per-user variables inside system message!
+const STALLING_PHRASES = new Set([
+  'let me think',
+  'i m thinking',
+  'im thinking',
+  'ok i m thinking',
+  'okay i m thinking',
+  'i m still thinking',
+  'im still thinking',
+  'still thinking',
+  'thinking',
+  'hold on',
+  'wait',
+  'wait a sec',
+  'wait a second',
+  'one sec',
+  'one second',
+  'give me a minute',
+  'give me a moment',
+  'give me a sec',
+  'not sure',
+  'i don t know',
+  'idk',
+  'i dont know',
+  'i don t understand',
+  'i dont understand',
+  'no idea',
+  'hmm',
+  'hmmm',
+  'uhh',
+  'uh',
+  'um',
+  'umm',
+  'nothing yet',
+  'nothing',
+  'ok',
+  'okay',
+  'yes',
+  'no',
+  'test',
+  'testing',
+  'hello',
+  'hi',
+  'hey',
+  'none',
+]);
+
+const DOMAIN_OR_ACTION_WORD_RE =
+  /\b(?:store|shop|app|site|website|web|portal|school|cbt|exam|church|mosque|clinic|hospital|pharmacy|laundry|food|restaurant|catering|bakery|delivery|dispatch|logistics|loan|bank|thrift|ajo|esusu|estate|hotel|shortlet|booking|salon|beauty|fashion|tailor|gym|event|ticket|blog|portfolio|inventory|payroll|pos|market|sell|selling|buy|buying|order|ordering|book|booking|track|tracking|pay|payment|learn|learning|student|patient|customer|driver|rider|shoe|shoes|cloth|clothes|phone|car|auto|agro|farm|property|rent|rental|real\s*estate|software|service|services|consult|consulting|news|media|music|video|fitness|travel|flight|crypto|wallet|savings|fintech)\b/i;
+
+export function isStallingOrNonAnswer(text: string, prevPillars?: ScopingPillars): boolean {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/['’]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+  if (STALLING_PHRASES.has(cleaned)) return true;
+
+  if (prevPillars?.access) {
+    return false;
+  }
+
+  if (
+    prevPillars?.actions &&
+    /\b(?:pay|payment|transfer|free|pin|pins|online|cash|delivery|nigeria|international|local)\b/i.test(cleaned)
+  ) {
+    return false;
+  }
+
+  const words = cleaned.split(' ').filter(Boolean);
+  if (words.length <= 2 && !DOMAIN_OR_ACTION_WORD_RE.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+
+// 100% STATIC cacheable system prompt (~520 tokens) — zero per-user variables inside system message!
 const COMPACT_SCOPING_SYSTEM = `You are a calm, senior Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
 Tone & English Rules:
 - Warm, direct, plain everyday English that any regular person understands instantly.
@@ -241,23 +320,26 @@ Tone & English Rules:
 - NEVER start with "Okay", "Got it", "I understand", "We will build", "Confirming:", or "is noted".
 - Never assume they own a business; say "this app/website/project" or "people using it". Never quote prices.
 - Use geo/mkt silently (never say "I see you are in X"). Match currency/examples to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
-- Output ONLY minified JSON: {"r":["line1","optional question"],"q":[],"p":40,"ok":false,"n":"","s":"1-2 sentence plain summary of everything clear so far","m":["3-6 short concrete features"]}
-- r: 1 or 2 short sentences (8-22 words each). Always end with ONE clear question when ok=false.
-- Price-fishing: If user asks price/cost first, explain calmly in 1 plain sentence that cost depends on what the project needs to do (for example a simple showcase vs online orders, bookings, or payments), then ask ONE simple question about their idea. Do NOT advance p much.
+- Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"c":{"idea":false,"actions":false,"access":false,"name":false},"n":"","s":"1-2 sentence plain summary of what is clear so far","m":[]}
+- r: 1 or 2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
+- Price-fishing: If user asks price/cost first, explain calmly in 1 plain sentence that cost depends on what the project needs to do (simple showcase vs online orders, bookings, or payments), then ask ONE simple question about their idea. Keep c.idea=false if idea is not yet clear.
 
-Comprehension Checklist (drive p and ok by real understanding, NOT fixed turn count):
-1. IDEA & USERS (p=28..48): Do you clearly know what this project is and what people will do on it?
-   - If the user is vague, too short, or confused (e.g. "My business", "I don't understand", "anything", "for my company"), DO NOT guess features or move on! Calmly clarify in 1 short sentence with 2 everyday examples (like selling items online, taking bookings, tracking orders/records, or sharing updates) and ask what kind of work it is for and what people should do on it. Keep p low (30..38), ok=false, and optionally offer 2-3 simple q chips.
-2. MAIN ACTIONS (p=48..70): Once Pillar 1 is genuinely clear, ask ONE simple everyday question about the main thing users or staff will do inside it.
-3. PAYMENTS / ACCESS / MARKET (p=70..88):
+Strict Sequential Pillars (update boolean checklist c ONLY from real verified user info):
+1. c.idea: Set true ONLY once the user actually describes what their app/website is for and who uses it (e.g. selling shoes, school CBT, clinic booking, laundry pickup).
+   - If the user is stalling, thinking, confused, or gave no real project info ("Let me think", "I'm still thinking", "hold on", "My business", "idk"):
+     * Keep c.idea=false (and actions=false, access=false, name=false).
+     * Respond calmly and patiently in 1-2 short everyday sentences (e.g. "Take your time.", "Whenever you're ready, tell me in plain words what you want this website to help people do.").
+     * Offer 3 helpful everyday starter chips in q (e.g. ["Sell products online","Take bookings","Share info & services"]) ONLY when c.idea=false.
+     * NEVER ask about payments, bank transfers, or project names while c.idea=false!
+     * NEVER invent a working name or generic modules (leave n="", s="", m=[]) while c.idea=false!
+2. c.actions: Set true ONLY once c.idea=true AND you know the main thing users or staff do inside it day-to-day. Until c.actions=true, ONLY ask 1 simple question about main actions!
+3. c.access: Set true ONLY once c.idea=true AND c.actions=true AND payments/access/market is answered (or already clearly stated by user).
    - If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"].
-   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay online, send bank transfer, or use it free with no payment?). Skip straight to Pillar 4 if already clear.
-4. PROJECT NAME (p=88..100): ONLY when Pillars 1-3 are genuinely understood!
-   - If the user already gave a real brand/app name, set n=<exact name>, ok=true, p=100, q=[], r=["Details saved for <name>.","Open your preview below to see how everything fits together."].
-   - If unnamed, ask calmly: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"], p=88, ok=false.
-   - If the user says they don't have a name yet (or asks you to pick one), invent ONE crisp, authentic 2-word brand name tailored to their exact idea (NEVER generic names like "Verve Platform", "Apex Hub", "Custom App", or "NovaApp"), set n=<invented name>, ok=true, p=100, q=[], r=["We'll use <invented name> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
-- n MUST stay "" on Pillars 1-3 unless the user explicitly named their project.
-- Safety cap: If T>=8, finalize cleanly with ok=true, p=100 and a fitting working name in n if still unnamed.`;
+   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay inside it, send bank transfers, or is no payment needed?).
+4. c.name: Set true ONLY once c.idea=true AND c.actions=true AND c.access=true AND the user gave a real brand name OR tapped "I don't have a name yet".
+   - If unnamed after Pillars 1-3 are all true, ask: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"].
+   - ONLY when Pillars 1-3 are ALL true and user says they don't have a name yet (or asks you to pick), invent ONE crisp, authentic 2-word brand name tailored to their REAL idea (NEVER generic like "Think Hub", "Verve Platform", "Apex Hub", "Custom App", or "NovaApp"), set n=<invented name>, c.name=true, q=[], r=["We'll use <invented name> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
+- n MUST stay "" while c.idea=false or c.actions=false or c.access=false unless the user explicitly named their project.`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -356,6 +438,14 @@ export async function runScopingTurn(params: {
     };
   }
 
+  const prevPillars: ScopingPillars = prevSpec.scopingPillars || {
+    idea: false,
+    actions: false,
+    access: false,
+    name: false,
+  };
+  const stalling = isStallingOrNonAnswer(userMessage, prevPillars);
+
   const prevAssistantContent =
     history.length > 0 && history[history.length - 1].role === 'assistant'
       ? history[history.length - 1].content
@@ -368,13 +458,14 @@ export async function runScopingTurn(params: {
     /\b(don'?t|do not|no|haven'?t|not yet)\b.*\bname\b|\bno name\b|\bsuggest one\b|\byou pick\b|\bpick one\b|\bgenerate one\b|\bany name\b/i.test(
       userMessage.trim()
     );
+  const canFinalizeName = prevPillars.access || prevReadiness >= 80;
 
-  // Zero-cost fast-path for post-blueprint extra notes, explicit user-typed brand name lock, or Turn 9+ overflow.
+  // Zero-cost fast-path for post-blueprint extra notes or explicit user-typed brand name lock (ONLY after Pillars 1-3).
   // When the user taps "I don't have a name yet", stay on LIVE AI so it invents a crisp, domain-tailored name!
   if (
     alreadyReady ||
-    (userTurnNumber >= 2 && isAnsweringNamePrompt && !isNoNameResponse) ||
-    (userTurnNumber >= 9 && Boolean(prevSpec.businessName))
+    (canFinalizeName && userTurnNumber >= 2 && isAnsweringNamePrompt && !isNoNameResponse && !stalling) ||
+    (canFinalizeName && userTurnNumber >= 9 && Boolean(prevSpec.businessName) && !stalling)
   ) {
     const fast = runInstantScopingTurn({
       userMessage,
@@ -454,7 +545,7 @@ export async function runScopingTurn(params: {
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
     : '|mkt_clarify=0';
-  const compactUserTurn = `T=${userTurnNumber}|prev_p=${prevReadiness}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -478,6 +569,12 @@ export async function runScopingTurn(params: {
     const parsed = safeJsonParseObject<{
       r?: string[] | string;
       q?: string[];
+      c?: {
+        idea?: boolean;
+        actions?: boolean;
+        access?: boolean;
+        name?: boolean;
+      };
       p?: number;
       ok?: boolean;
       n?: string;
@@ -518,7 +615,8 @@ export async function runScopingTurn(params: {
 
     // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
     const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
-    const forceReady = userTurnNumber >= 8;
+    const clientSignals = extractClientSignals(history, userMessage, prevSpec, projectType);
+    const hasChecklistC = Boolean(parsed.c && typeof parsed.c === 'object');
 
     // Guard against AI inventing placeholder names early on before user names it or asks AI to invent one
     const userMessagesDesc = [
@@ -544,25 +642,6 @@ export async function runScopingTurn(params: {
         ? rawAiName
         : '';
 
-    const casedAiName = aiNameMentionedByUser
-      ? recoverExactBrandCasing(rawAiName, userMessagesDesc, instantTurn.extractedSpec.businessName)
-      : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanInventedAiName
-      ? cleanInventedAiName
-      : '';
-
-    let verifiedBrandName =
-      casedAiName || instantTurn.extractedSpec.businessName || prevSpec.businessName || '';
-
-    const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
-    const allowTurn1Ready = userTurnNumber > 1 || (userWordCount >= 10 && Boolean(verifiedBrandName));
-    let isReady = forceReady || (allowTurn1Ready && Boolean(parsed.ok ?? parsed.isReadyForPreview));
-
-    // If user just replied to the final name prompt (with a real name OR "I don't have a name yet"),
-    // ensure we finalize smoothly once we have a clean name.
-    if (isAnsweringNamePrompt && (verifiedBrandName || isNoNameResponse)) {
-      isReady = true;
-    }
-
     const productLabel =
       projectType === 'mobile_app'
         ? 'mobile app'
@@ -570,45 +649,187 @@ export async function runScopingTurn(params: {
         ? 'website'
         : 'website and app';
 
-    // Dynamic AI-driven readiness: never hardcode jumps on vague inputs, only advance smoothly with comprehension
-    const rawAiProgress = Number(parsed.p ?? parsed.readinessPercent);
-    const hasValidAiProgress = Number.isFinite(rawAiProgress) && rawAiProgress > 0;
-    const boundedAiProgress = hasValidAiProgress
-      ? Math.max(28, Math.min(92, Math.round(rawAiProgress)))
-      : Math.min(88, Math.max(30, prevReadiness + 12));
-    const gentleFloor = Math.min(88, prevReadiness + 3);
-
     let finalReplies = cleanedReplies;
     const rawSuggestions = Array.isArray(parsed.q)
       ? parsed.q
       : Array.isArray(parsed.suggestedReplies)
       ? parsed.suggestedReplies
       : [];
-    const suppressTurn1Chips = userTurnNumber === 1 && boundedAiProgress > 40;
-    let suggestions =
-      isReady || suppressTurn1Chips
-        ? []
-        : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
 
-    // Never jump to 100% ready without asking for a name first (unless user explicitly asked AI to pick or safety cap hit)
-    if (isReady && !verifiedBrandName && !isNoNameResponse && !forceReady) {
-      isReady = false;
-      suggestions = ["I don't have a name yet"];
-      const nameQuestion = `What name should appear on this ${productLabel}?`;
-      const firstBubble =
-        finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
-          ? finalReplies[0]
-          : null;
-      finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
+    let nextPillars: ScopingPillars;
+    let verifiedBrandName = '';
+    let isReady = false;
+    let readiness = prevReadiness;
+    let suggestions: string[] = [];
+
+    if (hasChecklistC) {
+      if (stalling) {
+        nextPillars = { ...prevPillars };
+      } else {
+        const aiC = parsed.c!;
+        const idea = prevPillars.idea || Boolean(aiC.idea);
+        const actions = idea && (prevPillars.actions || Boolean(aiC.actions));
+        const access = actions && (prevPillars.access || Boolean(aiC.access));
+        const prelimBrand =
+          (aiNameMentionedByUser
+            ? recoverExactBrandCasing(rawAiName, userMessagesDesc, clientSignals.brandName)
+            : '') ||
+          clientSignals.brandName ||
+          prevSpec.businessName ||
+          '';
+        const canAcceptInvented = access && (isNoNameResponse || isAnsweringNamePrompt) && Boolean(cleanInventedAiName);
+        verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanInventedAiName : '');
+        const name =
+          access &&
+          (prevPillars.name ||
+            Boolean(verifiedBrandName) ||
+            (isAnsweringNamePrompt && isNoNameResponse));
+        nextPillars = { idea, actions, access, name };
+      }
+
+      if (!nextPillars.idea) {
+        verifiedBrandName = '';
+        isReady = false;
+        readiness = 25;
+        suggestions = rawSuggestions
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3);
+        if (suggestions.length === 0) {
+          suggestions =
+            projectType === 'website'
+              ? ['Sell products online', 'Take bookings', 'Share info & services']
+              : ['Sell products online', 'Take bookings', 'Track orders or records'];
+        }
+        if (/pay inside|bank transfer|pay online|scratch pin|what name|name should appear|working name/i.test(finalReplies.join(' '))) {
+          finalReplies = [
+            'Take your time.',
+            `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
+          ];
+        }
+      } else if (!nextPillars.actions) {
+        verifiedBrandName = prevSpec.businessName || '';
+        isReady = false;
+        readiness = 48;
+        suggestions = rawSuggestions
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3);
+        if (/what name|name should appear|working name/i.test(finalReplies.join(' '))) {
+          finalReplies = [`What is the main thing people or staff will do inside this ${productLabel}?`];
+          suggestions = [];
+        }
+      } else if (!nextPillars.access) {
+        verifiedBrandName = prevSpec.businessName || '';
+        isReady = false;
+        readiness = 70;
+        suggestions = rawSuggestions
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3);
+      } else if (!nextPillars.name) {
+        verifiedBrandName = '';
+        isReady = false;
+        readiness = 88;
+        suggestions = ["I don't have a name yet"];
+        const nameQuestion = `What name should appear on this ${productLabel}?`;
+        const firstBubble =
+          finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
+            ? finalReplies[0]
+            : null;
+        finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
+      } else {
+        isReady = true;
+        readiness = 100;
+        suggestions = [];
+        if (!verifiedBrandName) {
+          verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
+        }
+      }
+    } else {
+      // Backward-compatible path for legacy mocks/responses that omit checklist `c`
+      const rawAiProgress = Number(parsed.p ?? parsed.readinessPercent);
+      const hasValidAiProgress = Number.isFinite(rawAiProgress) && rawAiProgress > 0;
+      const isHardStall =
+        stalling &&
+        (!hasValidAiProgress ||
+          rawAiProgress > 40 ||
+          Boolean(parsed.ok ?? parsed.isReadyForPreview) ||
+          /thinking|hold on|wait|one sec|give me a/i.test(userMessage));
+
+      if (isHardStall) {
+        nextPillars = { ...prevPillars };
+        verifiedBrandName = prevPillars.idea ? prevSpec.businessName || '' : '';
+        isReady = false;
+        readiness = prevReadiness;
+        suggestions = rawSuggestions
+          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+          .slice(0, 3);
+        if (!nextPillars.idea && suggestions.length === 0) {
+          suggestions =
+            projectType === 'website'
+              ? ['Sell products online', 'Take bookings', 'Share info & services']
+              : ['Sell products online', 'Take bookings', 'Track orders or records'];
+        }
+        if (!nextPillars.idea && /pay inside|bank transfer|pay online|scratch pin|what name|name should appear|working name/i.test(finalReplies.join(' '))) {
+          finalReplies = [
+            'Take your time.',
+            `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
+          ];
+        }
+      } else {
+        const forceReady = userTurnNumber >= 8 && (prevPillars.idea || !stalling);
+        const casedAiName = aiNameMentionedByUser
+          ? recoverExactBrandCasing(rawAiName, userMessagesDesc, instantTurn.extractedSpec.businessName)
+          : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanInventedAiName
+          ? cleanInventedAiName
+          : '';
+        verifiedBrandName =
+          casedAiName || instantTurn.extractedSpec.businessName || prevSpec.businessName || '';
+
+        const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
+        const allowTurn1Ready = userTurnNumber > 1 || (userWordCount >= 10 && Boolean(verifiedBrandName));
+        isReady = forceReady || (allowTurn1Ready && Boolean(parsed.ok ?? parsed.isReadyForPreview));
+
+        if (canFinalizeName && isAnsweringNamePrompt && (verifiedBrandName || isNoNameResponse)) {
+          isReady = true;
+        }
+
+        const boundedAiProgress = hasValidAiProgress
+          ? Math.max(25, Math.min(92, Math.round(rawAiProgress)))
+          : Math.min(88, Math.max(28, prevReadiness + 10));
+
+        const suppressTurn1Chips = userTurnNumber === 1 && boundedAiProgress > 40;
+        suggestions =
+          isReady || suppressTurn1Chips
+            ? []
+            : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
+
+        if (isReady && !verifiedBrandName && !isNoNameResponse && !forceReady) {
+          isReady = false;
+          suggestions = ["I don't have a name yet"];
+          const nameQuestion = `What name should appear on this ${productLabel}?`;
+          const firstBubble =
+            finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
+              ? finalReplies[0]
+              : null;
+          finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
+        }
+
+        if (isReady && !verifiedBrandName) {
+          verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
+        }
+
+        readiness = isReady ? 100 : boundedAiProgress;
+        nextPillars = isReady
+          ? { idea: true, actions: true, access: true, name: true }
+          : {
+              idea: prevPillars.idea || readiness >= 45,
+              actions: prevPillars.actions || readiness >= 68,
+              access: prevPillars.access || readiness >= 85,
+              name: false,
+            };
+      }
     }
 
-    if (isReady && !verifiedBrandName) {
-      verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
-    }
-
-    const readiness = isReady ? 100 : Math.min(92, Math.max(gentleFloor, boundedAiProgress));
-
-    if (!isReady) {
+    if (!isReady && !stalling) {
       const normCurrent = finalReplies.join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
       const normPrev = prevAssistantContent.toLowerCase().replace(/\s+/g, ' ').trim();
       const isVerbatimRepeat =
@@ -642,19 +863,22 @@ export async function runScopingTurn(params: {
           ...parsed.extractedSpec,
           businessName: verifiedBrandName,
           projectTitle: parsed.extractedSpec.projectTitle || verifiedBrandName,
+          scopingPillars: nextPillars,
         }
       : {
           businessName: verifiedBrandName,
-          projectTitle: verifiedBrandName || instantTurn.extractedSpec.projectTitle,
-          industry: instantTurn.extractedSpec.industry,
-          coreSummary: parsed.s?.trim() || instantTurn.extractedSpec.coreSummary,
+          projectTitle: verifiedBrandName || '',
+          industry: nextPillars.idea ? instantTurn.extractedSpec.industry : prevSpec.industry || 'Custom Software',
+          coreSummary: nextPillars.idea ? parsed.s?.trim() || instantTurn.extractedSpec.coreSummary : prevSpec.coreSummary || '',
           platforms: instantTurn.extractedSpec.platforms,
-          keyModules:
-            Array.isArray(parsed.m) && parsed.m.length > 0
+          keyModules: nextPillars.idea
+            ? Array.isArray(parsed.m) && parsed.m.length > 0
               ? parsed.m.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 6)
-              : instantTurn.extractedSpec.keyModules,
+              : instantTurn.extractedSpec.keyModules
+            : [],
           scopeAssuranceBadge: instantTurn.extractedSpec.scopeAssuranceBadge,
-          nigerianOperationalNotes: instantTurn.extractedSpec.nigerianOperationalNotes,
+          nigerianOperationalNotes: nextPillars.idea ? instantTurn.extractedSpec.nigerianOperationalNotes : [],
+          scopingPillars: nextPillars,
         };
 
     const merged = mergeSpec(prevSpec, aiPatch, projectType);
@@ -690,7 +914,7 @@ export async function runScopingTurn(params: {
       projectType,
       prevSpec,
       visitorCountry,
-      forceFinalizeNameOnly: userTurnNumber >= 4 || hasKnownBrandOnT3,
+      forceFinalizeNameOnly: !stalling && prevPillars.idea && (canFinalizeName || userTurnNumber >= 4 || hasKnownBrandOnT3),
     });
     const preservedSummary =
       prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fallbackTurn.extractedSpec.coreSummary.trim().length

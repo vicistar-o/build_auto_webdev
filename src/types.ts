@@ -57,6 +57,13 @@ export type CommitmentStep =
 
 export type ExitView = 'none' | 'exit_prompt' | 'need_help' | 'inquiry_sent';
 
+export interface ScopingPillars {
+  idea: boolean;
+  actions: boolean;
+  access: boolean;
+  name: boolean;
+}
+
 export interface ExtractedSpec {
   businessName: string;
   projectTitle: string;
@@ -67,6 +74,7 @@ export interface ExtractedSpec {
   keyModules: string[];
   scopeAssuranceBadge: string;
   nigerianOperationalNotes: string[];
+  scopingPillars?: ScopingPillars;
 }
 
 export type BlueprintArchetype =

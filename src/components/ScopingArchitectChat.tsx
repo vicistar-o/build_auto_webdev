@@ -167,7 +167,6 @@ export function ScopingArchitectChat({
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
-  const [loadingPercent, setLoadingPercent] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -216,28 +215,14 @@ export function ScopingArchitectChat({
     return () => window.clearTimeout(t);
   }, [failedDraft, onConsumeFailedDraft]);
 
-  // Cycle reviewing copy and live ticking percentage smoothly while desk processes the answer
+  // Cycle reviewing copy smoothly while desk processes the answer (no fake percentage)
   useEffect(() => {
-    if (!sending) {
-      const resetTimer = window.setTimeout(() => setLoadingPercent(0), 0);
-      return () => window.clearTimeout(resetTimer);
-    }
-    const t0 = window.setTimeout(() => {
-      setReviewPhase(0);
-      setLoadingPercent(14);
-    }, 0);
+    if (!sending) return;
+    const t0 = window.setTimeout(() => setReviewPhase(0), 0);
     const t1 = window.setTimeout(() => setReviewPhase(1), 900);
-    const tick = window.setInterval(() => {
-      setLoadingPercent((prev) => {
-        if (prev >= 93) return 93;
-        const step = Math.max(1, Math.round((95 - prev) * 0.24));
-        return Math.min(93, prev + step);
-      });
-    }, 220);
     return () => {
       window.clearTimeout(t0);
       window.clearTimeout(t1);
-      window.clearInterval(tick);
     };
   }, [sending]);
 
@@ -264,11 +249,19 @@ export function ScopingArchitectChat({
     let lastAssistantQuestion = getUniversalOpeningQuestion(session.projectType);
     for (const msg of earlierMessages) {
       if (msg.role === 'assistant') {
-        lastAssistantQuestion = msg.content.trim();
+        const txt = msg.content.trim();
+        if (txt && txt.toLowerCase() !== 'okay' && !/^i don'?t have a name yet$/i.test(txt)) {
+          lastAssistantQuestion = txt;
+        }
       } else if (msg.role === 'user') {
+        const answerTxt = msg.content.trim();
+        const safeQuestion =
+          lastAssistantQuestion.toLowerCase() === answerTxt.toLowerCase()
+            ? getUniversalOpeningQuestion(session.projectType)
+            : lastAssistantQuestion;
         pairs.push({
-          question: lastAssistantQuestion,
-          answer: msg.content.trim(),
+          question: safeQuestion,
+          answer: answerTxt,
         });
       }
     }
@@ -322,9 +315,28 @@ export function ScopingArchitectChat({
   // True AI-driven progress: starts at 25% on turn 0, reflects session.readinessPercent, 100% when ready
   const progressPercent = useMemo(() => {
     if (session.isReadyForPreview) return 100;
-    if (session.turnCount === 0) return 25;
+    if (session.turnCount === 0 || (session.readinessPercent ?? 25) <= 25) return 25;
     return Math.min(96, Math.max(25, Math.round(session.readinessPercent || 25)));
   }, [session.isReadyForPreview, session.readinessPercent, session.turnCount]);
+
+  const capturedCount = useMemo(() => {
+    const pillars = session.extractedSpec.scopingPillars;
+    const pillarCount = pillars
+      ? [pillars.idea, pillars.actions, pillars.access, pillars.name].filter(Boolean).length
+      : 0;
+    const substantivePairs = qaPairs.filter((p) => {
+      const norm = p.answer
+        .toLowerCase()
+        .replace(/['’]/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return !/^(?:let me think|i m thinking|im thinking|ok i m thinking|okay i m thinking|i m still thinking|im still thinking|still thinking|thinking|hold on|wait|one sec|give me a minute|give me a moment|not sure|i don t know|idk|i dont know|i don t understand|i dont understand|no idea|hmm|uhh|nothing yet|ok|okay|yes|no|test|hello|hi|hey)$/.test(
+        norm
+      );
+    }).length;
+    return Math.max(pillarCount, substantivePairs);
+  }, [qaPairs, session.extractedSpec.scopingPillars]);
 
   const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
   const displayedHeadingSource = showAddDetail
@@ -393,12 +405,16 @@ export function ScopingArchitectChat({
   const keyModules = session.extractedSpec.keyModules || [];
 
   const reviewingTitle =
-    progressPercent >= 85
+    progressPercent >= 88
       ? reviewPhase === 0
         ? 'Recording your details...'
         : 'Locking your brief...'
+      : progressPercent <= 25
+      ? reviewPhase === 0
+        ? 'Reading your message...'
+        : 'Checking your idea...'
       : reviewPhase === 0
-      ? 'Recording your workflow...'
+      ? 'Reviewing your answer...'
       : 'Updating your brief...';
 
   return (
@@ -455,13 +471,20 @@ export function ScopingArchitectChat({
               }
             >
               <span className="brief-history-left">
-                <span className="brief-history-check">
-                  <Check size={12} strokeWidth={3} />
-                </span>
-                <span>
-                  {session.isReadyForPreview ? 'Brief complete' : 'Brief in progress'} ·{' '}
-                  {qaPairs.length} {qaPairs.length === 1 ? 'note' : 'notes'} saved
-                </span>
+                {progressPercent > 25 ? (
+                  <>
+                    <span className="brief-history-check">
+                      <Check size={12} strokeWidth={3} />
+                    </span>
+                    <span>
+                      {session.isReadyForPreview
+                        ? 'Brief complete'
+                        : `Project details · ${capturedCount} captured`}
+                    </span>
+                  </>
+                ) : (
+                  <span>Getting started · Tell us what you want to build</span>
+                )}
               </span>
               <span className="brief-history-right">
                 <span>{historyOpen ? 'Hide' : 'View'}</span>
@@ -557,11 +580,11 @@ export function ScopingArchitectChat({
                         marginLeft: 'auto',
                         fontFamily: 'var(--font-mono)',
                         fontSize: '11px',
-                        fontWeight: 800,
+                        fontWeight: 700,
                         color: '#065f46',
                       }}
                     >
-                      {loadingPercent}%
+                      {reviewPhase === 0 ? 'Analyzing...' : 'Updating...'}
                     </span>
                   </div>
                   <div
@@ -573,15 +596,7 @@ export function ScopingArchitectChat({
                       overflow: 'hidden',
                     }}
                   >
-                    <div
-                      style={{
-                        height: '100%',
-                        width: `${loadingPercent}%`,
-                        borderRadius: '999px',
-                        background: 'linear-gradient(90deg, #0d8a52 0%, #10b981 100%)',
-                        transition: 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    />
+                    <div className="brief-indeterminate-bar" />
                   </div>
                   <div className="brief-shimmer-lines">
                     <div className="brief-shimmer-bar brief-spec-shimmer" style={{ width: '92%' }} />
