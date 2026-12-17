@@ -17,5 +17,20 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if (
+        window.location.hostname === 'build.aliax.xyz' &&
+        !window.location.pathname.startsWith('/admin')
+      ) {
+        var cfBeacon = document.createElement('script');
+        cfBeacon.defer = true;
+        cfBeacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+        cfBeacon.setAttribute(
+          'data-cf-beacon',
+          '{"token":"4dbbb856ddeb43d6a2e9eacca9803dda","spa":true}',
+        );
+        document.body.appendChild(cfBeacon);
+      }
+    </script>
   </body>
 </html>
