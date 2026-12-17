@@ -47,6 +47,11 @@ import {
   writeActiveModalSnapshot,
 } from '../lib/api';
 import { pickHighestCommitmentStep } from '../lib/flowHistoryLadder';
+import {
+  pickBestPlayableAudioUrl,
+  preloadGeoAudio,
+  resolveGeoAudioSources,
+} from '../lib/geoAudio';
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
 import { useScrollDepthTracker } from '../lib/telemetry';
@@ -333,7 +338,8 @@ function ProjectCommitmentModalInner({
   const [inquiryId, setInquiryId] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState('');
 
-  const audioUrl = config.audioUrl || '/audio/final-cta.mp3';
+  const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl);
+  const audioUrl = pickBestPlayableAudioUrl(audioSources);
 
   useEffect(() => {
     currentStepRef.current = currentStep;
@@ -349,14 +355,15 @@ function ProjectCommitmentModalInner({
   }, [session.id, safeInitialStep, triggeredFeature, visitorCountry, pricing.currency]);
 
   useEffect(() => {
-    if (open && audioRef.current && audioRef.current.readyState === 0) {
+    preloadGeoAudio(session.visitorCountry, config.audioUrl);
+    if (open && audioRef.current) {
       try {
         audioRef.current.load();
       } catch {
         // Ignore WebView preload blocks
       }
     }
-  }, [open, audioUrl]);
+  }, [open, session.visitorCountry, config.audioUrl, audioSources.primary, audioSources.fallback]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -869,7 +876,7 @@ function ProjectCommitmentModalInner({
     }
 
     shouldBePlayingRef.current = true;
-    if (audioRef.current.error || !audioRef.current.src) {
+    if (audioRef.current.error || (!audioRef.current.currentSrc && !audioRef.current.src)) {
       try {
         audioRef.current.src = audioUrl;
         audioRef.current.load();
@@ -1283,7 +1290,7 @@ function ProjectCommitmentModalInner({
       {/* Self-healing WebView audio element */}
       <audio
         ref={audioRef}
-        src={audioUrl}
+        src={audioSources.variant === 'custom' ? audioSources.primary : undefined}
         preload="auto"
         onPlay={() => setIsPlayingAudio(true)}
         onPlaying={() => {
@@ -1361,14 +1368,24 @@ function ProjectCommitmentModalInner({
           setIsPlayingAudio(false);
           if (audioRef.current) {
             try {
-              audioRef.current.src = audioUrl;
-              audioRef.current.load();
+              const current = audioRef.current.currentSrc || audioRef.current.src || '';
+              if (!current.endsWith(audioSources.fallback)) {
+                audioRef.current.src = audioSources.fallback;
+                audioRef.current.load();
+              }
             } catch {
               // Ignore
             }
           }
         }}
-      />
+      >
+        {audioSources.variant !== 'custom' && (
+          <>
+            <source src={audioSources.primary} type="audio/webm; codecs=opus" />
+            <source src={audioSources.fallback} type="audio/mpeg" />
+          </>
+        )}
+      </audio>
 
       {/* Floating Pill Top Header */}
       <header className="stage4-header-shell">

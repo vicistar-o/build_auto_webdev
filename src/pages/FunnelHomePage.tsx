@@ -30,6 +30,7 @@ import {
   writeLocalFunnelState,
 } from '../lib/api';
 import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flowHistoryLadder';
+import { preloadGeoAudio } from '../lib/geoAudio';
 import {
   flushTelemetryQueue,
   initGlobalTelemetryLifecycle,
@@ -514,6 +515,13 @@ export function FunnelHomePage() {
   }, []);
 
   // Background config + paid projects + legacy fallback sync (NEVER overrides local navigation/progress)
+  useEffect(() => {
+    if (!session?.visitorCountry && stage !== 'preview_ready' && stage !== 'building_preview') {
+      return;
+    }
+    preloadGeoAudio(session?.visitorCountry, config.audioUrl);
+  }, [session?.visitorCountry, config.audioUrl, stage]);
+
   useEffect(() => {
     let active = true;
     const mountFlowToken = activeFlowTokenRef.current;
