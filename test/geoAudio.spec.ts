@@ -30,11 +30,13 @@ describe('resolveGeoAudioSources', () => {
 
   it('returns Global audio sources for non-NG countries (GB, US, GH)', () => {
     for (const country of ['GB', 'US', 'GH', 'gb']) {
-      expect(resolveGeoAudioSources(country, '/audio/final-cta.mp3')).toEqual({
-        primary: '/audio/final-cta-global.webm',
-        fallback: '/audio/final-cta-global.mp3',
-        variant: 'global',
-      });
+      for (const defaultUrl of ['/audio/final-cta.mp3', '/audio/final-cta-ng.mp3', '']) {
+        expect(resolveGeoAudioSources(country, defaultUrl)).toEqual({
+          primary: '/audio/final-cta-global.webm',
+          fallback: '/audio/final-cta-global.mp3',
+          variant: 'global',
+        });
+      }
     }
   });
 

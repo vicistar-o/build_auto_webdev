@@ -4,7 +4,7 @@ export interface GeoAudioSources {
   variant: 'ng' | 'global' | 'custom';
 }
 
-const DEFAULT_LEGACY_AUDIO_URL = '/audio/final-cta.mp3';
+const DEFAULT_AUDIO_URLS = new Set(['/audio/final-cta.mp3', '/audio/final-cta-ng.mp3']);
 const preloadedUrls = new Set<string>();
 
 /**
@@ -16,7 +16,7 @@ export function resolveGeoAudioSources(
   configAudioUrl?: string
 ): GeoAudioSources {
   const trimmedCustom = (configAudioUrl || '').trim();
-  if (trimmedCustom && trimmedCustom !== DEFAULT_LEGACY_AUDIO_URL) {
+  if (trimmedCustom && !DEFAULT_AUDIO_URLS.has(trimmedCustom)) {
     return {
       primary: trimmedCustom,
       fallback: trimmedCustom,

@@ -1488,7 +1488,7 @@ export default {
                   ? 1
                   : 0
                 : current.simulated_failure_enabled,
-              (body.audio_url ?? current.audio_url).trim() || '/audio/final-cta.mp3',
+              (body.audio_url ?? current.audio_url).trim() || '/audio/final-cta-ng.mp3',
               normalizeWaPhone(body.admin_whatsapp ?? current.admin_whatsapp) || '2347081912104',
               (body.lead_engineer_name ?? current.lead_engineer_name).trim(),
               (body.company_name ?? current.company_name).trim(),

@@ -1730,7 +1730,7 @@ export function AdminDashboard() {
             <form className="card" onSubmit={handleUploadCustomAudio}>
               <h3 style={{ marginTop: 0, fontSize: 16 }}>Upload Custom Nigerian Woman&apos;s Voice MP3 (R2 Storage)</h3>
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Current audio URL: <code className="mono">{String(configState.audio_url || '/audio/final-cta.mp3')}</code>
+                Current audio URL: <code className="mono">{String(configState.audio_url || '/audio/final-cta-ng.mp3')}</code>
               </p>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                 <input

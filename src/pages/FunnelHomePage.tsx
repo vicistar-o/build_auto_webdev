@@ -48,7 +48,7 @@ const DEFAULT_CONFIG: PublicPlatformConfig = {
   textGateEnabled: false,
   audioEnabled: true,
   simulatedFailureEnabled: false,
-  audioUrl: '/audio/final-cta.mp3',
+  audioUrl: '/audio/final-cta-ng.mp3',
   adminWhatsapp: '2347081912104',
   leadEngineerName: 'Victor Ogazie',
   companyName: 'Aliax Services',
