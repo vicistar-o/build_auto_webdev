@@ -125,6 +125,25 @@ export function trackMetaLead(
   });
 }
 
+export function trackMetaAddToCart(
+  sessionId: string,
+  projectType: string,
+  amount: number,
+  currency: string,
+  projectTitle?: string
+): boolean {
+  const safeAmount = Number.isFinite(amount) && amount > 0 ? amount : 5000;
+  const safeCurrency = (currency || '').trim().toUpperCase() || 'NGN';
+  return trackMetaEvent('AddToCart', sessionId, {
+    content_name: projectTitle || projectType,
+    content_category: projectType,
+    content_type: 'product',
+    content_ids: [sessionId],
+    value: safeAmount,
+    currency: safeCurrency,
+  });
+}
+
 export function trackMetaInitiateCheckout(
   sessionId: string,
   amount: number,

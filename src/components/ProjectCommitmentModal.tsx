@@ -55,6 +55,7 @@ import {
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
 import {
+  trackMetaAddToCart,
   trackMetaInitiateCheckout,
   trackMetaLead,
   trackMetaPurchase,
@@ -784,10 +785,19 @@ function ProjectCommitmentModalInner({
       channel: notifMethod,
       visitorCountry,
     });
+    const resolvedTitle =
+      projectTitle.trim() || session.projectTitle || session.extractedSpec?.businessName;
     trackMetaLead(
       session.id,
       session.projectType,
-      session.projectTitle || session.extractedSpec?.businessName
+      resolvedTitle
+    );
+    trackMetaAddToCart(
+      session.id,
+      session.projectType,
+      pricing.commitmentAmount,
+      pricing.currency,
+      resolvedTitle
     );
     advanceToStep('notif_confirm');
   };

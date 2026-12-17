@@ -4,6 +4,7 @@ import {
   isMetaPixelAllowed,
   resetMetaPixelDedupForTests,
   setMetaPixelAllowedOverride,
+  trackMetaAddToCart,
   trackMetaCompleteRegistration,
   trackMetaInitiateCheckout,
   trackMetaLead,
@@ -107,6 +108,55 @@ describe('metaPixel', () => {
       'InitiateCheckout',
       { value: 5000, currency: 'NGN', content_name: 'Acme App', num_items: 1 },
       { eventID: `InitiateCheckout_${sessionId}` }
+    );
+  });
+
+  it('fires AddToCart with exact product params and eventID, deduplicates repeated calls, and blocks localhost / /admin', () => {
+    const localMock = installMockWindow('localhost', '/');
+    expect(trackMetaAddToCart('sess_atc_local', 'website', 5000, 'NGN', 'Local Site')).toBe(false);
+    expect(localMock.fbq).not.toHaveBeenCalled();
+
+    const adminMock = installMockWindow('build.aliax.xyz', '/admin');
+    expect(trackMetaAddToCart('sess_atc_admin', 'website', 5000, 'NGN', 'Admin Site')).toBe(false);
+    expect(adminMock.fbq).not.toHaveBeenCalled();
+
+    const { fbq } = installMockWindow('build.aliax.xyz', '/');
+    const sessionId = 'sess_atc_77';
+
+    expect(trackMetaAddToCart(sessionId, 'website', 5000, 'NGN', 'Acme Store')).toBe(true);
+    expect(trackMetaAddToCart(sessionId, 'website', 5000, 'NGN', 'Acme Store')).toBe(false);
+
+    expect(fbq).toHaveBeenCalledTimes(1);
+    expect(fbq).toHaveBeenCalledWith(
+      'track',
+      'AddToCart',
+      {
+        content_name: 'Acme Store',
+        content_category: 'website',
+        content_type: 'product',
+        content_ids: [sessionId],
+        value: 5000,
+        currency: 'NGN',
+      },
+      { eventID: `AddToCart_${sessionId}` }
+    );
+
+    // Falls back safely to 5000 NGN and projectType if amount/currency/title are falsy
+    const fallbackSession = 'sess_atc_fallback';
+    expect(trackMetaAddToCart(fallbackSession, 'mobile_app', 0, '')).toBe(true);
+    expect(fbq).toHaveBeenNthCalledWith(
+      2,
+      'track',
+      'AddToCart',
+      {
+        content_name: 'mobile_app',
+        content_category: 'mobile_app',
+        content_type: 'product',
+        content_ids: [fallbackSession],
+        value: 5000,
+        currency: 'NGN',
+      },
+      { eventID: `AddToCart_${fallbackSession}` }
     );
   });
 
