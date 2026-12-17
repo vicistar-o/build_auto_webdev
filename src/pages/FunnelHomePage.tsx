@@ -42,6 +42,7 @@ import {
   trackMetaCompleteRegistration,
   trackMetaViewContent,
 } from '../lib/metaPixel';
+import { getLocalizedStage4Pricing } from '../lib/stage4Pricing';
 import { PresetEntryStage } from '../components/PresetEntryStage';
 import { ScopingArchitectChat } from '../components/ScopingArchitectChat';
 import { BuildTheatreAndPreview } from '../components/BuildTheatreAndPreview';
@@ -372,10 +373,16 @@ export function FunnelHomePage() {
         stage === 'preview_ready' &&
         (session.hasPreview || Boolean(session.previewBlueprint) || Boolean(session.previewHtml))
       ) {
+        const regPricing = getLocalizedStage4Pricing(
+          session.visitorCountry,
+          config?.commitmentFee || 5000
+        );
         trackMetaCompleteRegistration(
           session.id,
           session.projectType,
-          session.projectTitle || session.extractedSpec?.businessName
+          session.projectTitle || session.extractedSpec?.businessName,
+          regPricing.commitmentAmount,
+          regPricing.currency
         );
       }
     }

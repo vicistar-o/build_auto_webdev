@@ -96,32 +96,50 @@ export function trackMetaEvent(
   return true;
 }
 
+function resolveSafeAmount(amount?: number): number {
+  return typeof amount === 'number' && Number.isFinite(amount) && amount > 0 ? amount : 5000;
+}
+
+function resolveSafeCurrency(currency?: string): string {
+  return (currency || '').trim().toUpperCase() || 'NGN';
+}
+
 export function trackMetaViewContent(sessionId: string, projectType: string): boolean {
   return trackMetaEvent('ViewContent', sessionId, {
     content_name: projectType,
     content_category: 'funnel_entry',
+    content_type: 'product',
+    content_ids: [sessionId],
   });
 }
 
 export function trackMetaCompleteRegistration(
   sessionId: string,
   projectType: string,
-  projectTitle?: string
+  projectTitle?: string,
+  amount?: number,
+  currency?: string
 ): boolean {
   return trackMetaEvent('CompleteRegistration', sessionId, {
     content_name: projectTitle || projectType,
     status: 'blueprint_ready',
+    value: resolveSafeAmount(amount),
+    currency: resolveSafeCurrency(currency),
   });
 }
 
 export function trackMetaLead(
   sessionId: string,
   projectType: string,
-  projectTitle?: string
+  projectTitle?: string,
+  amount?: number,
+  currency?: string
 ): boolean {
   return trackMetaEvent('Lead', sessionId, {
     content_name: projectTitle || projectType,
     content_category: projectType,
+    value: resolveSafeAmount(amount),
+    currency: resolveSafeCurrency(currency),
   });
 }
 
@@ -132,15 +150,13 @@ export function trackMetaAddToCart(
   currency: string,
   projectTitle?: string
 ): boolean {
-  const safeAmount = Number.isFinite(amount) && amount > 0 ? amount : 5000;
-  const safeCurrency = (currency || '').trim().toUpperCase() || 'NGN';
   return trackMetaEvent('AddToCart', sessionId, {
     content_name: projectTitle || projectType,
     content_category: projectType,
     content_type: 'product',
     content_ids: [sessionId],
-    value: safeAmount,
-    currency: safeCurrency,
+    value: resolveSafeAmount(amount),
+    currency: resolveSafeCurrency(currency),
   });
 }
 
@@ -148,13 +164,17 @@ export function trackMetaInitiateCheckout(
   sessionId: string,
   amount: number,
   currency: string,
-  projectTitle?: string
+  projectTitle?: string,
+  projectType?: string
 ): boolean {
   return trackMetaEvent('InitiateCheckout', sessionId, {
-    value: amount,
-    currency,
     content_name: projectTitle || 'Setup Deposit',
+    content_category: projectType || 'setup_deposit',
+    content_type: 'product',
+    content_ids: [sessionId],
     num_items: 1,
+    value: resolveSafeAmount(amount),
+    currency: resolveSafeCurrency(currency),
   });
 }
 
@@ -170,10 +190,11 @@ export function trackMetaPurchase(
     return false;
   }
   return trackMetaEvent('Purchase', sessionId, {
-    value: amount,
-    currency,
     content_name: projectTitle || 'Setup Deposit',
     content_type: 'product',
+    content_ids: [sessionId],
     num_items: 1,
+    value: resolveSafeAmount(amount),
+    currency: resolveSafeCurrency(currency),
   });
 }

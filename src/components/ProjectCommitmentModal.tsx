@@ -790,7 +790,9 @@ function ProjectCommitmentModalInner({
     trackMetaLead(
       session.id,
       session.projectType,
-      resolvedTitle
+      resolvedTitle,
+      pricing.commitmentAmount,
+      pricing.currency
     );
     trackMetaAddToCart(
       session.id,
@@ -1146,7 +1148,8 @@ function ProjectCommitmentModalInner({
       session.id,
       activePayAmount,
       activePayCurrency,
-      session.projectTitle || session.extractedSpec?.businessName
+      projectTitle.trim() || session.projectTitle || session.extractedSpec?.businessName,
+      session.projectType
     );
     await flushTelemetry(session.id);
 

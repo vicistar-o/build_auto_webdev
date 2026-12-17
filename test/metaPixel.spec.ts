@@ -64,49 +64,72 @@ describe('metaPixel', () => {
     expect(prodMock.fbq).toHaveBeenCalledTimes(1);
   });
 
-  it('fires ViewContent, CompleteRegistration, Lead, and InitiateCheckout with exact eventID and deduplicates repeated calls', () => {
+  it('fires ViewContent, CompleteRegistration, Lead, and InitiateCheckout with exact Meta-compliant params, eventID, and deduplication', () => {
     const { fbq } = installMockWindow('build.aliax.xyz', '/');
     const sessionId = 'sess_dedup_42';
 
     expect(trackMetaViewContent(sessionId, 'both')).toBe(true);
     expect(trackMetaViewContent(sessionId, 'both')).toBe(false);
 
-    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App')).toBe(true);
-    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App')).toBe(false);
+    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App', 5000, 'NGN')).toBe(true);
+    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App', 5000, 'NGN')).toBe(false);
 
-    expect(trackMetaLead(sessionId, 'both', 'Acme App')).toBe(true);
-    expect(trackMetaLead(sessionId, 'both', 'Acme App')).toBe(false);
+    expect(trackMetaLead(sessionId, 'both', 'Acme App', 5000, 'NGN')).toBe(true);
+    expect(trackMetaLead(sessionId, 'both', 'Acme App', 5000, 'NGN')).toBe(false);
 
-    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App')).toBe(true);
-    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App')).toBe(false);
+    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App', 'both')).toBe(true);
+    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App', 'both')).toBe(false);
 
     expect(fbq).toHaveBeenCalledTimes(4);
     expect(fbq).toHaveBeenNthCalledWith(
       1,
       'track',
       'ViewContent',
-      { content_name: 'both', content_category: 'funnel_entry' },
+      {
+        content_name: 'both',
+        content_category: 'funnel_entry',
+        content_type: 'product',
+        content_ids: [sessionId],
+      },
       { eventID: `ViewContent_${sessionId}` }
     );
     expect(fbq).toHaveBeenNthCalledWith(
       2,
       'track',
       'CompleteRegistration',
-      { content_name: 'Acme App', status: 'blueprint_ready' },
+      {
+        content_name: 'Acme App',
+        status: 'blueprint_ready',
+        value: 5000,
+        currency: 'NGN',
+      },
       { eventID: `CompleteRegistration_${sessionId}` }
     );
     expect(fbq).toHaveBeenNthCalledWith(
       3,
       'track',
       'Lead',
-      { content_name: 'Acme App', content_category: 'both' },
+      {
+        content_name: 'Acme App',
+        content_category: 'both',
+        value: 5000,
+        currency: 'NGN',
+      },
       { eventID: `Lead_${sessionId}` }
     );
     expect(fbq).toHaveBeenNthCalledWith(
       4,
       'track',
       'InitiateCheckout',
-      { value: 5000, currency: 'NGN', content_name: 'Acme App', num_items: 1 },
+      {
+        content_name: 'Acme App',
+        content_category: 'both',
+        content_type: 'product',
+        content_ids: [sessionId],
+        num_items: 1,
+        value: 5000,
+        currency: 'NGN',
+      },
       { eventID: `InitiateCheckout_${sessionId}` }
     );
   });
@@ -176,11 +199,12 @@ describe('metaPixel', () => {
       'track',
       'Purchase',
       {
-        value: 5000,
-        currency: 'NGN',
         content_name: 'Acme App',
         content_type: 'product',
+        content_ids: [sessionId],
         num_items: 1,
+        value: 5000,
+        currency: 'NGN',
       },
       { eventID: `Purchase_${sessionId}` }
     );
