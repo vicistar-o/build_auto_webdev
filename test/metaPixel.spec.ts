@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  META_PIXEL_ID,
+  isMetaPixelAllowed,
+  resetMetaPixelDedupForTests,
+  setMetaPixelAllowedOverride,
+  trackMetaCompleteRegistration,
+  trackMetaInitiateCheckout,
+  trackMetaLead,
+  trackMetaPurchase,
+  trackMetaViewContent,
+} from '../src/lib/metaPixel';
+
+function installMockWindow(hostname: string, pathname: string) {
+  const storage = new Map<string, string>();
+  const fbq = vi.fn();
+  const mockWindow = {
+    location: { hostname, pathname },
+    fbq,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+    },
+  };
+  vi.stubGlobal('window', mockWindow);
+  return { fbq, storage };
+}
+
+describe('metaPixel', () => {
+  beforeEach(() => {
+    resetMetaPixelDedupForTests();
+    setMetaPixelAllowedOverride(null);
+  });
+
+  afterEach(() => {
+    setMetaPixelAllowedOverride(null);
+    vi.unstubAllGlobals();
+  });
+
+  it('exports the expected Meta Pixel ID', () => {
+    expect(META_PIXEL_ID).toBe('1302144065367017');
+  });
+
+  it('blocks firing on localhost and /admin routes', () => {
+    const localMock = installMockWindow('localhost', '/');
+    expect(isMetaPixelAllowed()).toBe(false);
+    expect(trackMetaViewContent('sess_local_1', 'website')).toBe(false);
+    expect(localMock.fbq).not.toHaveBeenCalled();
+
+    const adminMock = installMockWindow('build.aliax.xyz', '/admin/funnel');
+    expect(isMetaPixelAllowed()).toBe(false);
+    expect(trackMetaLead('sess_admin_1', 'mobile_app', 'Admin Test')).toBe(false);
+    expect(adminMock.fbq).not.toHaveBeenCalled();
+
+    const prodMock = installMockWindow('build.aliax.xyz', '/');
+    expect(isMetaPixelAllowed()).toBe(true);
+    expect(trackMetaViewContent('sess_prod_1', 'website')).toBe(true);
+    expect(prodMock.fbq).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires ViewContent, CompleteRegistration, Lead, and InitiateCheckout with exact eventID and deduplicates repeated calls', () => {
+    const { fbq } = installMockWindow('build.aliax.xyz', '/');
+    const sessionId = 'sess_dedup_42';
+
+    expect(trackMetaViewContent(sessionId, 'both')).toBe(true);
+    expect(trackMetaViewContent(sessionId, 'both')).toBe(false);
+
+    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App')).toBe(true);
+    expect(trackMetaCompleteRegistration(sessionId, 'both', 'Acme App')).toBe(false);
+
+    expect(trackMetaLead(sessionId, 'both', 'Acme App')).toBe(true);
+    expect(trackMetaLead(sessionId, 'both', 'Acme App')).toBe(false);
+
+    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App')).toBe(true);
+    expect(trackMetaInitiateCheckout(sessionId, 5000, 'NGN', 'Acme App')).toBe(false);
+
+    expect(fbq).toHaveBeenCalledTimes(4);
+    expect(fbq).toHaveBeenNthCalledWith(
+      1,
+      'track',
+      'ViewContent',
+      { content_name: 'both', content_category: 'funnel_entry' },
+      { eventID: `ViewContent_${sessionId}` }
+    );
+    expect(fbq).toHaveBeenNthCalledWith(
+      2,
+      'track',
+      'CompleteRegistration',
+      { content_name: 'Acme App', status: 'blueprint_ready' },
+      { eventID: `CompleteRegistration_${sessionId}` }
+    );
+    expect(fbq).toHaveBeenNthCalledWith(
+      3,
+      'track',
+      'Lead',
+      { content_name: 'Acme App', content_category: 'both' },
+      { eventID: `Lead_${sessionId}` }
+    );
+    expect(fbq).toHaveBeenNthCalledWith(
+      4,
+      'track',
+      'InitiateCheckout',
+      { value: 5000, currency: 'NGN', content_name: 'Acme App', num_items: 1 },
+      { eventID: `InitiateCheckout_${sessionId}` }
+    );
+  });
+
+  it('strictly refuses to fire Purchase unless paymentStatus === "paid", and fires once when paid', () => {
+    const { fbq } = installMockWindow('build.aliax.xyz', '/project/acme-app');
+    const sessionId = 'sess_pay_99';
+
+    expect(trackMetaPurchase(sessionId, 'unpaid', 5000, 'NGN', 'Acme App')).toBe(false);
+    expect(trackMetaPurchase(sessionId, 'proof_uploaded', 5000, 'NGN', 'Acme App')).toBe(false);
+    expect(fbq).not.toHaveBeenCalled();
+
+    expect(trackMetaPurchase(sessionId, 'paid', 5000, 'NGN', 'Acme App')).toBe(true);
+    expect(trackMetaPurchase(sessionId, 'paid', 5000, 'NGN', 'Acme App')).toBe(false);
+
+    expect(fbq).toHaveBeenCalledTimes(1);
+    expect(fbq).toHaveBeenCalledWith(
+      'track',
+      'Purchase',
+      {
+        value: 5000,
+        currency: 'NGN',
+        content_name: 'Acme App',
+        content_type: 'product',
+        num_items: 1,
+      },
+      { eventID: `Purchase_${sessionId}` }
+    );
+  });
+});

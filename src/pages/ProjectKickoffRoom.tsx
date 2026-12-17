@@ -18,6 +18,7 @@ import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
 import { fetchSession, savePaidProject } from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
 import { formatMoney } from '../lib/stage4Pricing';
+import { trackMetaPurchase } from '../lib/metaPixel';
 import {
   buildPaidWhatsAppUrl,
   generateReceiptPng,
@@ -140,6 +141,17 @@ export function ProjectKickoffRoom() {
       active = false;
     };
   }, [slug]);
+
+  useEffect(() => {
+    if (!session || session.paymentStatus !== 'paid') return;
+    const amount =
+      session.paymentAmount > 0
+        ? session.paymentAmount
+        : session.amountNgn || config?.commitmentFee || 5000;
+    const currency = (session.paymentCurrency || 'NGN').toUpperCase();
+    const title = session.projectTitle || session.extractedSpec?.businessName;
+    trackMetaPurchase(session.id, session.paymentStatus, amount, currency, title);
+  }, [session, config]);
 
   useEffect(() => {
     if (!session || !config || session.paymentStatus !== 'paid') return;

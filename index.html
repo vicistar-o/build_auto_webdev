@@ -13,6 +13,31 @@
       name="description"
       content="Aliax Services (CAC BN 9763151). Custom mobile apps and business websites built by Senior Engineers, backed by a signed 1-page written agreement."
     />
+    <script>
+      if (
+        window.location.hostname === 'build.aliax.xyz' &&
+        !window.location.pathname.startsWith('/admin')
+      ) {
+        !(function (f, b, e, v, n, t, s) {
+          if (f.fbq) return;
+          n = f.fbq = function () {
+            n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
+          };
+          if (!f._fbq) f._fbq = n;
+          n.push = n;
+          n.loaded = !0;
+          n.version = '2.0';
+          n.queue = [];
+          t = b.createElement(e);
+          t.async = !0;
+          t.src = v;
+          s = b.getElementsByTagName(e)[0];
+          s.parentNode.insertBefore(t, s);
+        })(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
+        fbq('init', '1302144065367017');
+        fbq('track', 'PageView');
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

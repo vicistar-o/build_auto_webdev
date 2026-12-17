@@ -33,10 +33,15 @@ import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flo
 import { preloadGeoAudio } from '../lib/geoAudio';
 import {
   flushTelemetryQueue,
+  getVisitorId,
   initGlobalTelemetryLifecycle,
   recordTelemetryEvent,
   setTelemetrySessionId,
 } from '../lib/telemetry';
+import {
+  trackMetaCompleteRegistration,
+  trackMetaViewContent,
+} from '../lib/metaPixel';
 import { PresetEntryStage } from '../components/PresetEntryStage';
 import { ScopingArchitectChat } from '../components/ScopingArchitectChat';
 import { BuildTheatreAndPreview } from '../components/BuildTheatreAndPreview';
@@ -363,6 +368,16 @@ export function FunnelHomePage() {
     triggeredFeatureRef.current = triggeredFeature;
     if (session && !session.id.startsWith('pending_')) {
       setTelemetrySessionId(session.id);
+      if (
+        stage === 'preview_ready' &&
+        (session.hasPreview || Boolean(session.previewBlueprint) || Boolean(session.previewHtml))
+      ) {
+        trackMetaCompleteRegistration(
+          session.id,
+          session.projectType,
+          session.projectTitle || session.extractedSpec?.businessName
+        );
+      }
     }
   }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature]);
 
@@ -673,6 +688,10 @@ export function FunnelHomePage() {
     stageRef.current = 'scoping';
     setStage('scoping');
     armHistoryGuard(false);
+    trackMetaViewContent(
+      optimistic.session.id.startsWith('pending_') ? getVisitorId() : optimistic.session.id,
+      projectType
+    );
 
     const createPromise = createScopingSession(projectType).then((data) => {
       if (activeFlowTokenRef.current === flowToken) {

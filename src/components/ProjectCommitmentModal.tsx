@@ -54,6 +54,11 @@ import {
 } from '../lib/geoAudio';
 import { triggerHaptic } from '../lib/haptics';
 import { closeKorapayModal, openKorapayModal } from '../lib/korapayCheckout';
+import {
+  trackMetaInitiateCheckout,
+  trackMetaLead,
+  trackMetaPurchase,
+} from '../lib/metaPixel';
 import { useScrollDepthTracker } from '../lib/telemetry';
 import {
   formatPhoneDisplay,
@@ -779,6 +784,11 @@ function ProjectCommitmentModalInner({
       channel: notifMethod,
       visitorCountry,
     });
+    trackMetaLead(
+      session.id,
+      session.projectType,
+      session.projectTitle || session.extractedSpec?.businessName
+    );
     advanceToStep('notif_confirm');
   };
 
@@ -1016,6 +1026,13 @@ function ProjectCommitmentModalInner({
               'final_commitment',
               { reference: data.reference || init.reference, channel: 'korapay' }
             );
+            trackMetaPurchase(
+              verified.session.id,
+              verified.session.paymentStatus,
+              verified.session.paymentAmount > 0 ? verified.session.paymentAmount : activePayAmount,
+              verified.session.paymentCurrency || activePayCurrency,
+              verified.session.projectTitle || verified.session.extractedSpec?.businessName
+            );
             triggerHaptic('celebration');
             void finalizeToKickoffRoom(verified.session);
           } else {
@@ -1115,6 +1132,12 @@ function ProjectCommitmentModalInner({
       amount: pricing.commitmentAmount,
       currency: pricing.currency,
     });
+    trackMetaInitiateCheckout(
+      session.id,
+      activePayAmount,
+      activePayCurrency,
+      session.projectTitle || session.extractedSpec?.businessName
+    );
     await flushTelemetry(session.id);
 
     try {
@@ -1179,6 +1202,13 @@ function ProjectCommitmentModalInner({
           'conversion',
           'final_commitment',
           { reference: activePayReference, channel: 'korapay_reverify' }
+        );
+        trackMetaPurchase(
+          verified.session.id,
+          verified.session.paymentStatus,
+          verified.session.paymentAmount > 0 ? verified.session.paymentAmount : activePayAmount,
+          verified.session.paymentCurrency || activePayCurrency,
+          verified.session.projectTitle || verified.session.extractedSpec?.businessName
         );
         closeKorapayModal();
         triggerHaptic('celebration');
