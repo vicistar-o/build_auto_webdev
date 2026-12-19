@@ -75,6 +75,7 @@ export interface ExtractedSpec {
   scopeAssuranceBadge: string;
   nigerianOperationalNotes: string[];
   scopingPillars?: ScopingPillars;
+  scopingSource?: 'ai';
 }
 
 export type BlueprintArchetype =

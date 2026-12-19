@@ -98,7 +98,7 @@ async function callOpenRouterChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   maxTokens?: number,
   useJsonFormat = false,
-  timeoutMs = 8500
+  timeoutMs = 12000
 ): Promise<string> {
   const body: Record<string, unknown> = {
     model,
@@ -559,15 +559,15 @@ export async function runScopingTurn(params: {
 
   const model = config.scoping_model || 'openai/gpt-oss-20b';
   const reasoning = resolveReasoningForModel(model, 'medium'); // medium reasoning: measurably fewer labeling slips than low (8/8 vs 7/10 on CBT replay)
-  const scopingMaxTokens = /gpt-oss/i.test(model) ? 1000 : 520;
+  const scopingMaxTokens = /gpt-oss|gemini-3\.[678]-flash/i.test(model) ? 2500 : 1200;
 
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, true, 12000);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, true, 18000);
     } catch (firstErr) {
       if (isAbortOrHardFailure(firstErr)) throw firstErr;
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, false, 9000);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, false, 12000);
     }
 
     const parsed = safeJsonParseObject<{
@@ -646,10 +646,11 @@ export async function runScopingTurn(params: {
     ) {
       // Live AI labeled the turn but forgot the name: ask the SAME live AI once, narrowly, for a working name.
       try {
+        const nameReasoning = resolveReasoningForModel(model, 'low');
         const nameRaw = await callOpenRouterChat(
           apiKey,
           model,
-          reasoning,
+          nameReasoning,
           [
             {
               role: 'system',
@@ -661,9 +662,9 @@ export async function runScopingTurn(params: {
               content: `Project: ${(prevSpec.coreSummary || prevSpec.industry || userCorpusLower).slice(0, 300)}`,
             },
           ],
-          500, // reasoning models spend tokens thinking; 120 starved the JSON
+          1000,
           true,
-          7000
+          10000
         );
         aiNameCandidate = safeJsonParseObject<{ n?: string }>(nameRaw)?.n || '';
       } catch {
@@ -1741,7 +1742,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
 
   const model = config.preview_model || 'openai/gpt-oss-20b';
   const reasoning = resolveReasoningForModel(model, 'off');
-  const blueprintMaxTokens = /gpt-oss/i.test(model) ? 1200 : 900;
+  const blueprintMaxTokens = /gpt-oss|gemini-3\.[678]-flash/i.test(model) ? 3000 : 1800;
 
   try {
     let raw = '';
@@ -1756,7 +1757,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
         ],
         blueprintMaxTokens,
         true,
-        11000
+        18000
       );
     } catch (firstErr) {
       if (isAbortOrHardFailure(firstErr)) throw firstErr;
@@ -1770,7 +1771,7 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
         ],
         blueprintMaxTokens,
         false,
-        8500
+        12000
       );
     }
 
@@ -1876,9 +1877,9 @@ ${transcript}`;
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      12288,
+      16384,
       false,
-      45000
+      60000
     );
     const extracted = extractHtmlDocument(raw);
     if (!extracted || extracted.length < 700) {

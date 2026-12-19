@@ -60,6 +60,7 @@ interface AdminTransaction {
   id: number;
   reference: string;
   amount_ngn: number;
+  currency?: string;
   status: string;
   channel: string;
   created_at: string;
@@ -1391,25 +1392,42 @@ export function AdminDashboard() {
                                 Payment Transactions ({detail.transactions.length})
                               </strong>
                               <div className="forensic-tx-list">
-                                {detail.transactions.map((tx) => (
-                                  <div key={tx.id} className="forensic-tx-row">
-                                    <div>
-                                      <strong className="mono">{tx.reference}</strong>
-                                      <span style={{ marginLeft: 8, color: 'var(--text-muted)' }}>
-                                        {tx.channel}
-                                      </span>
+                                {detail.transactions.map((tx) => {
+                                  const isSuccess = tx.status === 'success' || tx.status === 'paid';
+                                  const isFailed = tx.status === 'failed';
+                                  const txCurrency =
+                                    (tx.currency || detail.session.paymentCurrency || 'NGN').toUpperCase();
+                                  return (
+                                    <div key={tx.id} className="forensic-tx-row">
+                                      <div>
+                                        <strong className="mono">{tx.reference}</strong>
+                                        <span style={{ marginLeft: 8, color: 'var(--text-muted)' }}>
+                                          {tx.channel}
+                                        </span>
+                                      </div>
+                                      <div>
+                                        <strong className="mono">
+                                          {formatMoney(Number(tx.amount_ngn || 0), txCurrency)}
+                                        </strong>
+                                        <span
+                                          className={`status-pill ${isSuccess ? 'paid' : 'proof'}`}
+                                          style={
+                                            isFailed
+                                              ? {
+                                                  marginLeft: 8,
+                                                  background: '#fef2f2',
+                                                  color: '#dc2626',
+                                                  borderColor: '#fecaca',
+                                                }
+                                              : { marginLeft: 8 }
+                                          }
+                                        >
+                                          {tx.status}
+                                        </span>
+                                      </div>
                                     </div>
-                                    <div>
-                                      <strong className="mono">₦{Number(tx.amount_ngn || 0).toLocaleString()}</strong>
-                                      <span
-                                        className={`status-pill ${tx.status === 'paid' ? 'paid' : 'proof'}`}
-                                        style={{ marginLeft: 8 }}
-                                      >
-                                        {tx.status}
-                                      </span>
-                                    </div>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             </div>
                           )}

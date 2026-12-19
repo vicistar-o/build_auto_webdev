@@ -386,7 +386,7 @@ export function FunnelHomePage() {
         );
       }
     }
-  }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature]);
+  }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature, config?.commitmentFee]);
 
   const shouldArmBackGuard = stage !== 'entry' || modalOpen;
 

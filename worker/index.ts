@@ -1,5 +1,5 @@
 import {
-  ensureDbInitialized,
+  ensureMaxVisitedStepCleanup,
   findSessionByIdOrSlug,
   getPlatformConfig,
   getSessionMessages,
@@ -7,6 +7,7 @@ import {
   parsePreviewBlueprint,
   serializeSessionForClient,
   toPublicConfig,
+  withAutoInit,
 } from './db';
 import { formatMoney, getLocalizedStage4Pricing } from '../src/lib/stage4Pricing';
 import {
@@ -664,7 +665,6 @@ export default {
 
       // 9. Funnel telemetry endpoint
       if (path === '/api/telemetry' && method === 'POST') {
-        await ensureDbInitialized(env.DB);
         const body = await readJsonBody<{
           sessionId?: string | null;
           visitorId?: string;
@@ -700,71 +700,73 @@ export default {
             Boolean(ev) && typeof ev === 'object' && !Array.isArray(ev)
         );
 
-        let sessionId = resolvedInitialSessionId;
-        if (!sessionId && visitorId) {
-          const matchedSession = await env.DB.prepare(
-            'SELECT id FROM project_sessions WHERE visitor_id = ? ORDER BY created_at DESC LIMIT 1'
-          )
-            .bind(visitorId)
-            .first<{ id: string }>();
-          if (matchedSession?.id) {
-            sessionId = matchedSession.id;
-          }
-        }
-
-        if (events.length > 0) {
-          await env.DB.batch(
-            events.map((ev) => {
-              const eventId = String(ev.eventId || '').trim().slice(0, 120);
-              const clientSeq = Number.isFinite(Number(ev.clientSeq))
-                ? Math.max(0, Math.floor(Number(ev.clientSeq)))
-                : 0;
-              const clientTs = Number.isFinite(Number(ev.clientTs))
-                ? Math.max(0, Math.floor(Number(ev.clientTs)))
-                : 0;
-              const actionName = String(ev.actionName || '').trim().slice(0, 120) || 'event';
-              const category = String(ev.category || '').trim().slice(0, 60) || 'funnel';
-              const step = String(ev.step || '').trim().slice(0, 60);
-              const metaJson = JSON.stringify(
-                ev.meta && typeof ev.meta === 'object' && !Array.isArray(ev.meta) ? ev.meta : {}
-              );
-              return env.DB.prepare(
-                `INSERT OR IGNORE INTO telemetry_events (
-                  event_id, session_id, visitor_id, client_seq, client_ts,
-                  action_name, category, step, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-              ).bind(
-                eventId,
-                sessionId,
-                visitorId,
-                clientSeq,
-                clientTs,
-                actionName,
-                category,
-                step,
-                metaJson
-              );
-            })
-          );
-        }
-
-        if (sessionId) {
-          if (visitorId) {
-            await env.DB.prepare(
-              `UPDATE telemetry_events
-               SET session_id = ?
-               WHERE visitor_id = ? AND (session_id IS NULL OR session_id = '')`
+        await withAutoInit(env.DB, async () => {
+          let sessionId = resolvedInitialSessionId;
+          if (!sessionId && visitorId) {
+            const matchedSession = await env.DB.prepare(
+              'SELECT id FROM project_sessions WHERE visitor_id = ? ORDER BY created_at DESC LIMIT 1'
             )
-              .bind(sessionId, visitorId)
-              .run();
+              .bind(visitorId)
+              .first<{ id: string }>();
+            if (matchedSession?.id) {
+              sessionId = matchedSession.id;
+            }
           }
 
-          await syncSessionTelemetryStats(env.DB, sessionId, {
-            visitorId,
-            deviceSummary,
-            referrerSource,
-          });
-        }
+          if (events.length > 0) {
+            await env.DB.batch(
+              events.map((ev) => {
+                const eventId = String(ev.eventId || '').trim().slice(0, 120);
+                const clientSeq = Number.isFinite(Number(ev.clientSeq))
+                  ? Math.max(0, Math.floor(Number(ev.clientSeq)))
+                  : 0;
+                const clientTs = Number.isFinite(Number(ev.clientTs))
+                  ? Math.max(0, Math.floor(Number(ev.clientTs)))
+                  : 0;
+                const actionName = String(ev.actionName || '').trim().slice(0, 120) || 'event';
+                const category = String(ev.category || '').trim().slice(0, 60) || 'funnel';
+                const step = String(ev.step || '').trim().slice(0, 60);
+                const metaJson = JSON.stringify(
+                  ev.meta && typeof ev.meta === 'object' && !Array.isArray(ev.meta) ? ev.meta : {}
+                );
+                return env.DB.prepare(
+                  `INSERT OR IGNORE INTO telemetry_events (
+                    event_id, session_id, visitor_id, client_seq, client_ts,
+                    action_name, category, step, meta_json
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                ).bind(
+                  eventId,
+                  sessionId,
+                  visitorId,
+                  clientSeq,
+                  clientTs,
+                  actionName,
+                  category,
+                  step,
+                  metaJson
+                );
+              })
+            );
+          }
+
+          if (sessionId) {
+            if (visitorId) {
+              await env.DB.prepare(
+                `UPDATE telemetry_events
+                 SET session_id = ?
+                 WHERE visitor_id = ? AND (session_id IS NULL OR session_id = '')`
+              )
+                .bind(sessionId, visitorId)
+                .run();
+            }
+
+            await syncSessionTelemetryStats(env.DB, sessionId, {
+              visitorId,
+              deviceSummary,
+              referrerSource,
+            });
+          }
+        });
 
         return jsonResponse({ ok: true, count: events.length });
       }
@@ -1036,7 +1038,6 @@ export default {
 
       // 12. Backup receipt proof upload to Cloudflare R2 (for NIP bank transfer delays or direct transfers)
       if (path === '/api/payments/upload-proof' && method === 'POST') {
-        await ensureDbInitialized(env.DB);
         const formData = await request.formData();
         const sessionId = String(formData.get('sessionId') || '').trim();
         const file = formData.get('proof');
@@ -1110,7 +1111,6 @@ export default {
 
       // 13. Korapay Webhook endpoint (HMAC-SHA256 verified against x-korapay-signature)
       if (path === '/api/webhooks/korapay' && method === 'POST') {
-        await ensureDbInitialized(env.DB);
         const signature = request.headers.get('x-korapay-signature') || '';
         const payload = await readJsonBody<{
           event?: string;
@@ -1141,11 +1141,11 @@ export default {
           const txStatus = String(payload.data.transaction_status || payload.data.status || 'success').toLowerCase();
           const channel = String(payload.data.payment_method || 'bank_transfer');
 
-          const tx = await env.DB.prepare(
-            'SELECT * FROM payment_transactions WHERE reference = ? LIMIT 1'
-          )
-            .bind(paymentRef)
-            .first<PaymentTransactionRow>();
+          const tx = await withAutoInit(env.DB, () =>
+            env.DB.prepare('SELECT * FROM payment_transactions WHERE reference = ? LIMIT 1')
+              .bind(paymentRef)
+              .first<PaymentTransactionRow>()
+          );
 
           const config = await getPlatformConfig(env.DB);
           const txCurrency = (tx?.currency || 'NGN').toUpperCase();
@@ -1194,13 +1194,15 @@ export default {
             payload.data.payment_reference || payload.data.reference || ''
           ).trim();
           if (paymentRef) {
-            await env.DB.prepare(
-              `UPDATE payment_transactions
-               SET status = 'failed', raw_payload_json = ?
-               WHERE reference = ? AND status = 'initialized'`
-            )
-              .bind(JSON.stringify(payload), paymentRef)
-              .run();
+            await withAutoInit(env.DB, () =>
+              env.DB.prepare(
+                `UPDATE payment_transactions
+                 SET status = 'failed', raw_payload_json = ?
+                 WHERE reference = ? AND status = 'initialized'`
+              )
+                .bind(JSON.stringify(payload), paymentRef)
+                .run()
+            );
           }
         }
 
@@ -1246,11 +1248,13 @@ export default {
           const sessionIdQuery = url.searchParams.get('session_id') || '';
           if (!adminOk) {
             if (!sessionIdQuery) return errorResponse('Unauthorized receipt access', 401);
-            const owningSession = await env.DB.prepare(
-              'SELECT id FROM project_sessions WHERE id = ? AND proof_r2_key = ? LIMIT 1'
-            )
-              .bind(sessionIdQuery, r2Key)
-              .first();
+            const owningSession = await withAutoInit(env.DB, () =>
+              env.DB.prepare(
+                'SELECT id FROM project_sessions WHERE id = ? AND proof_r2_key = ? LIMIT 1'
+              )
+                .bind(sessionIdQuery, r2Key)
+                .first()
+            );
             if (!owningSession) return errorResponse('Unauthorized receipt access', 401);
           }
         }
@@ -1288,6 +1292,7 @@ export default {
 
         if (path === '/api/admin/overview' && method === 'GET') {
           const config = await getPlatformConfig(env.DB);
+          await ensureMaxVisitedStepCleanup(env.DB);
           const sessionsRes = await env.DB.prepare(
             `SELECT * FROM project_sessions ORDER BY created_at DESC LIMIT 200`
           ).all<ProjectSessionRow>();
@@ -1515,7 +1520,6 @@ export default {
         }
 
         if (path === '/api/admin/upload-audio' && method === 'POST') {
-          await ensureDbInitialized(env.DB);
           const formData = await request.formData();
           const file = formData.get('audio');
           if (!(file instanceof File)) return errorResponse('Audio file is required');
@@ -1533,11 +1537,13 @@ export default {
           });
 
           const audioUrl = `/api/media/${r2Key}`;
-          await env.DB.prepare(
-            `UPDATE platform_config SET audio_url = ?, updated_at = datetime('now') WHERE id = 1`
-          )
-            .bind(audioUrl)
-            .run();
+          await withAutoInit(env.DB, () =>
+            env.DB.prepare(
+              `UPDATE platform_config SET audio_url = ?, updated_at = datetime('now') WHERE id = 1`
+            )
+              .bind(audioUrl)
+              .run()
+          );
 
           return jsonResponse({ audioUrl });
         }
@@ -1877,19 +1883,28 @@ function computeSessionForensicSummary(
       tabHiddenCount += 1;
     }
 
+    const isScrollAction = action.includes('scroll');
     const scrollCandidate = Number(
-      ev.meta.scrollDepth ?? ev.meta.depth ?? (action.includes('scroll') ? ev.meta.percent : 0) ?? 0
+      ev.meta.depthPct ??
+        ev.meta.scrollDepth ??
+        ev.meta.depth ??
+        (isScrollAction ? (ev.meta.pct ?? ev.meta.percent) : 0) ??
+        0
     );
     if (Number.isFinite(scrollCandidate) && scrollCandidate > maxScrollDepth) {
       maxScrollDepth = Math.min(100, Math.round(scrollCandidate));
     }
 
-    const audioCandidate = Number(
-      ev.meta.audioProgress ??
-        ev.meta.progress ??
-        (action.includes('audio') ? ev.meta.percent : 0) ??
-        0
-    );
+    const isAudioAction = action.includes('audio') || action.includes('voice_note');
+    const audioCandidate =
+      action === 'completed_voice_note'
+        ? 100
+        : Number(
+            ev.meta.audioProgress ??
+              ev.meta.progress ??
+              (isAudioAction ? (ev.meta.pct ?? ev.meta.percent) : 0) ??
+              0
+          );
     if (Number.isFinite(audioCandidate) && audioCandidate > maxAudioProgress) {
       maxAudioProgress = Math.min(100, Math.round(audioCandidate));
     }

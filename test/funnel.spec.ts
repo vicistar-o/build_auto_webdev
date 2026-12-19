@@ -553,7 +553,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       },
       body: JSON.stringify({
         commitment_fee: 5000,
-        admin_whatsapp: '2349037430356',
+        admin_whatsapp: '2347081912104',
       }),
     });
     expect(cfgRes.status).toBe(200);
@@ -2329,7 +2329,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     const { session } = (await createRes.json()) as { session: { id: string } };
 
     let capturedBody: Record<string, unknown> | null = null;
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes('openrouter.ai/api/v1/chat/completions')) {
         capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
@@ -2354,7 +2354,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(res.status).toBe(200);
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.model).toBe('openai/gpt-oss-20b');
-    expect(capturedBody!.max_tokens).toBe(1000);
+    expect(capturedBody!.max_tokens).toBe(2500);
     expect(capturedBody!.reasoning).toEqual({ effort: 'medium', exclude: true });
     expect(capturedBody!.provider).toEqual({
       only: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
@@ -2603,26 +2603,157 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       body: JSON.stringify({ ai_mode: 'instant_only' }),
     });
 
+    try {
+      const createRes = await callWorker('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+      });
+      const { session } = (await createRes.json()) as { session: { id: string } };
+
+      const r1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Let me think' }),
+      });
+      const d1 = (await r1.json()) as {
+        session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+        messages: Array<{ content: string; suggestedReplies: string[] }>;
+      };
+      expect(d1.session.readinessPercent).toBe(25);
+      expect(d1.session.isReadyForPreview).toBe(false);
+      expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
+      expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer/i);
+      expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+    } finally {
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': 'aliax-admin-2026',
+        },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+    }
+  });
+
+  it('persists scopingSource="ai" across D1 reads so mid-conversation 503 failover trusts AI pillars even on custom domains', async () => {
     const createRes = await callWorker('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Custom Tool' }),
     });
     const { session } = (await createRes.json()) as { session: { id: string } };
 
-    const r1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+    let calls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      calls += 1;
+      if (calls === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Got the club roster tracker.', 'Will members pay dues online or is it free?'],
+          q: ['Pay online', 'No payment needed'],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: '',
+          ind: 'Club Directory',
+          plt: 'Web Portal',
+          s: 'Private chess club match pairings and member roster website.',
+          m: ['Member Roster', 'Match Pairings', 'Club Standings'],
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'Service Unavailable' } }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: 'Let me think' }),
+      body: JSON.stringify({
+        content: 'A private chess club website for pairing weekly matches and tracking member standings.',
+      }),
     });
-    const d1 = (await r1.json()) as {
+    expect(t1.status).toBe(200);
+    const d1 = (await t1.json()) as { session: { extractedSpec: ExtractedSpec } };
+    expect(d1.session.extractedSpec.scopingSource).toBe('ai');
+
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Club secretary approves members manually' }),
+    });
+    expect(t2.status).toBe(200);
+    const d2 = (await t2.json()) as {
+      engineSource?: string;
       session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
-      messages: Array<{ content: string; suggestedReplies: string[] }>;
+      messages: Array<{ content: string }>;
     };
-    expect(d1.session.readinessPercent).toBe(25);
-    expect(d1.session.isReadyForPreview).toBe(false);
-    expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
-    expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer/i);
-    expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+    expect(d2.engineSource).toBe('fallback');
+    expect(d2.session.readinessPercent).toBe(88);
+    expect(d2.session.isReadyForPreview).toBe(false);
+    expect(d2.session.extractedSpec.businessName).toBe('');
+    expect(d2.messages[d2.messages.length - 1].content).toContain(
+      'What name should appear on this website?'
+    );
+  });
+
+  it('computes maxScrollDepth and maxAudioProgress from real browser telemetry keys (depthPct, pct, completed_voice_note)', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Browser Telemetry Keys' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+    const baseTs = 1785000000000;
+
+    const telRes = await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: session.id,
+        events: [
+          {
+            eventId: `${session.id}_s1`,
+            clientSeq: 1,
+            clientTs: baseTs + 1000,
+            actionName: 'scroll_depth',
+            category: 'engagement',
+            step: 'preview_ready',
+            meta: { depthPct: 75 },
+          },
+          {
+            eventId: `${session.id}_a1`,
+            clientSeq: 2,
+            clientTs: baseTs + 2000,
+            actionName: 'audio_milestone',
+            category: 'engagement',
+            step: 'final_commitment',
+            meta: { pct: 50 },
+          },
+          {
+            eventId: `${session.id}_a2`,
+            clientSeq: 3,
+            clientTs: baseTs + 3000,
+            actionName: 'completed_voice_note',
+            category: 'engagement',
+            step: 'final_commitment',
+            meta: { pct: 100 },
+          },
+        ],
+      }),
+    });
+    expect(telRes.status).toBe(200);
+
+    const adminRes = await callWorker(`/api/admin/sessions/${session.id}`, {
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(adminRes.status).toBe(200);
+    const adminData = (await adminRes.json()) as {
+      forensicSummary: { maxScrollDepth: number; maxAudioProgress: number };
+    };
+    expect(adminData.forensicSummary.maxScrollDepth).toBe(75);
+    expect(adminData.forensicSummary.maxAudioProgress).toBe(100);
   });
 });

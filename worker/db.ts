@@ -252,6 +252,9 @@ async function ensureProjectSessionsColumns(db: D1Database): Promise<void> {
 
 const LEGACY_DEFAULT_WA = '2349037' + '430356';
 
+let dbSchemaReady = false;
+let dbInitPromise: Promise<void> | null = null;
+
 async function ensurePlatformConfigDefaults(db: D1Database): Promise<void> {
   await db
     .prepare(
@@ -261,7 +264,7 @@ async function ensurePlatformConfigDefaults(db: D1Database): Promise<void> {
     .run();
 }
 
-async function ensureMaxVisitedStepCleanup(db: D1Database): Promise<void> {
+export async function ensureMaxVisitedStepCleanup(db: D1Database): Promise<void> {
   await db
     .prepare(
       `UPDATE project_sessions
@@ -275,53 +278,102 @@ async function ensureMaxVisitedStepCleanup(db: D1Database): Promise<void> {
     .run();
 }
 
-export async function ensureDbInitialized(db: D1Database): Promise<void> {
+async function runDbInitialization(db: D1Database): Promise<void> {
   try {
-    const row = await db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1').first();
-    if (row) {
+    const [cfgRes] = await db.batch([
+      db.prepare('SELECT id, ai_mode FROM platform_config WHERE id = 1'),
+      db.prepare(
+        `SELECT visitor_country, launch_timeline, budget_range, payment_currency, payment_amount,
+                visitor_id, device_summary, referrer_source, admin_flag, admin_notes,
+                last_event_name, last_event_at, event_count
+         FROM project_sessions LIMIT 0`
+      ),
+      db.prepare('SELECT event_id, visitor_id, client_seq, client_ts FROM telemetry_events LIMIT 0'),
+    ]);
+    if ((cfgRes.results?.length ?? 0) > 0) {
+      await ensurePlatformConfigDefaults(db);
+      await ensureMaxVisitedStepCleanup(db);
+      dbSchemaReady = true;
+      return;
+    }
+  } catch {
+    // Either fresh DB or missing column(s) — fall through to targeted migration / full schema
+  }
+
+  try {
+    const existing = await db.prepare('SELECT id FROM platform_config WHERE id = 1').first();
+    if (existing) {
+      try {
+        await db.prepare('SELECT ai_mode FROM platform_config LIMIT 1').first();
+      } catch {
+        await db
+          .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
+          .run();
+      }
       await ensureProjectSessionsColumns(db);
       await ensureTelemetryEventsColumns(db);
       await ensurePlatformConfigDefaults(db);
       await ensureMaxVisitedStepCleanup(db);
+      dbSchemaReady = true;
       return;
     }
   } catch {
-    // Either table missing on fresh D1 or ai_mode column not yet migrated
-    try {
-      const existing = await db.prepare('SELECT id FROM platform_config WHERE id = 1').first();
-      if (existing) {
-        await db
-          .prepare("ALTER TABLE platform_config ADD COLUMN ai_mode TEXT NOT NULL DEFAULT 'hybrid'")
-          .run();
-        await ensureProjectSessionsColumns(db);
-        await ensureTelemetryEventsColumns(db);
-        await ensurePlatformConfigDefaults(db);
-        await ensureMaxVisitedStepCleanup(db);
-        return;
-      }
-    } catch {
-      // Fresh DB — run full schema batch below
-    }
+    // Fresh DB — run full schema batch below
   }
+
   await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+  dbSchemaReady = true;
+}
+
+export async function ensureDbInitialized(db: D1Database, force = false): Promise<void> {
+  if (dbSchemaReady && !force) return;
+  if (dbInitPromise && !force) {
+    await dbInitPromise;
+    return;
+  }
+  const run = runDbInitialization(db).finally(() => {
+    if (dbInitPromise === run) {
+      dbInitPromise = null;
+    }
+  });
+  dbInitPromise = run;
+  await run;
+}
+
+export async function withAutoInit<T>(db: D1Database, fn: () => Promise<T>): Promise<T> {
+  if (!dbSchemaReady) {
+    await ensureDbInitialized(db);
+  }
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such (?:table|column)/i.test(msg)) {
+      dbSchemaReady = false;
+      await ensureDbInitialized(db, true);
+      return await fn();
+    }
+    throw err;
+  }
 }
 
 export async function getPlatformConfig(db: D1Database): Promise<PlatformConfigRow> {
-  await ensureDbInitialized(db);
-  const row = await db
-    .prepare('SELECT * FROM platform_config WHERE id = 1')
-    .first<PlatformConfigRow>();
-  if (!row) {
-    await db.prepare('INSERT OR IGNORE INTO platform_config (id) VALUES (1)').run();
-    const inserted = await db
+  return withAutoInit(db, async () => {
+    const row = await db
       .prepare('SELECT * FROM platform_config WHERE id = 1')
       .first<PlatformConfigRow>();
-    if (!inserted) {
-      throw new Error('Failed to load platform_config row');
+    if (!row) {
+      await db.prepare('INSERT OR IGNORE INTO platform_config (id) VALUES (1)').run();
+      const inserted = await db
+        .prepare('SELECT * FROM platform_config WHERE id = 1')
+        .first<PlatformConfigRow>();
+      if (!inserted) {
+        throw new Error('Failed to load platform_config row');
+      }
+      return inserted;
     }
-    return inserted;
-  }
-  return row;
+    return row;
+  });
 }
 
 export function toPublicConfig(row: PlatformConfigRow, env: AppEnv): PublicPlatformConfig {
@@ -387,6 +439,7 @@ export function parseExtractedSpec(raw: string): ExtractedSpec {
               name: Boolean(parsed.scopingPillars.name),
             }
           : undefined,
+      scopingSource: parsed.scopingSource === 'ai' ? 'ai' : undefined,
     };
   } catch {
     return fallback;
@@ -397,11 +450,12 @@ export async function findSessionByIdOrSlug(
   db: D1Database,
   idOrSlug: string
 ): Promise<ProjectSessionRow | null> {
-  await ensureDbInitialized(db);
-  return db
-    .prepare('SELECT * FROM project_sessions WHERE id = ? OR slug = ? OR reference_code = ? LIMIT 1')
-    .bind(idOrSlug, idOrSlug, idOrSlug.toUpperCase())
-    .first<ProjectSessionRow>();
+  return withAutoInit(db, () =>
+    db
+      .prepare('SELECT * FROM project_sessions WHERE id = ? OR slug = ? OR reference_code = ? LIMIT 1')
+      .bind(idOrSlug, idOrSlug, idOrSlug.toUpperCase())
+      .first<ProjectSessionRow>()
+  );
 }
 
 export async function getSessionMessages(

@@ -485,6 +485,7 @@ export async function fetchAdminSessionDetail(passcode: string, sessionId: strin
       id: number;
       reference: string;
       amount_ngn: number;
+      currency?: string;
       status: string;
       channel: string;
       created_at: string;
