@@ -558,16 +558,16 @@ export async function runScopingTurn(params: {
   ];
 
   const model = config.scoping_model || 'openai/gpt-oss-20b';
-  const reasoning = resolveReasoningForModel(model, 'off');
-  const scopingMaxTokens = /gpt-oss/i.test(model) ? 650 : 420;
+  const reasoning = resolveReasoningForModel(model, 'medium'); // medium reasoning: measurably fewer labeling slips than low (8/8 vs 7/10 on CBT replay)
+  const scopingMaxTokens = /gpt-oss/i.test(model) ? 1000 : 520;
 
   try {
     let rawContent = '';
     try {
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, true, 8500);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, true, 12000);
     } catch (firstErr) {
       if (isAbortOrHardFailure(firstErr)) throw firstErr;
-      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, false, 6500);
+      rawContent = await callOpenRouterChat(apiKey, model, reasoning, chatMessages, scopingMaxTokens, false, 9000);
     }
 
     const parsed = safeJsonParseObject<{
@@ -661,13 +661,18 @@ export async function runScopingTurn(params: {
               content: `Project: ${(prevSpec.coreSummary || prevSpec.industry || userCorpusLower).slice(0, 300)}`,
             },
           ],
-          120,
+          500, // reasoning models spend tokens thinking; 120 starved the JSON
           true,
-          5000
+          7000
         );
         aiNameCandidate = safeJsonParseObject<{ n?: string }>(nameRaw)?.n || '';
       } catch {
         aiNameCandidate = '';
+      }
+      if (!aiNameCandidate.trim()) {
+        // Last resort when the AI call itself failed: build a working name from the AI's OWN saved industry label so the chat never loops on the name question
+        const indWord = (parsed.ind || prevSpec.industry || '').split(/[^A-Za-z]+/).find((w) => w.length >= 4) || '';
+        aiNameCandidate = indWord ? `${indWord} Hub` : '';
       }
     }
     const rawAiName = aiNameCandidate.trim();

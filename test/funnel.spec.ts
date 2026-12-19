@@ -1382,7 +1382,65 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(t3Json.session.readinessPercent).toBe(88);
     expect(t3Json.session.extractedSpec.businessName).toBe('');
     expect(t3Json.session.extractedSpec.coreSummary).toContain('Offline school CBT app');
-    expect(t3Json.messages[t3Json.messages.length - 1].content).toContain('What name should appear on this mobile app?');
+  });
+
+  it('in instant_only mode still continues from pillars live AI saved earlier (never re-guesses or misnames the answer)', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Education' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      return mockOpenRouterScopingJson({
+        r: ['Students can run WAEC, NECO, and UTME exams offline.', 'How will students unlock access?'],
+        q: [],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Education & Offline CBT',
+        plt: 'Android, Tablets & Lab PCs',
+        s: 'Offline school CBT app for WAEC, NECO, and UTME past questions in computer labs.',
+        m: ['Offline CBT Runner', 'WAEC/NECO/UTME Bank', 'Lab PC Sync'],
+      });
+    });
+
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Offline CBT app for WAEC, NECO and UTME in our school computer lab' }),
+    });
+
+    await callWorker('/api/admin/config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-admin-passcode': 'aliax-admin-2026' },
+      body: JSON.stringify({ ai_mode: 'instant_only' }),
+    });
+    try {
+      const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Students will use school-issued scratch PINs, no online payment' }),
+      });
+      const t2Json = (await t2.json()) as {
+        session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: { businessName: string } };
+        messages: Array<{ role: string; content: string }>;
+        engineSource?: string;
+      };
+      expect(t2Json.engineSource).toBe('fallback');
+      expect(t2Json.session.readinessPercent).toBe(88);
+      expect(t2Json.session.isReadyForPreview).toBe(false);
+      expect(t2Json.session.extractedSpec.businessName).toBe('');
+      expect(t2Json.messages[t2Json.messages.length - 1].content).toContain('What name should appear on this mobile app?');
+    } finally {
+      await callWorker('/api/admin/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'x-admin-passcode': 'aliax-admin-2026' },
+        body: JSON.stringify({ ai_mode: 'hybrid' }),
+      });
+    }
   });
 
   it('preserves honorific brand names, classifies estate_gate/ajo_thrift/agro-tractor accurately, and blocks pins_only price leaks + junk actionLabels', async () => {
@@ -2296,8 +2354,8 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(res.status).toBe(200);
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!.model).toBe('openai/gpt-oss-20b');
-    expect(capturedBody!.max_tokens).toBe(650);
-    expect(capturedBody!.reasoning).toEqual({ effort: 'low', exclude: true });
+    expect(capturedBody!.max_tokens).toBe(1000);
+    expect(capturedBody!.reasoning).toEqual({ effort: 'medium', exclude: true });
     expect(capturedBody!.provider).toEqual({
       only: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
       order: ['CoreWeave', 'DeepInfra', 'Amazon Bedrock'],
