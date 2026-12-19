@@ -1443,6 +1443,50 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     }
   });
 
+  it('never loops on "Take your time": a tapped starter chip is a real answer even if the AI mislabels c.idea=false', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Business' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      // Misbehaving AI: always stalls and never sets c.idea
+      return mockOpenRouterScopingJson({
+        r: ['Take your time.', "Whenever you're ready, tell me in plain words what you want this website to help people do."],
+        q: ['Sell products online', 'Take bookings', 'Share info & services'],
+        c: { idea: false, actions: false, access: false, name: false },
+        n: '',
+        ind: '',
+        plt: '',
+        s: '',
+        m: [],
+      });
+    });
+
+    const send = async (content: string) => {
+      const res = await callWorker(`/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      });
+      return (await res.json()) as {
+        session: { readinessPercent: number };
+        messages: Array<{ role: string; content: string }>;
+      };
+    };
+
+    await send('For business');
+    const afterChip = await send('Share info & services');
+    expect(afterChip.session.readinessPercent).toBe(48);
+    const lastReply = afterChip.messages[afterChip.messages.length - 1].content;
+    expect(lastReply).not.toMatch(/take your time|whenever you'?re ready/i);
+    expect(lastReply).toContain('What is the main thing people or staff will do');
+  });
+
   it('preserves honorific brand names, classifies estate_gate/ajo_thrift/agro-tractor accurately, and blocks pins_only price leaks + junk actionLabels', async () => {
     // 1. Honorific brand extraction (must not truncate at "St.")
     const stJudeSignals = extractClientSignals(

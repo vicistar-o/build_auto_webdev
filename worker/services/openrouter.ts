@@ -345,6 +345,7 @@ Strict Sequential Pillars (update boolean checklist c ONLY from real verified us
 1. c.idea: Set true ONLY once the user actually describes what their app/website is for and who uses it (e.g. selling shoes, school CBT, clinic booking, laundry pickup).
    - If the user is stalling, thinking, confused, or gave no real project info ("Let me think", "I'm still thinking", "hold on", "My business", "idk"):
      * Keep c.idea=false (and actions=false, access=false, name=false).
+     * IMPORTANT: a tapped starter chip ("Sell products online", "Take bookings", "Share info & services", "Track orders or records") IS a real answer: set c.idea=true and ask ONE specific actions question. If the turn has hint=user_already_answered_idea, you MUST set c.idea=true and NEVER say "Take your time" again. Use stall replies ONLY for true stalling and never twice in a row.
      * Respond calmly and patiently in 1-2 short everyday sentences (e.g. "Take your time.", "Whenever you're ready, tell me in plain words what you want this website to help people do.").
      * Offer 3 helpful everyday starter chips in q (e.g. ["Sell products online","Take bookings","Share info & services"]) ONLY when c.idea=false.
      * NEVER ask about payments, bank transfers, or project names while c.idea=false!
@@ -412,6 +413,11 @@ function recoverExactBrandCasing(
   }
 
   return trimmed;
+}
+
+// Number of earlier assistant turns that were pure stalling responses ("Take your time", "Whenever you're ready")
+function substantivePriorStalls(history: ScopingMessageRow[]): number {
+  return history.filter((m) => m.role === 'assistant' && /take your time|whenever you'?re ready/i.test(m.content)).length;
 }
 
 export async function runScopingTurn(params: {
@@ -549,7 +555,12 @@ export async function runScopingTurn(params: {
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
     : '|mkt_clarify=0';
-  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  // Starter chips we ourselves offered are REAL answers; and after repeated non-stalling answers the AI must move on (no endless "Take your time" loops)
+  const STARTER_CHIPS = new Set(['sell products online', 'take bookings', 'share info & services', 'track orders or records']);
+  const tappedStarterChip = STARTER_CHIPS.has(userMessage.trim().toLowerCase());
+  const forceIdea = !prevPillars.idea && !stalling && (tappedStarterChip || userTurnNumber >= 3 || (userTurnNumber >= 2 && substantivePriorStalls(history) >= 1));
+  const ideaHint = forceIdea ? '|hint=user_already_answered_idea:set c.idea=true,ask ONE specific actions question,no take-your-time' : '';
+  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}${ideaHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -732,7 +743,7 @@ export async function runScopingTurn(params: {
           (!prevPillars.idea || /pay inside|bank transfer|pay online|scratch pin|\bpins?\b|log ?in|access|school accounts?/i.test(
             finalReplies.join(' ')
           ));
-        const idea = prevPillars.idea || Boolean(aiC.idea) || aiMovedPastIdea;
+        const idea = prevPillars.idea || Boolean(aiC.idea) || aiMovedPastIdea || forceIdea;
         const actions = idea && (prevPillars.actions || Boolean(aiC.actions) || (prevPillars.idea && aiMovedPastIdea));
         // Access can only be confirmed one turn AFTER actions was already confirmed (user must actually answer the access question)
         const aiAskedForName = /what name|name should appear|working name/i.test(finalReplies.join(' '));
@@ -782,7 +793,7 @@ export async function runScopingTurn(params: {
         suggestions = rawSuggestions
           .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
           .slice(0, 3);
-        if (/what name|name should appear|working name/i.test(finalReplies.join(' '))) {
+        if (/what name|name should appear|working name|take your time|whenever you'?re ready/i.test(finalReplies.join(' '))) {
           finalReplies = [`What is the main thing people or staff will do inside this ${productLabel}?`];
           suggestions = [];
         }
