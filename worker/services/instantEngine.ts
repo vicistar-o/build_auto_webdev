@@ -626,7 +626,7 @@ function isLikelyBrandNameCandidate(raw: string): boolean {
   if (isDecliningName(lower)) return false;
   if (OPENING_PRESETS.has(lower)) return false;
   if (
-    /\b(?:how\s+much|what\s+is\s+the\s+price|price|cost|quote|budget|call\s+me|whatsapp|send\s+(?:me|demo|sample)|we\s+use|abeg|please)\b/i.test(
+    /\b(?:how\s+much|what\s+is\s+the\s+price|price|cost|quote|budget|call\s+me|whatsapp|send\s+(?:me|demo|sample)|we\s+use|abeg|please|obviously|they\s+would|yes\s+they|let\s+me|thinking|i\s+want|i\s+need|we\s+will|do\s+that|see\s+result|see\s+rsult|no\s+payment|they\s+do|we\s+have|we\s+can)\b/i.test(
       lower
     )
   ) {
@@ -1303,8 +1303,18 @@ export function extractClientSignals(
     invalidNameAttempt = false;
   }
 
-  // Turn 4+ standalone brand rescue: accept a clean leading brand phrase on the latest message even if prevAssistant phrasing varied
-  if (!brandName && userMessages.length >= 4 && latestMessage && !isDecliningName(latestMessage)) {
+  // Standalone brand rescue: ONLY when the assistant actually asked for a name (or access pillar is already done)
+  const lastAssistantMsg = [...allMessages].reverse().find((m) => m.role === 'assistant')?.content || '';
+  const lastAskedForName =
+    /\bwhat name\b|\bwhat is the name\b|\bname for this\b|\bname should appear\b|\bproject name\b|\bput on this project\b|\bshort (?:project or brand )?name\b/i.test(
+      lastAssistantMsg
+    );
+  if (
+    !brandName &&
+    (lastAskedForName || prevSpec.scopingPillars?.access) &&
+    latestMessage &&
+    !isDecliningName(latestMessage)
+  ) {
     const strippedLatest = stripNameLeadIn(latestMessage);
     const leadingLatest = extractLeadingBrandPhrase(strippedLatest);
     const rescueCandidate = isLikelyBrandNameCandidate(strippedLatest)
@@ -1800,6 +1810,7 @@ export function runInstantScopingTurn(params: {
   prevSpec: ExtractedSpec;
   visitorCountry?: string;
   forceFinalizeNameOnly?: boolean;
+  trustPrevPillars?: boolean;
 }): InstantScopingResult {
   const {
     userMessage,
@@ -1808,12 +1819,14 @@ export function runInstantScopingTurn(params: {
     prevSpec,
     visitorCountry = 'NG',
     forceFinalizeNameOnly = false,
+  trustPrevPillars = false,
   } = params;
   const substantivePriorTurns = history.filter(
     (m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim().toLowerCase())
   ).length;
   const userTurnNumber = substantivePriorTurns + 1;
 
+  const hasExplicitPrevPillars = Boolean(prevSpec.scopingPillars) && trustPrevPillars;
   const prevPillars = prevSpec.scopingPillars || {
     idea: Boolean(prevSpec.coreSummary && prevSpec.coreSummary.trim().length > 10),
     actions: false,
@@ -1874,7 +1887,9 @@ export function runInstantScopingTurn(params: {
   const meta = getEffectiveDomainMeta(signals.domain, signals.subVariant);
 
   const platformsText =
-    signals.devicePref === 'phones_only'
+    hasExplicitPrevPillars && prevSpec.platforms && prevSpec.platforms.trim()
+      ? prevSpec.platforms.trim()
+      : signals.devicePref === 'phones_only'
       ? 'Android & iPhone'
       : signals.devicePref === 'laptops_only'
       ? 'Laptops & Desktop Computers'
@@ -1986,13 +2001,114 @@ export function runInstantScopingTurn(params: {
     keyModules: mergedModules.length > 0 ? mergedModules : meta.defaultModules,
     scopeAssuranceBadge: prevSpec.scopeAssuranceBadge || meta.scopeAssurance,
     nigerianOperationalNotes: Array.from(new Set(notes)).slice(0, 3),
-    scopingPillars: {
-      idea: true,
-      actions: true,
-      access: signals.paymentPref !== 'unknown',
-      name: Boolean(signals.brandName || prevSpec.businessName),
-    },
+    scopingPillars: hasExplicitPrevPillars
+      ? { ...prevPillars }
+      : {
+          idea: true,
+          actions: true,
+          access: signals.paymentPref !== 'unknown',
+          name: Boolean(signals.brandName || prevSpec.businessName),
+        },
   };
+
+  const productLabel =
+    projectType === 'mobile_app'
+      ? 'mobile app'
+      : projectType === 'website'
+      ? 'website'
+      : 'website and app';
+
+  // Pillar-aware emergency failover when Live AI already saved prevSpec.scopingPillars on earlier turns
+  if (hasExplicitPrevPillars && prevPillars.idea && !forceFinalizeNameOnly) {
+    if (!prevPillars.actions) {
+      const isCbt = signals.domain === 'cbt_school' && signals.subVariant === 'default';
+      const q = isCbt
+        ? 'How should students unlock access: online payment, scratch PINs, or both?'
+        : market.code === 'NG'
+        ? 'Will people pay inside it, send bank transfers, or is no payment needed?'
+        : `Will people pay online (${market.onlinePayItems[0]}), pay by transfer/invoice, or is no payment needed?`;
+      return {
+        reply: q,
+        replies: [q],
+        suggestedReplies: isCbt
+          ? ['Online + scratch PINs', 'Scratch PINs only']
+          : ['Pay online', 'Bank transfer', 'No payment needed'],
+        readinessPercent: 70,
+        isReadyForPreview: false,
+        extractedSpec: {
+          ...extractedSpec,
+          scopingPillars: { idea: true, actions: true, access: false, name: false },
+        },
+        usedFallback: true,
+      };
+    }
+
+    if (!prevPillars.access) {
+      const q = `What name should appear on this ${productLabel}?`;
+      return {
+        reply: q,
+        replies: [q],
+        suggestedReplies: ["I don't have a name yet"],
+        readinessPercent: 88,
+        isReadyForPreview: false,
+        extractedSpec: {
+          ...extractedSpec,
+          businessName: '',
+          scopingPillars: { idea: true, actions: true, access: true, name: false },
+        },
+        usedFallback: true,
+      };
+    }
+
+    if (!prevPillars.name) {
+      if (signals.invalidNameAttempt && !signals.brandName && !signals.userDeclinedName) {
+        const retryMsg = `Enter a short name (2 to 4 words) for this ${productLabel}, or select "I don't have a name yet" below.`;
+        return {
+          reply: retryMsg,
+          replies: [retryMsg],
+          suggestedReplies: ["I don't have a name yet"],
+          readinessPercent: 88,
+          isReadyForPreview: false,
+          extractedSpec: {
+            ...extractedSpec,
+            businessName: '',
+            scopingPillars: { idea: true, actions: true, access: true, name: false },
+          },
+          usedFallback: true,
+        };
+      }
+      let usedWorkingName = false;
+      if (!extractedSpec.businessName) {
+        extractedSpec.businessName = deriveWorkingName(
+          signals.domain,
+          signals.subVariant,
+          signals.coreIdea,
+          projectType
+        );
+        extractedSpec.projectTitle = extractedSpec.businessName;
+        usedWorkingName = true;
+      }
+      extractedSpec.scopingPillars = { idea: true, actions: true, access: true, name: true };
+      const finalReplies = usedWorkingName
+        ? [
+            `Working name set to ${extractedSpec.businessName}. You can rename this later.`,
+            'Open the system blueprint below to review the layout.',
+          ]
+        : [
+            `Brief recorded for ${extractedSpec.businessName}.`,
+            'Open the system blueprint below to review the layout.',
+          ];
+      return {
+        reply: finalReplies.join('\n\n'),
+        replies: finalReplies,
+        suggestedReplies: [],
+        readinessPercent: 100,
+        isReadyForPreview: true,
+        extractedSpec,
+        usedFallback: true,
+      };
+    }
+  }
 
   // When finalizing a live AI naming prompt, never loop backwards to ask devices/market/payments.
   if (forceFinalizeNameOnly) {

@@ -311,18 +311,28 @@ export function isStallingOrNonAnswer(text: string, prevPillars?: ScopingPillars
   return false;
 }
 
-// 100% STATIC cacheable system prompt (~520 tokens) — zero per-user variables inside system message!
-const COMPACT_SCOPING_SYSTEM = `You are a calm, senior Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
+// 100% STATIC cacheable system prompt (~580 tokens) — zero per-user variables inside system message!
+const COMPACT_SCOPING_SYSTEM = `You are a calm, sharp Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
 Tone & English Rules:
 - Warm, direct, plain everyday English that any regular person understands instantly.
 - ZERO tech jargon ("approval chain", "permissions", "fulfillment", "reconciliation", "PWA", "FCCPC", "workflow", "architecture", "modules", "stakeholders") inside user-facing replies r.
 - ZERO hype or filler ("Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "sir", "boss", "Your blueprint is ready", em-dashes, bullets).
-- NEVER start with "Okay", "Got it", "I understand", "We will build", "Confirming:", or "is noted".
+- NEVER start with "Sure,", "Okay", "Got it", "I understand", "We will build", "Confirming:", or "is noted".
 - Never assume they own a business; say "this app/website/project" or "people using it". Never quote prices.
 - Use geo/mkt silently (never say "I see you are in X"). Match currency/examples to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
-- Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"c":{"idea":false,"actions":false,"access":false,"name":false},"n":"","s":"1-2 sentence plain summary of what is clear so far","m":[]}
+- Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"c":{"idea":false,"actions":false,"access":false,"name":false},"n":"","ind":"","plt":"","s":"","m":[]}
+  * ind: crisp 2-4 word industry/category label (e.g. "Education & Offline CBT", "Fashion E-Commerce", "Church & Community").
+  * plt: crisp platforms label (e.g. "Android, Tablets & Lab PCs", "Mobile-First Web Platform").
+  * s: crisp 1-2 sentence plain summary of ALL confirmed user details so far.
+  * m: 3-6 concrete planned feature labels tailored to their real answers.
+  * n: ONLY filled when user explicitly gave a real brand/school/app name OR after Pillars 1-3 are all true and user said "I don't have a name yet" (in which case invent a crisp, domain-authentic 2-word working name like "ExamCore CBT" or "EduLab Offline").
 - r: 1 or 2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
 - Price-fishing: If user asks price/cost first, explain calmly in 1 plain sentence that cost depends on what the project needs to do (simple showcase vs online orders, bookings, or payments), then ask ONE simple question about their idea. Keep c.idea=false if idea is not yet clear.
+
+Question Intelligence (CRITICAL):
+- Act like a sharp Principal Engineer, NOT a clueless chatbot. NEVER ask obvious questions that every app in that category already does (e.g., never ask if CBT students view questions/results, never ask if store customers browse products, never ask if users log in).
+- If the user's message already covers both what the app does AND how people use it (for example: offline school CBT with WAEC/NECO/UTME past questions and computer labs), set BOTH c.idea=true and c.actions=true immediately and ask ONE genuinely useful operational question (such as how teachers upload exams, or how students get access — PINs, school accounts, or payments)!
+- Only ask for the project name ONCE c.idea, c.actions, and c.access are all true and n is still empty. When asking for the name, ask: "What name should appear on this <mobile app/website/website and app>?" with q:["I don't have a name yet"].
 
 Strict Sequential Pillars (update boolean checklist c ONLY from real verified user info):
 1. c.idea: Set true ONLY once the user actually describes what their app/website is for and who uses it (e.g. selling shoes, school CBT, clinic booking, laundry pickup).
@@ -331,11 +341,11 @@ Strict Sequential Pillars (update boolean checklist c ONLY from real verified us
      * Respond calmly and patiently in 1-2 short everyday sentences (e.g. "Take your time.", "Whenever you're ready, tell me in plain words what you want this website to help people do.").
      * Offer 3 helpful everyday starter chips in q (e.g. ["Sell products online","Take bookings","Share info & services"]) ONLY when c.idea=false.
      * NEVER ask about payments, bank transfers, or project names while c.idea=false!
-     * NEVER invent a working name or generic modules (leave n="", s="", m=[]) while c.idea=false!
+     * NEVER invent a working name or generic modules (leave n="", ind="", plt="", s="", m=[]) while c.idea=false!
 2. c.actions: Set true ONLY once c.idea=true AND you know the main thing users or staff do inside it day-to-day. Until c.actions=true, ONLY ask 1 simple question about main actions!
-3. c.access: Set true ONLY once c.idea=true AND c.actions=true AND payments/access/market is answered (or already clearly stated by user).
+3. c.access: Set true ONLY once c.idea=true AND c.actions=true were ALREADY true in pillars= at the start of this turn AND the user's latest message actually answers how people get access / pay (or no payment needed). NEVER set c.access=true on the same turn you first ask the access question. Never set c.name=true or fill n until pillars= already shows access:1.
    - If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"].
-   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay inside it, send bank transfers, or is no payment needed?).
+   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay inside it, send bank transfers, use scratch PINs, or is no payment needed?).
 4. c.name: Set true ONLY once c.idea=true AND c.actions=true AND c.access=true AND the user gave a real brand name OR tapped "I don't have a name yet".
    - If unnamed after Pillars 1-3 are all true, ask: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"].
    - ONLY when Pillars 1-3 are ALL true and user says they don't have a name yet (or asks you to pick), invent ONE crisp, authentic 2-word brand name tailored to their REAL idea (NEVER generic like "Think Hub", "Verve Platform", "Apex Hub", "Custom App", or "NovaApp"), set n=<invented name>, c.name=true, q=[], r=["We'll use <invented name> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
@@ -460,46 +470,26 @@ export async function runScopingTurn(params: {
     );
   const canFinalizeName = prevPillars.access || prevReadiness >= 80;
 
-  // Zero-cost fast-path for post-blueprint extra notes or explicit user-typed brand name lock (ONLY after Pillars 1-3).
-  // When the user taps "I don't have a name yet", stay on LIVE AI so it invents a crisp, domain-tailored name!
-  if (
-    alreadyReady ||
-    (canFinalizeName && userTurnNumber >= 2 && isAnsweringNamePrompt && !isNoNameResponse && !stalling) ||
-    (canFinalizeName && userTurnNumber >= 9 && Boolean(prevSpec.businessName) && !stalling)
-  ) {
-    const fast = runInstantScopingTurn({
-      userMessage,
-      history,
-      projectType,
-      prevSpec,
-      visitorCountry,
-      forceFinalizeNameOnly: true,
-    });
-    // Preserve the richer AI-synthesized summary & modules captured during live scoping
-    const preservedSummary =
-      prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fast.extractedSpec.coreSummary.trim().length
-        ? prevSpec.coreSummary.trim()
-        : fast.extractedSpec.coreSummary;
-    const preservedModules =
-      prevSpec.keyModules && prevSpec.keyModules.length >= 3
-        ? Array.from(new Set([...prevSpec.keyModules, ...fast.extractedSpec.keyModules])).slice(0, 6)
-        : fast.extractedSpec.keyModules;
-    const readyReplies = alreadyReady
-      ? [
-          `Note saved for ${fast.extractedSpec.businessName || prevSpec.businessName || 'your project'}.`,
-          'Open your preview below to review the updated layout.',
-        ]
-      : fast.replies;
+  // Zero-cost fast-path ONLY for alreadyReady === true (post-blueprint extra note saved cleanly without touching businessName or calling instantEngine)
+  if (alreadyReady) {
+    const readyReplies = [
+      `Note saved for ${prevSpec.businessName || prevSpec.projectTitle || 'your project'}.`,
+      'Open your preview below to review the updated layout.',
+    ];
     return {
-      ...fast,
       reply: readyReplies.join('\n\n'),
       replies: readyReplies,
-      isReadyForPreview: alreadyReady ? true : fast.isReadyForPreview,
-      readinessPercent: alreadyReady ? 100 : fast.readinessPercent,
+      suggestedReplies: [],
+      readinessPercent: 100,
+      isReadyForPreview: true,
       extractedSpec: {
-        ...fast.extractedSpec,
-        coreSummary: preservedSummary,
-        keyModules: preservedModules,
+        ...prevSpec,
+        scopingPillars: {
+          idea: true,
+          actions: true,
+          access: true,
+          name: Boolean(prevSpec.businessName || prevSpec.scopingPillars?.name),
+        },
       },
       usedFallback: false,
       engineSource: 'fast_path',
@@ -578,6 +568,8 @@ export async function runScopingTurn(params: {
       p?: number;
       ok?: boolean;
       n?: string;
+      ind?: string;
+      plt?: string;
       s?: string;
       m?: string[];
       // Backward-compatible legacy keys
@@ -613,12 +605,9 @@ export async function runScopingTurn(params: {
       }
     }
 
-    // Run deterministic extractor alongside AI output so brand/city/device/payment/modules stay rock-solid
-    const instantTurn = runInstantScopingTurn({ userMessage, history, projectType, prevSpec, visitorCountry });
-    const clientSignals = extractClientSignals(history, userMessage, prevSpec, projectType);
     const hasChecklistC = Boolean(parsed.c && typeof parsed.c === 'object');
 
-    // Guard against AI inventing placeholder names early on before user names it or asks AI to invent one
+    // Guard against AI inventing placeholder names or treating conversational sentences as names
     const userMessagesDesc = [
       userMessage,
       ...history
@@ -637,8 +626,17 @@ export async function runScopingTurn(params: {
         (rawAiCompact.length >= 3 && userCorpusCompact.includes(rawAiCompact)) ||
         Boolean(prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiLower));
 
-    const cleanInventedAiName =
-      rawAiName && !GENERIC_PLACEHOLDER_NAME_RE.test(rawAiName) && rawAiName.length >= 2 && rawAiName.length <= 42
+    const looksLikeSentence =
+      /\b(obviously|they would|yes they|let me|thinking|i want|i need|we will|do that|see result|see rsult|no payment)\b/i.test(
+        rawAiName
+      ) || rawAiName.split(/\s+/).filter(Boolean).length > 5;
+
+    const cleanSafeAiName =
+      rawAiName &&
+      !GENERIC_PLACEHOLDER_NAME_RE.test(rawAiName) &&
+      !looksLikeSentence &&
+      rawAiName.length >= 2 &&
+      rawAiName.length <= 42
         ? rawAiName
         : '';
 
@@ -669,21 +667,17 @@ export async function runScopingTurn(params: {
         const aiC = parsed.c!;
         const idea = prevPillars.idea || Boolean(aiC.idea);
         const actions = idea && (prevPillars.actions || Boolean(aiC.actions));
-        const access = actions && (prevPillars.access || Boolean(aiC.access));
+        // Access can only be confirmed one turn AFTER actions was already confirmed (user must actually answer the access question)
+        const access = actions && (prevPillars.access || (prevPillars.actions && Boolean(aiC.access)));
         const prelimBrand =
-          (aiNameMentionedByUser
-            ? recoverExactBrandCasing(rawAiName, userMessagesDesc, clientSignals.brandName)
+          (cleanSafeAiName && aiNameMentionedByUser
+            ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
             : '') ||
-          clientSignals.brandName ||
           prevSpec.businessName ||
           '';
-        const canAcceptInvented = access && (isNoNameResponse || isAnsweringNamePrompt) && Boolean(cleanInventedAiName);
-        verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanInventedAiName : '');
-        const name =
-          access &&
-          (prevPillars.name ||
-            Boolean(verifiedBrandName) ||
-            (isAnsweringNamePrompt && isNoNameResponse));
+        const canAcceptInvented = access && prevPillars.access && (isAnsweringNamePrompt || isNoNameResponse) && Boolean(cleanSafeAiName);
+        verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanSafeAiName : '');
+        const name = access && (prevPillars.name || Boolean(verifiedBrandName));
         nextPillars = { idea, actions, access, name };
       }
 
@@ -739,9 +733,6 @@ export async function runScopingTurn(params: {
         isReady = true;
         readiness = 100;
         suggestions = [];
-        if (!verifiedBrandName) {
-          verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
-        }
       }
     } else {
       // Backward-compatible path for legacy mocks/responses that omit checklist `c`
@@ -776,13 +767,13 @@ export async function runScopingTurn(params: {
         }
       } else {
         const forceReady = userTurnNumber >= 8 && (prevPillars.idea || !stalling);
-        const casedAiName = aiNameMentionedByUser
-          ? recoverExactBrandCasing(rawAiName, userMessagesDesc, instantTurn.extractedSpec.businessName)
-          : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanInventedAiName
-          ? cleanInventedAiName
-          : '';
-        verifiedBrandName =
-          casedAiName || instantTurn.extractedSpec.businessName || prevSpec.businessName || '';
+        const casedAiName =
+          cleanSafeAiName && aiNameMentionedByUser
+            ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
+            : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanSafeAiName
+            ? cleanSafeAiName
+            : '';
+        verifiedBrandName = casedAiName || prevSpec.businessName || '';
 
         const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
         const allowTurn1Ready = userTurnNumber > 1 || (userWordCount >= 10 && Boolean(verifiedBrandName));
@@ -802,7 +793,7 @@ export async function runScopingTurn(params: {
             ? []
             : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
 
-        if (isReady && !verifiedBrandName && !isNoNameResponse && !forceReady) {
+        if (isReady && !verifiedBrandName) {
           isReady = false;
           suggestions = ["I don't have a name yet"];
           const nameQuestion = `What name should appear on this ${productLabel}?`;
@@ -811,10 +802,6 @@ export async function runScopingTurn(params: {
               ? finalReplies[0]
               : null;
           finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
-        }
-
-        if (isReady && !verifiedBrandName) {
-          verifiedBrandName = cleanInventedAiName || instantTurn.extractedSpec.businessName;
         }
 
         readiness = isReady ? 100 : boundedAiProgress;
@@ -829,64 +816,44 @@ export async function runScopingTurn(params: {
       }
     }
 
-    if (!isReady && !stalling) {
-      const normCurrent = finalReplies.join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
-      const normPrev = prevAssistantContent.toLowerCase().replace(/\s+/g, ' ').trim();
-      const isVerbatimRepeat =
-        Boolean(normPrev) &&
-        normCurrent.length > 15 &&
-        (normCurrent === normPrev || normPrev.includes(normCurrent));
-      const lacksQuestion = !/\?/.test(normCurrent);
-      if (isVerbatimRepeat || lacksQuestion) {
-        const preservedSummary =
-          prevSpec.coreSummary && prevSpec.coreSummary.trim().length > instantTurn.extractedSpec.coreSummary.trim().length
-            ? prevSpec.coreSummary.trim()
-            : instantTurn.extractedSpec.coreSummary;
-        const preservedModules =
-          prevSpec.keyModules && prevSpec.keyModules.length >= 3
-            ? Array.from(new Set([...prevSpec.keyModules, ...instantTurn.extractedSpec.keyModules])).slice(0, 6)
-            : instantTurn.extractedSpec.keyModules;
-        return {
-          ...instantTurn,
-          extractedSpec: {
-            ...instantTurn.extractedSpec,
-            coreSummary: preservedSummary,
-            keyModules: preservedModules,
-          },
-          engineSource: 'fallback',
-        };
-      }
-    }
+    const defaultPlatforms =
+      projectType === 'mobile_app'
+        ? 'Android & iOS Phones'
+        : projectType === 'website'
+        ? 'Mobile-First Web Platform'
+        : 'Mobile App & Web Portal';
 
     const aiPatch: Partial<ExtractedSpec> = parsed.extractedSpec
       ? {
           ...parsed.extractedSpec,
           businessName: verifiedBrandName,
-          projectTitle: parsed.extractedSpec.projectTitle || verifiedBrandName,
+          projectTitle: parsed.extractedSpec.projectTitle || verifiedBrandName || prevSpec.projectTitle,
           scopingPillars: nextPillars,
         }
       : {
           businessName: verifiedBrandName,
-          projectTitle: verifiedBrandName || '',
-          industry: nextPillars.idea ? instantTurn.extractedSpec.industry : prevSpec.industry || 'Custom Software',
-          coreSummary: nextPillars.idea ? parsed.s?.trim() || instantTurn.extractedSpec.coreSummary : prevSpec.coreSummary || '',
-          platforms: instantTurn.extractedSpec.platforms,
+          projectTitle: verifiedBrandName || prevSpec.projectTitle || '',
+          industry: nextPillars.idea
+            ? parsed.ind?.trim() || prevSpec.industry || 'Custom Software'
+            : prevSpec.industry || 'Custom Software',
+          coreSummary: nextPillars.idea
+            ? parsed.s?.trim() || prevSpec.coreSummary || ''
+            : prevSpec.coreSummary || '',
+          platforms: nextPillars.idea
+            ? parsed.plt?.trim() || prevSpec.platforms || defaultPlatforms
+            : prevSpec.platforms || defaultPlatforms,
           keyModules: nextPillars.idea
             ? Array.isArray(parsed.m) && parsed.m.length > 0
               ? parsed.m.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 6)
-              : instantTurn.extractedSpec.keyModules
+              : prevSpec.keyModules
             : [],
-          scopeAssuranceBadge: instantTurn.extractedSpec.scopeAssuranceBadge,
-          nigerianOperationalNotes: nextPillars.idea ? instantTurn.extractedSpec.nigerianOperationalNotes : [],
+          scopeAssuranceBadge:
+            prevSpec.scopeAssuranceBadge || 'Full Custom Modules & Admin Controls Included',
+          nigerianOperationalNotes: prevSpec.nigerianOperationalNotes || [],
           scopingPillars: nextPillars,
         };
 
     const merged = mergeSpec(prevSpec, aiPatch, projectType);
-
-    if (isReady && !merged.businessName) {
-      merged.businessName = instantTurn.extractedSpec.businessName;
-      merged.projectTitle = instantTurn.extractedSpec.projectTitle;
-    }
 
     return {
       reply: finalReplies.join('\n\n'),
@@ -905,16 +872,14 @@ export async function runScopingTurn(params: {
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    const hasKnownBrandOnT3 =
-      userTurnNumber === 3 &&
-      Boolean(prevSpec.businessName || extractClientSignals(history, userMessage, prevSpec, projectType).brandName);
     const fallbackTurn = runInstantScopingTurn({
       userMessage,
       history,
       projectType,
       prevSpec,
       visitorCountry,
-      forceFinalizeNameOnly: !stalling && prevPillars.idea && (canFinalizeName || userTurnNumber >= 4 || hasKnownBrandOnT3),
+      forceFinalizeNameOnly: Boolean(isAnsweringNamePrompt && (prevPillars.access || prevReadiness >= 80)),
+      trustPrevPillars: true,
     });
     const preservedSummary =
       prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fallbackTurn.extractedSpec.coreSummary.trim().length

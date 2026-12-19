@@ -1085,7 +1085,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     }
   });
 
-  it('keeps Turns 1-3 on live sunk-cost AI, strips Turn 1 chips, and preserves AI spec on zero-cost Turn 4 name lock', async () => {
+  it('keeps Turns 1-4 on pure live AI, strips Turn 1 chips, and preserves AI spec on zero-cost post-ready fast_path', async () => {
     const createRes = await callWorker('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1126,12 +1126,24 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval'],
           });
         }
+        if (aiScopingCalls === 3) {
+          return mockOpenRouterScopingJson({
+            r: ['What name should appear on this mobile app?'],
+            q: ["I don't have a name yet"],
+            p: 88,
+            ok: false,
+            n: '',
+            s: 'Church mobile app with media-desk approved sermons, prayer requests, and online Paystack giving.',
+            m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval', 'Online Giving'],
+          });
+        }
         return mockOpenRouterScopingJson({
-          r: ['What name should appear on this mobile app?'],
-          q: ["I don't have a name yet"],
-          p: 88,
-          ok: false,
-          n: '',
+          r: ['Brief recorded for Power House Church.', 'Open your preview below to see how it comes together.'],
+          q: [],
+          c: { idea: true, actions: true, access: true, name: true },
+          n: 'Power House Church',
+          ind: 'Church & Community',
+          plt: 'Android & iOS Phones',
           s: 'Church mobile app with media-desk approved sermons, prayer requests, and online Paystack giving.',
           m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval', 'Online Giving'],
         });
@@ -1181,7 +1193,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(t3Json.engineSource).toBe('openrouter');
     expect(aiScopingCalls).toBe(3);
 
-    // Turn 4: Answering the naming question uses zero-cost fast_path while preserving AI summary & modules
+    // Turn 4: Answering the naming question ALSO runs on live AI (pure AI-first contract)
     const t4 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1195,28 +1207,182 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       usedFallback: boolean;
       engineSource?: string;
     };
-    expect(aiScopingCalls).toBe(3); // Zero AI call on Turn 4 name lock!
+    expect(aiScopingCalls).toBe(4);
     expect(t4Json.usedFallback).toBe(false);
-    expect(t4Json.engineSource).toBe('fast_path');
+    expect(t4Json.engineSource).toBe('openrouter');
     expect(t4Json.session.isReadyForPreview).toBe(true);
     expect(t4Json.session.extractedSpec.businessName).toBe('Power House Church');
     expect(t4Json.session.extractedSpec.coreSummary).toContain('media-desk approved sermons');
     expect(t4Json.session.extractedSpec.keyModules).toContain('Prayer Request Desk');
 
-    // Turn 5 (post-ready extra note): stays ready at 100% with zero extra AI call
+    // Turn 5 (post-ready extra note): stays ready at 100% on zero-cost fast_path without touching businessName
     const t5 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: 'Please add live YouTube stream link too' }),
     });
     const t5Json = (await t5.json()) as {
-      session: { isReadyForPreview: boolean; readinessPercent: number };
+      session: { isReadyForPreview: boolean; readinessPercent: number; extractedSpec: { businessName: string } };
       engineSource?: string;
     };
-    expect(aiScopingCalls).toBe(3);
+    expect(aiScopingCalls).toBe(4);
     expect(t5Json.engineSource).toBe('fast_path');
     expect(t5Json.session.isReadyForPreview).toBe(true);
     expect(t5Json.session.readinessPercent).toBe(100);
+    expect(t5Json.session.extractedSpec.businessName).toBe('Power House Church');
+  });
+
+  it('never hijacks live AI Turn 4 into instantEngine or names a project "Obviously They Would See Rsult"', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Education' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let callNum = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      callNum += 1;
+      if (callNum === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Students can practice WAEC, NECO, and UTME past questions offline.', 'How will students get access to the app?'],
+          q: ['Scratch PINs only', 'School accounts'],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: '',
+          ind: 'Education & Offline CBT',
+          plt: 'Android, Tablets & Lab PCs',
+          s: 'Offline school CBT app for WAEC, NECO, and UTME past questions.',
+          m: ['Offline Exam Runner', 'WAEC/NECO/UTME Bank'],
+        });
+      }
+      if (callNum <= 3) {
+        return mockOpenRouterScopingJson({
+          r: ['Tell me how teachers will load new questions.'], // intentionally lacks '?' to prove no instantEngine hijack!
+          q: [],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: '',
+          ind: 'Education & Offline CBT',
+          plt: 'Android, Tablets & Lab PCs',
+          s: 'Offline school CBT app for WAEC, NECO, and UTME past questions.',
+          m: ['Offline Exam Runner', 'WAEC/NECO/UTME Bank', 'Teacher Uploader'],
+        });
+      }
+      // Turn 4: user replies "Obviously they would see rsult" to a non-name question; even if AI echoed it in `n`, anti-junk guard blocks it!
+      return mockOpenRouterScopingJson({
+        r: ['Got the result review requirement. How will students unlock access — scratch PINs, school accounts, or payment?'],
+        q: ['Scratch PINs only', 'School accounts'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: 'Obviously They Would See Rsult',
+        ind: 'Education & Offline CBT',
+        plt: 'Android, Tablets & Lab PCs',
+        s: 'Offline school CBT app for WAEC, NECO, and UTME with result review.',
+        m: ['Offline Exam Runner', 'WAEC/NECO/UTME Bank', 'Instant Result Review'],
+      });
+    });
+
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'I need an offline CBT app for WAEC, NECO and UTME' }),
+    });
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Individual systems and school computer lab' }),
+    });
+    const t3 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Yes they do that' }),
+    });
+    const t3Json = (await t3.json()) as { engineSource?: string; usedFallback: boolean };
+    expect(t3Json.engineSource).toBe('openrouter');
+    expect(t3Json.usedFallback).toBe(false);
+
+    const t4 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Obviously they would see rsult' }),
+    });
+    const t4Json = (await t4.json()) as {
+      session: { isReadyForPreview: boolean; readinessPercent: number; extractedSpec: { businessName: string } };
+      engineSource?: string;
+      usedFallback: boolean;
+    };
+    expect(t4Json.engineSource).toBe('openrouter');
+    expect(t4Json.usedFallback).toBe(false);
+    expect(t4Json.session.isReadyForPreview).toBe(false);
+    expect(t4Json.session.readinessPercent).toBe(70);
+    expect(t4Json.session.extractedSpec.businessName).toBe('');
+  });
+
+  it('handles true mid-conversation 503 failover using AI saved scopingPillars without misnaming Turn 3 answer', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', sectorHint: 'Education' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let callNum = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      callNum += 1;
+      if (callNum <= 2) {
+        return mockOpenRouterScopingJson({
+          r: ['Students can run WAEC, NECO, and UTME exams offline.', 'How will students unlock access — scratch PINs, school accounts, or payment?'],
+          q: ['Scratch PINs only', 'Online + scratch PINs'],
+          c: { idea: true, actions: true, access: false, name: false },
+          n: '',
+          ind: 'Education & Offline CBT',
+          plt: 'Android, Tablets & Lab PCs',
+          s: 'Offline school CBT app for WAEC, NECO, and UTME past questions in computer labs.',
+          m: ['Offline CBT Runner', 'WAEC/NECO/UTME Bank', 'Lab PC Sync'],
+        });
+      }
+      return new Response(JSON.stringify({ error: { message: 'Service Unavailable' } }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Offline CBT app for WAEC, NECO and UTME' }),
+    });
+    await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Individual systems and school computer lab' }),
+    });
+
+    // Turn 3: OpenRouter throws 503 -> emergency fallback reads prevSpec.scopingPillars, advances to 88% asking for name
+    const t3 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Students will use school-issued scratch PINs, no online payment' }),
+    });
+    const t3Json = (await t3.json()) as {
+      session: {
+        isReadyForPreview: boolean;
+        readinessPercent: number;
+        extractedSpec: { businessName: string; coreSummary: string };
+      };
+      messages: Array<{ role: string; content: string }>;
+      engineSource?: string;
+      usedFallback: boolean;
+    };
+    expect(t3Json.engineSource).toBe('fallback');
+    expect(t3Json.usedFallback).toBe(true);
+    expect(t3Json.session.isReadyForPreview).toBe(false);
+    expect(t3Json.session.readinessPercent).toBe(88);
+    expect(t3Json.session.extractedSpec.businessName).toBe('');
+    expect(t3Json.session.extractedSpec.coreSummary).toContain('Offline school CBT app');
+    expect(t3Json.messages[t3Json.messages.length - 1].content).toContain('What name should appear on this mobile app?');
   });
 
   it('preserves honorific brand names, classifies estate_gate/ajo_thrift/agro-tractor accurately, and blocks pins_only price leaks + junk actionLabels', async () => {
