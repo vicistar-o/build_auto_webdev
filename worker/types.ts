@@ -85,6 +85,8 @@ export interface ExtractedSpec {
   scopeAssuranceBadge: string;
   nigerianOperationalNotes: string[];
   scopingPillars?: ScopingPillars;
+  /** 'ai' when live AI saved the pillar labels; offline fallback only trusts labels with this marker */
+  scopingSource?: 'ai';
 }
 
 export type BlueprintArchetype =

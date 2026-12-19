@@ -1826,7 +1826,8 @@ export function runInstantScopingTurn(params: {
   ).length;
   const userTurnNumber = substantivePriorTurns + 1;
 
-  const hasExplicitPrevPillars = Boolean(prevSpec.scopingPillars) && trustPrevPillars;
+  // Only trust AI-saved labels once the AI itself confirmed the idea; before that the offline engine handles Pillar 1 cleanly
+  const hasExplicitPrevPillars = Boolean(prevSpec.scopingPillars?.idea) && trustPrevPillars;
   const prevPillars = prevSpec.scopingPillars || {
     idea: Boolean(prevSpec.coreSummary && prevSpec.coreSummary.trim().length > 10),
     actions: false,

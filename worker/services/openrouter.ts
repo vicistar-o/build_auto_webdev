@@ -196,6 +196,7 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
     ).trim(),
     nigerianOperationalNotes,
     scopingPillars: next.scopingPillars ?? prev.scopingPillars,
+    scopingSource: next.scopingSource ?? prev.scopingSource,
   };
 }
 
@@ -332,6 +333,12 @@ Tone & English Rules:
 Question Intelligence (CRITICAL):
 - Act like a sharp Principal Engineer, NOT a clueless chatbot. NEVER ask obvious questions that every app in that category already does (e.g., never ask if CBT students view questions/results, never ask if store customers browse products, never ask if users log in).
 - If the user's message already covers both what the app does AND how people use it (for example: offline school CBT with WAEC/NECO/UTME past questions and computer labs), set BOTH c.idea=true and c.actions=true immediately and ask ONE genuinely useful operational question (such as how teachers upload exams, or how students get access — PINs, school accounts, or payments)!
+- NEVER repeat or rephrase a question already asked earlier in this chat. Read pillars= first: idea:1,actions:0 -> ask the one useful actions question; idea:1,actions:1,access:0 -> ask ONE access/payment question (and if the user already answered it, set c.access=true); access:1,name:0 -> ask the name question. Ask only ONE question per turn.
+- NEVER ask the user to confirm something they just told you (e.g. after "scratch PINs, no online payment" do NOT ask "will students use PINs?"). Accept it, update c, and move to the next pillar's question.
+- A first message that says what the app is AND how it is used (e.g. "offline app for my school with WAEC/NECO/UTME past questions to run our CBT") means c.idea=true AND c.actions=true right away; your ONE question is then about access (how students get in / pay).
+- Worked example (school CBT): Turn1 user describes offline CBT -> c={idea:true,actions:true,access:false,name:false}, r=["Your school will run offline CBT with past WAEC, NECO and UTME papers.","How will students get access: school accounts, scratch PINs, or payment?"]. Turn2 user says "scratch PINs, no online payment" -> c.access=true, r=["What name should appear on this mobile app?"], q=["I don't have a name yet"]. Turn3 user says "I don't have a name yet" -> c.name=true, n="ExamCore CBT", r=["We'll use ExamCore CBT as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."], q=[].
+- If the user's reply does not answer the pending question (talks about something else), keep that pillar false and briefly re-ask it in different words, once.
+- c is CUMULATIVE truth across the whole chat, not just this turn: if ANY earlier or current user message already described the idea or what people do inside the app (take tests, upload questions, sync scores, order items), those flags are true. Never ask again about something already stated; when you are unsure whether actions is covered, assume it is and ask the access question instead.
 - Only ask for the project name ONCE c.idea, c.actions, and c.access are all true and n is still empty. When asking for the name, ask: "What name should appear on this <mobile app/website/website and app>?" with q:["I don't have a name yet"].
 
 Strict Sequential Pillars (update boolean checklist c ONLY from real verified user info):
@@ -435,15 +442,22 @@ export async function runScopingTurn(params: {
   const userTurnNumber = substantivePriorTurns + 1;
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
+    // Emergency/offline mode: only trust pillar labels that live AI saved earlier
+    const trustAi = prevSpec.scopingSource === 'ai';
+    const offlineTurn = runInstantScopingTurn({
+      userMessage,
+      history,
+      projectType,
+      prevSpec,
+      visitorCountry,
+      forceFinalizeNameOnly: alreadyReady,
+      trustPrevPillars: trustAi,
+    });
     return {
-      ...runInstantScopingTurn({
-        userMessage,
-        history,
-        projectType,
-        prevSpec,
-        visitorCountry,
-        forceFinalizeNameOnly: alreadyReady,
-      }),
+      ...offlineTurn,
+      extractedSpec: trustAi
+        ? { ...offlineTurn.extractedSpec, scopingSource: 'ai' as const }
+        : offlineTurn.extractedSpec,
       engineSource: 'fallback',
     };
   }
@@ -617,7 +631,46 @@ export async function runScopingTurn(params: {
     ];
     const userCorpusLower = userMessagesDesc.join(' ').toLowerCase();
     const userCorpusCompact = userCorpusLower.replace(/\s+/g, '');
-    const rawAiName = (parsed.n || parsed.extractedSpec?.businessName || '').trim();
+    const nameFromAiReply =
+      rawReplies
+        .join(' ')
+        .match(/\buse\s+["“'‘]?([A-Za-z0-9][A-Za-z0-9&.\- ]{1,40}?)["”'’]?\s+as\s+(?:a|the|your)\s+working\s+name/i)?.[1] || '';
+    let aiNameCandidate = parsed.n || parsed.extractedSpec?.businessName || nameFromAiReply;
+    if (
+      !aiNameCandidate.trim() &&
+      !stalling &&
+      prevPillars.access &&
+      !prevSpec.businessName &&
+      isNoNameResponse &&
+      (isAnsweringNamePrompt || prevPillars.access)
+    ) {
+      // Live AI labeled the turn but forgot the name: ask the SAME live AI once, narrowly, for a working name.
+      try {
+        const nameRaw = await callOpenRouterChat(
+          apiKey,
+          model,
+          reasoning,
+          [
+            {
+              role: 'system',
+              content:
+                'Invent ONE crisp, domain-authentic 2-word working brand name for this project. Output ONLY minified JSON {"n":"<name>"}. Never generic (no "Think Hub", "Apex Hub", "Custom App").',
+            },
+            {
+              role: 'user',
+              content: `Project: ${(prevSpec.coreSummary || prevSpec.industry || userCorpusLower).slice(0, 300)}`,
+            },
+          ],
+          120,
+          true,
+          5000
+        );
+        aiNameCandidate = safeJsonParseObject<{ n?: string }>(nameRaw)?.n || '';
+      } catch {
+        aiNameCandidate = '';
+      }
+    }
+    const rawAiName = aiNameCandidate.trim();
     const rawAiLower = rawAiName.toLowerCase();
     const rawAiCompact = rawAiLower.replace(/\s+/g, '');
     const aiNameMentionedByUser =
@@ -665,10 +718,26 @@ export async function runScopingTurn(params: {
         nextPillars = { ...prevPillars };
       } else {
         const aiC = parsed.c!;
-        const idea = prevPillars.idea || Boolean(aiC.idea);
-        const actions = idea && (prevPillars.actions || Boolean(aiC.actions));
+        // Self-consistency: if the AI's own reply already moved on to access/payment questions about a substantive
+        // domain message, its c.idea=false is a labeling slip, not a real stall.
+        const aiMovedPastIdea =
+          userMessage.trim().split(/\s+/).filter(Boolean).length >= 8 &&
+          DOMAIN_OR_ACTION_WORD_RE.test(userMessage) &&
+          (!prevPillars.idea || /pay inside|bank transfer|pay online|scratch pin|\bpins?\b|log ?in|access|school accounts?/i.test(
+            finalReplies.join(' ')
+          ));
+        const idea = prevPillars.idea || Boolean(aiC.idea) || aiMovedPastIdea;
+        const actions = idea && (prevPillars.actions || Boolean(aiC.actions) || (prevPillars.idea && aiMovedPastIdea));
         // Access can only be confirmed one turn AFTER actions was already confirmed (user must actually answer the access question)
-        const access = actions && (prevPillars.access || (prevPillars.actions && Boolean(aiC.access)));
+        const aiAskedForName = /what name|name should appear|working name/i.test(finalReplies.join(' '));
+        const userAnsweredAccess =
+          /\b(?:pins?|scratch|pay|payment|paid|free|transfer|cash|card|subscription|no payment|online|accounts?|login|log in|school id)\b/i.test(
+            userMessage
+          );
+        const access =
+          actions &&
+          (prevPillars.access ||
+            (prevPillars.actions && (Boolean(aiC.access) || (aiAskedForName && userAnsweredAccess))));
         const prelimBrand =
           (cleanSafeAiName && aiNameMentionedByUser
             ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
@@ -733,6 +802,12 @@ export async function runScopingTurn(params: {
         isReady = true;
         readiness = 100;
         suggestions = [];
+        if (/what name|name should appear/i.test(finalReplies.join(' ')) && (verifiedBrandName || prevSpec.businessName)) {
+          finalReplies = [
+            `We'll use ${verifiedBrandName || prevSpec.businessName} as a working name for now, and you can change it anytime.`,
+            'Open your preview below to see how it comes together.',
+          ];
+        }
       }
     } else {
       // Backward-compatible path for legacy mocks/responses that omit checklist `c`
@@ -829,6 +904,7 @@ export async function runScopingTurn(params: {
           businessName: verifiedBrandName,
           projectTitle: parsed.extractedSpec.projectTitle || verifiedBrandName || prevSpec.projectTitle,
           scopingPillars: nextPillars,
+          scopingSource: 'ai' as const,
         }
       : {
           businessName: verifiedBrandName,
@@ -851,6 +927,7 @@ export async function runScopingTurn(params: {
             prevSpec.scopeAssuranceBadge || 'Full Custom Modules & Admin Controls Included',
           nigerianOperationalNotes: prevSpec.nigerianOperationalNotes || [],
           scopingPillars: nextPillars,
+          scopingSource: 'ai' as const,
         };
 
     const merged = mergeSpec(prevSpec, aiPatch, projectType);
@@ -879,7 +956,7 @@ export async function runScopingTurn(params: {
       prevSpec,
       visitorCountry,
       forceFinalizeNameOnly: Boolean(isAnsweringNamePrompt && (prevPillars.access || prevReadiness >= 80)),
-      trustPrevPillars: true,
+      trustPrevPillars: prevSpec.scopingSource === 'ai',
     });
     const preservedSummary =
       prevSpec.coreSummary && prevSpec.coreSummary.trim().length > fallbackTurn.extractedSpec.coreSummary.trim().length
@@ -895,6 +972,7 @@ export async function runScopingTurn(params: {
         ...fallbackTurn.extractedSpec,
         coreSummary: preservedSummary,
         keyModules: preservedModules,
+        ...(prevSpec.scopingSource === 'ai' ? { scopingSource: 'ai' as const } : {}),
       },
       engineSource: 'fallback',
     };
