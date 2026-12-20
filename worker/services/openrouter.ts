@@ -346,7 +346,11 @@ Voice (strict):
    - If they say "I don't have a name yet", invent ONE crisp domain-specific 2-word working name in n (never generic like "Think Hub" or "Apex Hub"), set c.name=true, q=[], r=["We'll use <n> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
 
 Spec fields (fill only once c.idea=true):
-- ind: 2-4 word industry label. plt: platforms label. s: 1-2 sentence cumulative summary. m: 3-6 concrete feature labels. n: real brand name ONLY if user said it, or invented working name after access=1.`;
+- ind: 2-4 word industry label. plt: platforms label. s: 1-2 sentence cumulative summary. m: 3-6 concrete feature labels. n: real brand name ONLY if user said it, or invented working name after access=1.
+
+Example (school CBT):
+- User describes offline school CBT with WAEC/NECO/UTME papers -> {"r":["Your school will run offline CBT with past WAEC, NECO and UTME papers.","How will students get access: school accounts, scratch PINs, or payment?"],"q":["Scratch PINs","School accounts","Pay online"],"c":{"idea":true,"actions":true,"access":false,"name":false},"n":"","ind":"Education & Offline CBT","plt":"Android, Tablets & Lab PCs","s":"Offline school CBT app with WAEC, NECO, and UTME past papers.","m":["Offline CBT Runner","Past Papers Bank","Score Tracking"]}
+- Next user says "scratch PINs, no online payment" -> {"r":["What name should appear on this mobile app?"],"q":["I don't have a name yet"],"c":{"idea":true,"actions":true,"access":true,"name":false},"n":"","ind":"Education & Offline CBT","plt":"Android, Tablets & Lab PCs","s":"Offline school CBT app using school-issued scratch PINs.","m":["Offline CBT Runner","Past Papers Bank","Scratch PIN Access"]}`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -530,7 +534,14 @@ export async function runScopingTurn(params: {
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
     : '|mkt_clarify=0';
-  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const stageDirective = !prevPillars.idea
+    ? 'IDEA(if real idea->idea=true;if also says what people do->actions=true)'
+    : !prevPillars.actions
+    ? 'ACTIONS(if user answered what people do->actions=true & ask payment/entry;if also stated payment/free->access=true & ask name)'
+    : !prevPillars.access
+    ? 'PAYMENT(if user answered payment/free/entry->access=true & ask name)'
+    : 'NAME(accept user name or invent 2-word name if no name->name=true)';
+  const compactUserTurn = `need=${stageDirective}|pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -715,21 +726,37 @@ export async function runScopingTurn(params: {
         aiC.idea && aiC.actions && aiC.access && aiC.name && prelimBrand && userWordCount >= 10
       );
 
-      const idea = prevPillars.idea || Boolean(aiC.idea) || aiAskedAccess;
-      const actions = idea && (prevPillars.actions || Boolean(aiC.actions) || aiAskedAccess);
+      const ACTIONS_Q_RE =
+        /what (?:do|can|should|will) (?:users|people|visitors|clients|students|customers|members) (?:need to |be able to )?do/i;
+      const aiAskedActions = !isPriceQuestion && ACTIONS_Q_RE.test(replyText);
       const userExplicitlyAnsweredPayment =
-        /\b(?:no payment|free|bank transfer|pay online|paystack|stripe|scratch pin|pins? only|cash on delivery|subscription)\b/i.test(
+        /\b(?:no (?:online )?payments?|free|bank transfer|pay online|paystack|stripe|scratch pins?|pins? only|cash on delivery|subscription)\b/i.test(
           userMessage
         );
+      const repeatedActionsQuestion =
+        prevPillars.idea &&
+        !prevPillars.actions &&
+        aiAskedActions &&
+        ACTIONS_Q_RE.test(prevAssistantContent) &&
+        userWordCount >= 3;
+
+      const idea = prevPillars.idea || Boolean(aiC.idea) || aiAskedAccess || aiAskedActions;
+      const actions =
+        idea &&
+        (prevPillars.actions ||
+          Boolean(aiC.actions) ||
+          aiAskedAccess ||
+          aiAskedName ||
+          repeatedActionsQuestion ||
+          (prevPillars.idea && userExplicitlyAnsweredPayment));
       const access =
         actions &&
         (prevPillars.access ||
           oneShotComplete ||
-          (Boolean(aiC.access) && (prevPillars.actions || userExplicitlyAnsweredPayment)) ||
-          (prevPillars.actions && aiAskedName));
+          (prevPillars.idea && (Boolean(aiC.access) || aiAskedName || userExplicitlyAnsweredPayment)));
       const canAcceptInvented =
         access &&
-        prevPillars.access &&
+        (prevPillars.access || isAnsweringNamePrompt) &&
         (isAnsweringNamePrompt || isNoNameResponse) &&
         Boolean(cleanSafeAiName);
       verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanSafeAiName : '');
@@ -772,8 +799,16 @@ export async function runScopingTurn(params: {
       suggestions = rawSuggestions
         .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
         .slice(0, 3);
-      if (SUBSERVIENT_STALL_RE.test(replyJoined)) {
-        finalReplies = [`How will people get access or pay on this ${productLabel}?`];
+      if (
+        SUBSERVIENT_STALL_RE.test(replyJoined) ||
+        /what (?:do|can|should|will) (?:users|people|visitors|clients|students|customers|members) (?:need to |be able to )?do/i.test(
+          replyJoined
+        )
+      ) {
+        finalReplies = [`Will people pay inside this ${productLabel}, use bank transfer, or is no payment needed?`];
+        if (suggestions.length === 0) {
+          suggestions = ['Pay online', 'Bank transfer', 'No payment needed'];
+        }
       }
     } else if (!nextPillars.name) {
       verifiedBrandName = '';
