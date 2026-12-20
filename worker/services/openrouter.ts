@@ -670,7 +670,7 @@ export async function runScopingTurn(params: {
         Boolean(prevSpec.businessName && prevSpec.businessName.toLowerCase() === rawAiLower));
 
     const looksLikeSentence =
-      /\b(obviously|they would|yes they|let me|thinking|i want|i need|we will|do that|see result|see rsult|no payment)\b/i.test(
+      /\b(obviously|they would|yes they|let me|thinking|i want|i need|we will|do that|see result|no payment)\b/i.test(
         rawAiName
       ) || rawAiName.split(/\s+/).filter(Boolean).length > 5;
 
@@ -1333,7 +1333,7 @@ function normalizePreviewBlueprint(
 const LEAN_BLUEPRINT_SYSTEM = `Senior Architect at Aliax Services. Return ONLY valid minified JSON customizing wireframe copy for the client's exact idea.
 Rules:
 - Plain everyday English, NO HTML tags, NO markdown, NO old dates (use Today/Tomorrow/Fri), NO brochure fluff ("Experience the Art of").
-- Use cur= (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) and match local terms to mkt=. NEVER invent ₦5,000 or ₦ 5,000 in rows unless user stated 5000.
+- Use cur= (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) and match local terms to mkt=.
 - Palette by domain: navy_gold(finance/coop/corporate/legal), forest_emerald(health/clinic/agro/estate/security), orange_charcoal(food/logistics/dispatch/retail), royal_amber(fashion/tailoring/school/church/events), crimson_slate(emergency/alerts).
 - Tiles MUST be 4 concrete items, services, routes, or subjects specific to the idea (never "Support" or "Offline Access"). "a" MUST be a real 1-2w action verb (Open|Book|Verify|Track|Apply), never "1w" or currency. "p" MUST be a short price in cur= or stat ("30 Mins", "Open").
 - Rows MUST be realistic live activity status entries (never "Phone Number", "Links", or "080 XXX").
@@ -1368,9 +1368,14 @@ function stripTagsClean(raw: unknown, fallback = ''): string {
 
 function violatesPaymentRule(text: string, paymentPref: string): boolean {
   if (paymentPref === 'no_payment') {
-    return /paystack|stripe|m-?pesa|momo|payment|transfer|₦|£|\$|gh₵|ksh|receipt/i.test(text);
+    return /paystack|stripe|m-?pesa|momo|\bpayments?\b|\bbank\s+transfer\b|\bpayment\s+receipt\b|\bcheckout\b|₦|£|\$|gh₵|ksh/i.test(
+      text
+    );
   }
-  if (paymentPref === 'bank_transfer' || paymentPref === 'pins_only') {
+  if (paymentPref === 'pins_only') {
+    return /paystack|stripe|m-?pesa|momo|₦|£|\$|gh₵|ksh/i.test(text);
+  }
+  if (paymentPref === 'bank_transfer') {
     return /paystack|stripe/i.test(text);
   }
   return false;
@@ -1378,10 +1383,6 @@ function violatesPaymentRule(text: string, paymentPref: string): boolean {
 
 function isBrochureFluff(text: string): boolean {
   return /\bexperience the art of\b/i.test(text);
-}
-
-function isFunnelFeeLeak(text: string, userMentioned5000: boolean): boolean {
-  return !userMentioned5000 && /₦\s*5[,\s]?000/i.test(text);
 }
 
 function isJunkActionLabel(label: string): boolean {
@@ -1401,21 +1402,17 @@ function applyLeanBlueprintOverlay(
   overlay: LeanBlueprintOverlay,
   baseBlueprint: PreviewBlueprint,
   paymentPref: string,
-  explicitPalette: BlueprintPaletteId | null,
-  userMentioned5000 = false,
-  allowOverlayPalette = false
+  explicitPalette: BlueprintPaletteId | null
 ): PreviewBlueprint {
   const baseArch = baseBlueprint.architecture!;
 
   const resolvedPalette =
-    explicitPalette ||
-    (allowOverlayPalette && overlay.pal ? clampPalette(overlay.pal, baseArch.palette) : baseArch.palette);
+    explicitPalette || (overlay.pal ? clampPalette(overlay.pal, baseArch.palette) : baseArch.palette);
   const rawTagline = stripTagsClean(overlay.tag, baseBlueprint.tagline);
   const safeTagline =
     overlay.tag &&
     !violatesPaymentRule(rawTagline, paymentPref) &&
-    !isBrochureFluff(rawTagline) &&
-    !isFunnelFeeLeak(rawTagline, userMentioned5000)
+    !isBrochureFluff(rawTagline)
       ? rawTagline
       : baseBlueprint.tagline;
   const safeSub = stripTagsClean(overlay.sub, baseArch.brandSubtitle).toUpperCase();
@@ -1423,8 +1420,7 @@ function applyLeanBlueprintOverlay(
   const safeHero =
     overlay.hero &&
     !violatesPaymentRule(rawHero, paymentPref) &&
-    !isBrochureFluff(rawHero) &&
-    !isFunnelFeeLeak(rawHero, userMentioned5000)
+    !isBrochureFluff(rawHero)
       ? rawHero
       : baseArch.heroHeadline;
 
@@ -1482,16 +1478,13 @@ function applyLeanBlueprintOverlay(
           const priceOrMeta =
             paymentPref === 'pins_only' && /₦|£|\$|gh₵|ksh/i.test(rawPrice)
               ? 'PIN Access'
-              : violatesPaymentRule(rawPrice, paymentPref) || isFunnelFeeLeak(rawPrice, userMentioned5000)
+              : violatesPaymentRule(rawPrice, paymentPref)
               ? 'Open'
               : rawPrice;
           const badge = stripTagsClean(t?.b, fb.badge || 'LIVE').toUpperCase();
           const rawAction = stripTagsClean(t?.a, fb.actionLabel || 'Open');
           const actionLabel = isJunkActionLabel(rawAction) ? fb.actionLabel || 'Open' : rawAction;
-          if (
-            violatesPaymentRule(`${title} ${subtitle}`, paymentPref) ||
-            isFunnelFeeLeak(`${title} ${subtitle}`, userMentioned5000)
-          ) {
+          if (violatesPaymentRule(`${title} ${subtitle}`, paymentPref)) {
             return fb;
           }
           return {
@@ -1518,7 +1511,6 @@ function applyLeanBlueprintOverlay(
           const value = stripTagsClean(r?.v, fb.value || '');
           if (
             violatesPaymentRule(`${label} ${value}`, paymentPref) ||
-            isFunnelFeeLeak(`${label} ${value}`, userMentioned5000) ||
             isPlaceholderRow(label, value)
           ) {
             return fb;
@@ -1531,7 +1523,8 @@ function applyLeanBlueprintOverlay(
         })
       : baseArch.mobileScreen.rows;
 
-  const ICON_KEY_RE = /^(users|check|file|chart|shield|book|bell|lock|wallet|truck|history|user|calendar|globe|bolt)$/i;
+  const RAW_ICON_KEY_RE =
+    /^(users|check|file|chart|shield|book|bell|lock|wallet|truck|history|user|calendar|globe|bolt)$/;
   const mergeSystemCard = (
     cand: { t?: string; d?: string; items?: string[]; i?: string[] } | undefined,
     fb: BlueprintSystemCard
@@ -1544,7 +1537,8 @@ function applyLeanBlueprintOverlay(
       .map((it) => stripTagsClean(it))
       .filter((it) => it && !violatesPaymentRule(it, paymentPref))
       .slice(0, 4);
-    const hasIconKeyLeak = cleanedItems.some((it) => ICON_KEY_RE.test(it));
+    const hasIconKeyLeak =
+      cleanedItems.length > 0 && cleanedItems.every((it) => RAW_ICON_KEY_RE.test(it));
     const items = cleanedItems.length > 0 && !hasIconKeyLeak ? cleanedItems : fb.items;
     if (
       !cand.t ||
@@ -1721,21 +1715,13 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
     const isLegacyFullBlueprint =
       (parsed.architecture && typeof parsed.architecture === 'object') ||
       (Array.isArray(parsed.views) && parsed.views.length >= 2);
-    const userMentioned5000 = /5[,\s]?000/.test(
-      [...history.filter((m) => m.role === 'user').map((m) => m.content), spec.coreSummary].join(' ')
-    );
-    const allowOverlayPalette = Boolean(
-      explicitPalette || existingBlueprint || signals.domain === 'universal_custom'
-    );
     const blueprint = isLegacyFullBlueprint
       ? normalizePreviewBlueprint(parsed, spec, projectType, history)
       : applyLeanBlueprintOverlay(
           parsed,
           baseBlueprint,
           signals.paymentPref,
-          explicitPalette,
-          userMentioned5000,
-          allowOverlayPalette
+          explicitPalette
         );
 
     return {
