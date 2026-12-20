@@ -3094,4 +3094,168 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(freeBp.session.previewBlueprint.architecture?.tiles[1]?.title).toBe('Pickup Receipt');
     expect(freeBp.session.previewBlueprint.architecture?.systemCards[2]?.items).toEqual(['History', 'Calendar']);
   });
+
+  it('does not treat "free delivery" as payment answered, catches repeated "What is the main thing" questions, keeps ₦ on pay-at-desk apps, and filters stray lowercase icon keys', async () => {
+    // 1. "free delivery" must NOT mark access=true; repeated "What is the main thing..." advances to Pillar 3
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Retail' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let step = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      step += 1;
+      if (step === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['What is the main thing people or staff will do inside this website?'],
+          q: [],
+          c: { idea: true, actions: false, access: false, name: false },
+          n: '',
+          ind: 'Bakery & Orders',
+          plt: 'Mobile-First Web Platform',
+          s: 'Bakery website.',
+          m: ['Catalog', 'Orders', 'Delivery'],
+        });
+      }
+      if (step === 2) {
+        return mockOpenRouterScopingJson({
+          r: ['What is the main thing people or staff will do inside this website?'],
+          q: [],
+          c: { idea: true, actions: false, access: false, name: false },
+          n: '',
+          ind: 'Bakery & Orders',
+          plt: 'Mobile-First Web Platform',
+          s: 'Bakery website with free delivery options.',
+          m: ['Catalog', 'Orders', 'Delivery'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: ['Book appointments and pay at the clinic desk.'],
+        q: [],
+        c: { idea: true, actions: true, access: true, name: true },
+        n: 'Lekki Clinic',
+        ind: 'Healthcare Clinic',
+        plt: 'Mobile-First Web Platform',
+        s: 'Clinic booking site where patients pay at the clinic desk.',
+        m: ['Booking', 'Desk Pay', 'Records'],
+      });
+    });
+
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'I run a small bakery website in Abuja' }),
+    });
+    const d1 = (await t1.json()) as { session: { readinessPercent: number } };
+    expect(d1.session.readinessPercent).toBe(48);
+
+    // "free delivery" is NOT a payment answer -> must advance only to 70% (not 88% naming!) via repeatedActionsQuestion
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Customers browse cakes and request free delivery' }),
+    });
+    const d2 = (await t2.json()) as {
+      session: { readinessPercent: number; extractedSpec: { scopingPillars?: { access: boolean } } };
+      messages: Array<{ content: string }>;
+    };
+    expect(d2.session.readinessPercent).toBe(70);
+    expect(d2.session.extractedSpec.scopingPillars?.access).toBe(false);
+    expect(d2.messages[d2.messages.length - 1].content).toMatch(/pay inside|bank transfer|no payment/i);
+
+    // 2. "pay at the clinic" classifies as bank_transfer (keeps ₦ prices, blocks Paystack/Stripe)
+    const clinicSignals = extractClientSignals(
+      [{ role: 'assistant', content: 'Will people pay online, by bank transfer, or at the desk?' }],
+      'Patients book online and pay at the clinic',
+      {
+        businessName: 'Lekki Clinic',
+        projectTitle: 'Lekki Clinic',
+        industry: 'Clinic',
+        coreSummary: 'Clinic bookings',
+        targetUsers: 'Patients',
+        platforms: 'Web',
+        keyModules: [],
+        scopeAssuranceBadge: '',
+        nigerianOperationalNotes: [],
+      },
+      'website'
+    );
+    expect(clinicSignals.paymentPref).toBe('bank_transfer');
+
+    // 3. Per-item RAW_ICON_KEY_RE filter drops lowercase "users" while preserving "History" & "Calendar"
+    const iconRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Clinic' }),
+    });
+    const { session: iconSession } = (await iconRes.json()) as { session: { id: string } };
+
+    let iconStep = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      iconStep += 1;
+      if (iconStep === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Brief recorded for Lekki Clinic.', 'Open your preview below.'],
+          q: [],
+          c: { idea: true, actions: true, access: true, name: true },
+          n: 'Lekki Clinic',
+          ind: 'Healthcare Clinic',
+          plt: 'Mobile-First Web Platform',
+          s: 'Clinic booking site where patients pay at the clinic desk.',
+          m: ['Consult Booking', 'Desk Payment', 'Patient Records'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        pal: 'forest_emerald',
+        tag: 'Book clinic visits easily',
+        sub: 'CLINIC DESK',
+        hero: 'Book Your Visit Today',
+        tags: ['Clinic', 'Desk Pay', 'Records'],
+        sec: 'Services',
+        tabs: ['Visits', 'Doctors'],
+        cta: 'Book Visit',
+        tiles: [
+          { t: 'Consultation', s: 'Doctor checkup with Paystack option', p: '₦10,000', b: 'DESK', i: 'check', a: 'Book' },
+          { t: 'Lab Test', s: 'Pay at the clinic reception', p: '₦5,000', b: 'DESK', i: 'file', a: 'Book' },
+        ],
+        mh: 'Visit Queue',
+        rows: [{ l: 'Lab Test', v: '₦5,000' }],
+        sc: [
+          { t: 'RECEPTION', d: 'Check-in desk.', items: ['Check-In', 'Queue'] },
+          { t: 'RECORDS', d: 'Patient logs.', items: ['History', 'users', 'Calendar'] },
+        ],
+      });
+    });
+
+    await callWorker(`/api/sessions/${iconSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Lekki Clinic website where patients book and pay at the clinic desk' }),
+    });
+    const iconBpRes = await callWorker(`/api/sessions/${iconSession.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    const iconBp = (await iconBpRes.json()) as {
+      session: {
+        previewBlueprint: {
+          architecture?: {
+            tiles: Array<{ title: string; priceOrMeta: string }>;
+            systemCards: Array<{ items: string[] }>;
+          };
+        };
+      };
+    };
+    const iconSerialized = JSON.stringify(iconBp.session.previewBlueprint);
+    expect(iconSerialized).not.toMatch(/Paystack/i);
+    expect(iconBp.session.previewBlueprint.architecture?.tiles[1]?.priceOrMeta).toBe('₦5,000');
+    expect(iconBp.session.previewBlueprint.architecture?.systemCards[2]?.items).toEqual(['History', 'Calendar']);
+  });
 });

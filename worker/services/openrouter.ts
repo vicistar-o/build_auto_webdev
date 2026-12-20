@@ -701,6 +701,9 @@ export async function runScopingTurn(params: {
     let nextPillars: ScopingPillars;
     let verifiedBrandName = '';
 
+const ACTIONS_Q_RE =
+      /what (?:do|can|should|will) (?:users|people|visitors|clients|students|customers|members) (?:need to |be able to )?do|what(?:'s| is) the main thing|what main actions?/i;
+
     if (stalling) {
       nextPillars = { ...prevPillars };
       verifiedBrandName = prevPillars.idea ? prevSpec.businessName || '' : '';
@@ -710,7 +713,7 @@ export async function runScopingTurn(params: {
       const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
       const aiAskedAccess =
         !isPriceQuestion &&
-        userWordCount >= 6 &&
+        userWordCount >= 3 &&
         /pay inside|bank transfer|pay online|scratch pin|\bpins?\b|school accounts?|no payment needed/i.test(
           replyText
         );
@@ -726,11 +729,10 @@ export async function runScopingTurn(params: {
         aiC.idea && aiC.actions && aiC.access && aiC.name && prelimBrand && userWordCount >= 10
       );
 
-      const ACTIONS_Q_RE =
-        /what (?:do|can|should|will) (?:users|people|visitors|clients|students|customers|members) (?:need to |be able to )?do/i;
       const aiAskedActions = !isPriceQuestion && ACTIONS_Q_RE.test(replyText);
       const userExplicitlyAnsweredPayment =
-        /\b(?:no (?:online )?payments?|free|bank transfer|pay online|paystack|stripe|scratch pins?|pins? only|cash on delivery|subscription)\b/i.test(
+        /^\s*free\s*[.!]?\s*$/i.test(userMessage) ||
+        /\b(?:no (?:online )?payments?|it'?s free|completely free|free to use|free access|free for (?:everyone|users|members|students)|free (?:entry|booking)|bank transfer|pay online|paystack|stripe|scratch pins?|pins? only|cash on delivery|subscription)\b/i.test(
           userMessage
         );
       const repeatedActionsQuestion =
@@ -801,9 +803,7 @@ export async function runScopingTurn(params: {
         .slice(0, 3);
       if (
         SUBSERVIENT_STALL_RE.test(replyJoined) ||
-        /what (?:do|can|should|will) (?:users|people|visitors|clients|students|customers|members) (?:need to |be able to )?do/i.test(
-          replyJoined
-        )
+        ACTIONS_Q_RE.test(replyJoined)
       ) {
         finalReplies = [`Will people pay inside this ${productLabel}, use bank transfer, or is no payment needed?`];
         if (suggestions.length === 0) {
@@ -1535,11 +1535,9 @@ function applyLeanBlueprintOverlay(
     const rawItems = Array.isArray(cand.items) ? cand.items : Array.isArray(cand.i) ? cand.i : [];
     const cleanedItems = rawItems
       .map((it) => stripTagsClean(it))
-      .filter((it) => it && !violatesPaymentRule(it, paymentPref))
+      .filter((it) => it && !RAW_ICON_KEY_RE.test(it) && !violatesPaymentRule(it, paymentPref))
       .slice(0, 4);
-    const hasIconKeyLeak =
-      cleanedItems.length > 0 && cleanedItems.every((it) => RAW_ICON_KEY_RE.test(it));
-    const items = cleanedItems.length > 0 && !hasIconKeyLeak ? cleanedItems : fb.items;
+    const items = cleanedItems.length > 0 ? cleanedItems : fb.items;
     if (
       !cand.t ||
       violatesPaymentRule(`${title} ${description}`, paymentPref) ||
