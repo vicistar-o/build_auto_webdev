@@ -232,6 +232,9 @@ function isAbortOrHardFailure(err: unknown): boolean {
   );
 }
 
+const SUBSERVIENT_STALL_RE =
+  /\btake your time\b|\bwhenever you'?re ready\b|\bno rush\b|\blet me know when\b/i;
+
 const GENERIC_PLACEHOLDER_NAME_RE =
   /^(?:verve\s+platform|apex\s+hub|nova\s*app|think\s+hub|my\s+business|custom\s+(?:mobile\s+)?app|custom\s+website|untitled|project\s+name|app\s+name|your\s+app|your\s+website|business\s+app|business\s+hub)$/i;
 
@@ -281,8 +284,23 @@ const STALLING_PHRASES = new Set([
   'none',
 ]);
 
-const DOMAIN_OR_ACTION_WORD_RE =
-  /\b(?:store|shop|app|site|website|web|portal|school|cbt|exam|church|mosque|clinic|hospital|pharmacy|laundry|food|restaurant|catering|bakery|delivery|dispatch|logistics|loan|bank|thrift|ajo|esusu|estate|hotel|shortlet|booking|salon|beauty|fashion|tailor|gym|event|ticket|blog|portfolio|inventory|payroll|pos|market|sell|selling|buy|buying|order|ordering|book|booking|track|tracking|pay|payment|learn|learning|student|patient|customer|driver|rider|shoe|shoes|cloth|clothes|phone|car|auto|agro|farm|property|rent|rental|real\s*estate|software|service|services|consult|consulting|news|media|music|video|fitness|travel|flight|crypto|wallet|savings|fintech)\b/i;
+const VAGUE_IDEA_ONLY_PHRASES = new Set([
+  'business',
+  'for business',
+  'my business',
+  'for my business',
+  'a business',
+  'company',
+  'my company',
+  'for my company',
+  'personal',
+  'for personal',
+  'for myself',
+  'myself',
+  'work',
+  'for work',
+  'my work',
+]);
 
 export function isStallingOrNonAnswer(text: string, prevPillars?: ScopingPillars): boolean {
   const cleaned = text
@@ -292,72 +310,43 @@ export function isStallingOrNonAnswer(text: string, prevPillars?: ScopingPillars
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return true;
-  if (STALLING_PHRASES.has(cleaned)) return true;
-
   if (prevPillars?.access) {
-    return false;
+    return /^(?:let me think|i ?m thinking|still thinking|hold on|wait|one sec|hmm+|uh+|um+)$/.test(
+      cleaned
+    );
   }
-
-  if (
-    prevPillars?.actions &&
-    /\b(?:pay|payment|transfer|free|pin|pins|online|cash|delivery|nigeria|international|local)\b/i.test(cleaned)
-  ) {
-    return false;
-  }
-
-  const words = cleaned.split(' ').filter(Boolean);
-  if (words.length <= 2 && !DOMAIN_OR_ACTION_WORD_RE.test(cleaned)) {
-    return true;
-  }
+  if (STALLING_PHRASES.has(cleaned)) return true;
+  if (!prevPillars?.idea && VAGUE_IDEA_ONLY_PHRASES.has(cleaned)) return true;
   return false;
 }
 
-// 100% STATIC cacheable system prompt (~580 tokens) — zero per-user variables inside system message!
-const COMPACT_SCOPING_SYSTEM = `You are a calm, sharp Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
-Tone & English Rules:
-- Warm, direct, plain everyday English that any regular person understands instantly.
-- ZERO tech jargon ("approval chain", "permissions", "fulfillment", "reconciliation", "PWA", "FCCPC", "workflow", "architecture", "modules", "stakeholders") inside user-facing replies r.
-- ZERO hype or filler ("Great idea", "Awesome", "Amazing", "Wonderful", "Perfect", "Understood", "sir", "boss", "Your blueprint is ready", em-dashes, bullets).
-- NEVER start with "Sure,", "Okay", "Got it", "I understand", "We will build", "Confirming:", or "is noted".
-- Never assume they own a business; say "this app/website/project" or "people using it". Never quote prices.
-- Use geo/mkt silently (never say "I see you are in X"). Match currency/examples to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE).
-- Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"c":{"idea":false,"actions":false,"access":false,"name":false},"n":"","ind":"","plt":"","s":"","m":[]}
-  * ind: crisp 2-4 word industry/category label (e.g. "Education & Offline CBT", "Fashion E-Commerce", "Church & Community").
-  * plt: crisp platforms label (e.g. "Android, Tablets & Lab PCs", "Mobile-First Web Platform").
-  * s: crisp 1-2 sentence plain summary of ALL confirmed user details so far.
-  * m: 3-6 concrete planned feature labels tailored to their real answers.
-  * n: ONLY filled when user explicitly gave a real brand/school/app name OR after Pillars 1-3 are all true and user said "I don't have a name yet" (in which case invent a crisp, domain-authentic 2-word working name like "ExamCore CBT" or "EduLab Offline").
-- r: 1 or 2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
-- Price-fishing: If user asks price/cost first, explain calmly in 1 plain sentence that cost depends on what the project needs to do (simple showcase vs online orders, bookings, or payments), then ask ONE simple question about their idea. Keep c.idea=false if idea is not yet clear.
+// Lean static cacheable prompt (~500 tokens) — zero contradictions, built for fast & cheap gpt-oss-20b
+const COMPACT_SCOPING_SYSTEM = `You are a sharp Principal Engineer at Aliax Services scoping a mobile app or website on a phone.
+Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"c":{"idea":false,"actions":false,"access":false,"name":false},"n":"","ind":"","plt":"","s":"","m":[]}
 
-Question Intelligence (CRITICAL):
-- Act like a sharp Principal Engineer, NOT a clueless chatbot. NEVER ask obvious questions that every app in that category already does (e.g., never ask if CBT students view questions/results, never ask if store customers browse products, never ask if users log in).
-- If the user's message already covers both what the app does AND how people use it (for example: offline school CBT with WAEC/NECO/UTME past questions and computer labs), set BOTH c.idea=true and c.actions=true immediately and ask ONE genuinely useful operational question (such as how teachers upload exams, or how students get access — PINs, school accounts, or payments)!
-- NEVER repeat or rephrase a question already asked earlier in this chat. Read pillars= first: idea:1,actions:0 -> ask the one useful actions question; idea:1,actions:1,access:0 -> ask ONE access/payment question (and if the user already answered it, set c.access=true); access:1,name:0 -> ask the name question. Ask only ONE question per turn.
-- NEVER ask the user to confirm something they just told you (e.g. after "scratch PINs, no online payment" do NOT ask "will students use PINs?"). Accept it, update c, and move to the next pillar's question.
-- A first message that says what the app is AND how it is used (e.g. "offline app for my school with WAEC/NECO/UTME past questions to run our CBT") means c.idea=true AND c.actions=true right away; your ONE question is then about access (how students get in / pay).
-- Worked example (school CBT): Turn1 user describes offline CBT -> c={idea:true,actions:true,access:false,name:false}, r=["Your school will run offline CBT with past WAEC, NECO and UTME papers.","How will students get access: school accounts, scratch PINs, or payment?"]. Turn2 user says "scratch PINs, no online payment" -> c.access=true, r=["What name should appear on this mobile app?"], q=["I don't have a name yet"]. Turn3 user says "I don't have a name yet" -> c.name=true, n="ExamCore CBT", r=["We'll use ExamCore CBT as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."], q=[].
-- If the user's reply does not answer the pending question (talks about something else), keep that pillar false and briefly re-ask it in different words, once.
-- c is CUMULATIVE truth across the whole chat, not just this turn: if ANY earlier or current user message already described the idea or what people do inside the app (take tests, upload questions, sync scores, order items), those flags are true. Never ask again about something already stated; when you are unsure whether actions is covered, assume it is and ask the access question instead.
-- Only ask for the project name ONCE c.idea, c.actions, and c.access are all true and n is still empty. When asking for the name, ask: "What name should appear on this <mobile app/website/website and app>?" with q:["I don't have a name yet"].
+Voice (strict):
+- Calm, direct, plain everyday English. You lead the call like a senior consultant.
+- NEVER write passive filler ("Take your time", "Whenever you're ready", "No rush", "Let me know when"), hype ("Great idea", "Awesome", "Perfect", "Sure,", "Okay", "Got it", "I understand", "We'll build", "We will build", "sir", "boss"), jargon ("workflow", "architecture", "modules", "stakeholders", "PWA", "fulfillment"), em-dashes, bullets, or prices.
+- NEVER assume they own an existing business — many people are bringing a brand-new idea. Say "this app/website/project" and "your idea", NOT "your business" or "what you sell" (unless they specifically mention a business). Match currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) silently.
+- r: 1-2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
+- Price question: if they ask cost first, state calmly in 1 sentence that cost depends on what the project must do (simple showcase vs orders, bookings, or payments), then ask what their idea is for. Keep c.idea=false until they explain.
 
-Strict Sequential Pillars (update boolean checklist c ONLY from real verified user info):
-1. c.idea: Set true ONLY once the user actually describes what their app/website is for and who uses it (e.g. selling shoes, school CBT, clinic booking, laundry pickup).
-   - If the user is stalling, thinking, confused, or gave no real project info ("Let me think", "I'm still thinking", "hold on", "My business", "idk"):
-     * Keep c.idea=false (and actions=false, access=false, name=false).
-     * IMPORTANT: a tapped starter chip ("Sell products online", "Take bookings", "Share info & services", "Track orders or records") IS a real answer: set c.idea=true and ask ONE specific actions question. If the turn has hint=user_already_answered_idea, you MUST set c.idea=true and NEVER say "Take your time" again. Use stall replies ONLY for true stalling and never twice in a row.
-     * Respond calmly and patiently in 1-2 short everyday sentences (e.g. "Take your time.", "Whenever you're ready, tell me in plain words what you want this website to help people do.").
-     * Offer 3 helpful everyday starter chips in q (e.g. ["Sell products online","Take bookings","Share info & services"]) ONLY when c.idea=false.
-     * NEVER ask about payments, bank transfers, or project names while c.idea=false!
-     * NEVER invent a working name or generic modules (leave n="", ind="", plt="", s="", m=[]) while c.idea=false!
-2. c.actions: Set true ONLY once c.idea=true AND you know the main thing users or staff do inside it day-to-day. Until c.actions=true, ONLY ask 1 simple question about main actions!
-3. c.access: Set true ONLY once c.idea=true AND c.actions=true were ALREADY true in pillars= at the start of this turn AND the user's latest message actually answers how people get access / pay (or no payment needed). NEVER set c.access=true on the same turn you first ask the access question. Never set c.name=true or fill n until pillars= already shows access:1.
-   - If mkt_clarify=1, ask who will mainly use and pay on it with q=[local_chip,"Nigeria (₦)","International ($)"].
-   - Else ask ONE simple question relevant ONLY to their idea (for example: will people pay inside it, send bank transfers, use scratch PINs, or is no payment needed?).
-4. c.name: Set true ONLY once c.idea=true AND c.actions=true AND c.access=true AND the user gave a real brand name OR tapped "I don't have a name yet".
-   - If unnamed after Pillars 1-3 are all true, ask: "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"].
-   - ONLY when Pillars 1-3 are ALL true and user says they don't have a name yet (or asks you to pick), invent ONE crisp, authentic 2-word brand name tailored to their REAL idea (NEVER generic like "Think Hub", "Verve Platform", "Apex Hub", "Custom App", or "NovaApp"), set n=<invented name>, c.name=true, q=[], r=["We'll use <invented name> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
-- n MUST stay "" while c.idea=false or c.actions=false or c.access=false unless the user explicitly named their project.`;
+4 Cumulative Pillars (read pillars= first; true stays true forever):
+1. c.idea: true once they state a real domain, concept, or purpose (e.g. "Interior design", "Carpooling app for students", "School CBT", "Makeup artist").
+   - If vague or stalling ("For business", "My business", "Let me think", "idk"): keep all c flags false, q=[], n="", ind="", plt="", s="", m=[], and lead directly with ONE concrete question (e.g. "To scope this properly, I need the real idea behind it.", "What is this project for, and what should people be able to do on it?").
+2. c.actions: true once you know what people or admins do inside it (even concise answers like "View gallery and request quotes", "Match riders with drivers", or "Book appointments").
+   - NEVER ask obvious questions (never ask if CBT students see results, store buyers browse items, or users log in), never re-confirm what they just said, and NEVER ask extra nitpick questions (like "What type of projects?" or "What specific services?") once they stated what people do!
+   - If their message already covers BOTH the idea and what people do, set c.idea=true AND c.actions=true immediately and ask the Pillar 3 access/payment question.
+   - NEVER repeat your previous question. If pillars= already shows idea:1,actions:0 and their reply explains what people do inside it, set c.actions=true immediately and move on!
+   - While c.idea=true and c.actions=false, ask ONE direct question about what people will do inside it with q=[].
+3. c.access: true once they state how payments or entry work (e.g. online payment, bank transfer, scratch PINs, or free/no payment needed). If a single reply answers BOTH what people do AND payment/free (e.g. "No payment yet, just profiles and chat"), set BOTH c.actions=true and c.access=true and jump straight to Pillar 4 (asking the name)!
+   - While actions=true and access=false: NEVER ask "Mobile app or Web app?" (they already chose the platform). If mkt_clarify=1 ask who will mainly use and pay with q=[local_chip,"Nigeria (₦)","International ($)"]; else ask ONE payment/entry question with 2-3 short chips in q (e.g. ["Pay online","Bank transfer","No payment needed"]).
+4. c.name: set true ONLY when pillars= already shows access:1 AND they gave a real brand name OR said they don't have a name yet.
+   - While access=true and name=false: ask "What name should appear on this <mobile app/website/website and app>?" with q=["I don't have a name yet"].
+   - If they say "I don't have a name yet", invent ONE crisp domain-specific 2-word working name in n (never generic like "Think Hub" or "Apex Hub"), set c.name=true, q=[], r=["We'll use <n> as a working name for now, and you can change it anytime.","Open your preview below to see how it comes together."].
+
+Spec fields (fill only once c.idea=true):
+- ind: 2-4 word industry label. plt: platforms label. s: 1-2 sentence cumulative summary. m: 3-6 concrete feature labels. n: real brand name ONLY if user said it, or invented working name after access=1.`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -367,7 +356,6 @@ function recoverExactBrandCasing(
   const trimmed = rawAiName.trim();
   if (!trimmed) return deterministicName;
 
-  // If deterministic extractor captured a fuller multi-word name containing the truncated AI name (e.g. "St" vs "St. Jude Model...")
   if (
     deterministicName &&
     deterministicName.length > trimmed.length &&
@@ -415,11 +403,6 @@ function recoverExactBrandCasing(
   return trimmed;
 }
 
-// Number of earlier assistant turns that were pure stalling responses ("Take your time", "Whenever you're ready")
-function substantivePriorStalls(history: ScopingMessageRow[]): number {
-  return history.filter((m) => m.role === 'assistant' && /take your time|whenever you'?re ready/i.test(m.content)).length;
-}
-
 export async function runScopingTurn(params: {
   apiKey?: string;
   config: PlatformConfigRow;
@@ -442,13 +425,8 @@ export async function runScopingTurn(params: {
     visitorCountry = 'NG',
     alreadyReady = false,
   } = params;
-  const substantivePriorTurns = history.filter(
-    (m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim())
-  ).length;
-  const userTurnNumber = substantivePriorTurns + 1;
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
-    // Emergency/offline mode: only trust pillar labels that live AI saved earlier
     const trustAi = prevSpec.scopingSource === 'ai';
     const offlineTurn = runInstantScopingTurn({
       userMessage,
@@ -488,9 +466,8 @@ export async function runScopingTurn(params: {
     /\b(don'?t|do not|no|haven'?t|not yet)\b.*\bname\b|\bno name\b|\bsuggest one\b|\byou pick\b|\bpick one\b|\bgenerate one\b|\bany name\b/i.test(
       userMessage.trim()
     );
-  const canFinalizeName = prevPillars.access || prevReadiness >= 80;
 
-  // Zero-cost fast-path ONLY for alreadyReady === true (post-blueprint extra note saved cleanly without touching businessName or calling instantEngine)
+  // Zero-cost fast-path ONLY for post-ready extra notes
   if (alreadyReady) {
     const readyReplies = [
       `Note saved for ${prevSpec.businessName || prevSpec.projectTitle || 'your project'}.`,
@@ -528,7 +505,6 @@ export async function runScopingTurn(params: {
     { role: 'user', content: userMessage },
   ]);
 
-  // Keep full 3-turn conversational memory with strictly alternating roles (coalescing multi-bubble assistant rows)
   const rawHistory = history
     .slice(-10)
     .filter(
@@ -547,7 +523,6 @@ export async function runScopingTurn(params: {
       recentHistory.push({ role: m.role, content: cleanText });
     }
   }
-  // Ensure history starts on a user message for strict Gemini turn alternation
   while (recentHistory.length > 0 && recentHistory[0].role !== 'user') {
     recentHistory.shift();
   }
@@ -555,12 +530,7 @@ export async function runScopingTurn(params: {
   const localChipHint = market.needsClarification
     ? `|mkt_clarify=1|local_chip=Local (${market.label} · ${market.currencySymbol})`
     : '|mkt_clarify=0';
-  // Starter chips we ourselves offered are REAL answers; and after repeated non-stalling answers the AI must move on (no endless "Take your time" loops)
-  const STARTER_CHIPS = new Set(['sell products online', 'take bookings', 'share info & services', 'track orders or records']);
-  const tappedStarterChip = STARTER_CHIPS.has(userMessage.trim().toLowerCase());
-  const forceIdea = !prevPillars.idea && !stalling && (tappedStarterChip || userTurnNumber >= 3 || (userTurnNumber >= 2 && substantivePriorStalls(history) >= 1));
-  const ideaHint = forceIdea ? '|hint=user_already_answered_idea:set c.idea=true,ask ONE specific actions question,no take-your-time' : '';
-  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}${ideaHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const compactUserTurn = `pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },
@@ -569,7 +539,7 @@ export async function runScopingTurn(params: {
   ];
 
   const model = config.scoping_model || 'openai/gpt-oss-20b';
-  const reasoning = resolveReasoningForModel(model, 'medium'); // medium reasoning: measurably fewer labeling slips than low (8/8 vs 7/10 on CBT replay)
+  const reasoning = resolveReasoningForModel(model, 'medium');
   const scopingMaxTokens = /gpt-oss|gemini-3\.[678]-flash/i.test(model) ? 2500 : 1200;
 
   try {
@@ -590,19 +560,14 @@ export async function runScopingTurn(params: {
         access?: boolean;
         name?: boolean;
       };
-      p?: number;
-      ok?: boolean;
       n?: string;
       ind?: string;
       plt?: string;
       s?: string;
       m?: string[];
-      // Backward-compatible legacy keys
       reply?: string;
       replies?: string[];
       suggestedReplies?: string[];
-      readinessPercent?: number;
-      isReadyForPreview?: boolean;
       extractedSpec?: Partial<ExtractedSpec>;
     }>(rawContent);
 
@@ -630,9 +595,7 @@ export async function runScopingTurn(params: {
       }
     }
 
-    const hasChecklistC = Boolean(parsed.c && typeof parsed.c === 'object');
-
-    // Guard against AI inventing placeholder names or treating conversational sentences as names
+    // Name extraction + anti-placeholder / anti-sentence guard
     const userMessagesDesc = [
       userMessage,
       ...history
@@ -647,15 +610,14 @@ export async function runScopingTurn(params: {
         .join(' ')
         .match(/\buse\s+["“'‘]?([A-Za-z0-9][A-Za-z0-9&.\- ]{1,40}?)["”'’]?\s+as\s+(?:a|the|your)\s+working\s+name/i)?.[1] || '';
     let aiNameCandidate = parsed.n || parsed.extractedSpec?.businessName || nameFromAiReply;
+
     if (
       !aiNameCandidate.trim() &&
       !stalling &&
       prevPillars.access &&
       !prevSpec.businessName &&
-      isNoNameResponse &&
-      (isAnsweringNamePrompt || prevPillars.access)
+      isNoNameResponse
     ) {
-      // Live AI labeled the turn but forgot the name: ask the SAME live AI once, narrowly, for a working name.
       try {
         const nameReasoning = resolveReasoningForModel(model, 'low');
         const nameRaw = await callOpenRouterChat(
@@ -682,11 +644,11 @@ export async function runScopingTurn(params: {
         aiNameCandidate = '';
       }
       if (!aiNameCandidate.trim()) {
-        // Last resort when the AI call itself failed: build a working name from the AI's OWN saved industry label so the chat never loops on the name question
         const indWord = (parsed.ind || prevSpec.industry || '').split(/[^A-Za-z]+/).find((w) => w.length >= 4) || '';
         aiNameCandidate = indWord ? `${indWord} Hub` : '';
       }
     }
+
     const rawAiName = aiNameCandidate.trim();
     const rawAiLower = rawAiName.toLowerCase();
     const rawAiCompact = rawAiLower.replace(/\s+/g, '');
@@ -724,187 +686,116 @@ export async function runScopingTurn(params: {
       ? parsed.suggestedReplies
       : [];
 
+    const aiC = parsed.c && typeof parsed.c === 'object' ? parsed.c : {};
     let nextPillars: ScopingPillars;
     let verifiedBrandName = '';
-    let isReady = false;
-    let readiness = prevReadiness;
-    let suggestions: string[] = [];
 
-    if (hasChecklistC) {
-      if (stalling) {
-        nextPillars = { ...prevPillars };
-      } else {
-        const aiC = parsed.c!;
-        // Self-consistency: if the AI's own reply already moved on to access/payment questions about a substantive
-        // domain message, its c.idea=false is a labeling slip, not a real stall.
-        const aiMovedPastIdea =
-          userMessage.trim().split(/\s+/).filter(Boolean).length >= 8 &&
-          DOMAIN_OR_ACTION_WORD_RE.test(userMessage) &&
-          (!prevPillars.idea || /pay inside|bank transfer|pay online|scratch pin|\bpins?\b|log ?in|access|school accounts?/i.test(
-            finalReplies.join(' ')
-          ));
-        const idea = prevPillars.idea || Boolean(aiC.idea) || aiMovedPastIdea || forceIdea;
-        const actions = idea && (prevPillars.actions || Boolean(aiC.actions) || (prevPillars.idea && aiMovedPastIdea));
-        // Access can only be confirmed one turn AFTER actions was already confirmed (user must actually answer the access question)
-        const aiAskedForName = /what name|name should appear|working name/i.test(finalReplies.join(' '));
-        const userAnsweredAccess =
-          /\b(?:pins?|scratch|pay|payment|paid|free|transfer|cash|card|subscription|no payment|online|accounts?|login|log in|school id)\b/i.test(
-            userMessage
-          );
-        const access =
-          actions &&
-          (prevPillars.access ||
-            (prevPillars.actions && (Boolean(aiC.access) || (aiAskedForName && userAnsweredAccess))));
-        const prelimBrand =
-          (cleanSafeAiName && aiNameMentionedByUser
-            ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
-            : '') ||
-          prevSpec.businessName ||
-          '';
-        const canAcceptInvented = access && prevPillars.access && (isAnsweringNamePrompt || isNoNameResponse) && Boolean(cleanSafeAiName);
-        verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanSafeAiName : '');
-        const name = access && (prevPillars.name || Boolean(verifiedBrandName));
-        nextPillars = { idea, actions, access, name };
-      }
-
-      if (!nextPillars.idea) {
-        verifiedBrandName = '';
-        isReady = false;
-        readiness = 25;
-        suggestions = rawSuggestions
-          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
-          .slice(0, 3);
-        if (suggestions.length === 0) {
-          suggestions =
-            projectType === 'website'
-              ? ['Sell products online', 'Take bookings', 'Share info & services']
-              : ['Sell products online', 'Take bookings', 'Track orders or records'];
-        }
-        if (/pay inside|bank transfer|pay online|scratch pin|what name|name should appear|working name/i.test(finalReplies.join(' '))) {
-          finalReplies = [
-            'Take your time.',
-            `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
-          ];
-        }
-      } else if (!nextPillars.actions) {
-        verifiedBrandName = prevSpec.businessName || '';
-        isReady = false;
-        readiness = 48;
-        suggestions = rawSuggestions
-          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
-          .slice(0, 3);
-        if (/what name|name should appear|working name|take your time|whenever you'?re ready/i.test(finalReplies.join(' '))) {
-          finalReplies = [`What is the main thing people or staff will do inside this ${productLabel}?`];
-          suggestions = [];
-        }
-      } else if (!nextPillars.access) {
-        verifiedBrandName = prevSpec.businessName || '';
-        isReady = false;
-        readiness = 70;
-        suggestions = rawSuggestions
-          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
-          .slice(0, 3);
-      } else if (!nextPillars.name) {
-        verifiedBrandName = '';
-        isReady = false;
-        readiness = 88;
-        suggestions = ["I don't have a name yet"];
-        const nameQuestion = `What name should appear on this ${productLabel}?`;
-        const firstBubble =
-          finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
-            ? finalReplies[0]
-            : null;
-        finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
-      } else {
-        isReady = true;
-        readiness = 100;
-        suggestions = [];
-        if (/what name|name should appear/i.test(finalReplies.join(' ')) && (verifiedBrandName || prevSpec.businessName)) {
-          finalReplies = [
-            `We'll use ${verifiedBrandName || prevSpec.businessName} as a working name for now, and you can change it anytime.`,
-            'Open your preview below to see how it comes together.',
-          ];
-        }
-      }
+    if (stalling) {
+      nextPillars = { ...prevPillars };
+      verifiedBrandName = prevPillars.idea ? prevSpec.businessName || '' : '';
     } else {
-      // Backward-compatible path for legacy mocks/responses that omit checklist `c`
-      const rawAiProgress = Number(parsed.p ?? parsed.readinessPercent);
-      const hasValidAiProgress = Number.isFinite(rawAiProgress) && rawAiProgress > 0;
-      const isHardStall =
-        stalling &&
-        (!hasValidAiProgress ||
-          rawAiProgress > 40 ||
-          Boolean(parsed.ok ?? parsed.isReadyForPreview) ||
-          /thinking|hold on|wait|one sec|give me a/i.test(userMessage));
+      const replyText = finalReplies.join(' ');
+      const isPriceQuestion = /\b(?:how much|price|cost|charge|fee|pricing)\b/i.test(userMessage);
+      const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
+      const aiAskedAccess =
+        !isPriceQuestion &&
+        userWordCount >= 6 &&
+        /pay inside|bank transfer|pay online|scratch pin|\bpins?\b|school accounts?|no payment needed/i.test(
+          replyText
+        );
+      const aiAskedName = /what name|name should appear|working name/i.test(replyText);
 
-      if (isHardStall) {
-        nextPillars = { ...prevPillars };
-        verifiedBrandName = prevPillars.idea ? prevSpec.businessName || '' : '';
-        isReady = false;
-        readiness = prevReadiness;
-        suggestions = rawSuggestions
-          .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
-          .slice(0, 3);
-        if (!nextPillars.idea && suggestions.length === 0) {
-          suggestions =
-            projectType === 'website'
-              ? ['Sell products online', 'Take bookings', 'Share info & services']
-              : ['Sell products online', 'Take bookings', 'Track orders or records'];
-        }
-        if (!nextPillars.idea && /pay inside|bank transfer|pay online|scratch pin|what name|name should appear|working name/i.test(finalReplies.join(' '))) {
-          finalReplies = [
-            'Take your time.',
-            `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
-          ];
-        }
-      } else {
-        const forceReady = userTurnNumber >= 8 && (prevPillars.idea || !stalling);
-        const casedAiName =
-          cleanSafeAiName && aiNameMentionedByUser
-            ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
-            : (isNoNameResponse || isAnsweringNamePrompt || forceReady) && cleanSafeAiName
-            ? cleanSafeAiName
-            : '';
-        verifiedBrandName = casedAiName || prevSpec.businessName || '';
+      const prelimBrand =
+        (cleanSafeAiName && aiNameMentionedByUser
+          ? recoverExactBrandCasing(cleanSafeAiName, userMessagesDesc, '')
+          : '') ||
+        prevSpec.businessName ||
+        '';
+      const oneShotComplete = Boolean(
+        aiC.idea && aiC.actions && aiC.access && aiC.name && prelimBrand && userWordCount >= 10
+      );
 
-        const userWordCount = userMessage.trim().split(/\s+/).filter(Boolean).length;
-        const allowTurn1Ready = userTurnNumber > 1 || (userWordCount >= 10 && Boolean(verifiedBrandName));
-        isReady = forceReady || (allowTurn1Ready && Boolean(parsed.ok ?? parsed.isReadyForPreview));
+      const idea = prevPillars.idea || Boolean(aiC.idea) || aiAskedAccess;
+      const actions = idea && (prevPillars.actions || Boolean(aiC.actions) || aiAskedAccess);
+      const userExplicitlyAnsweredPayment =
+        /\b(?:no payment|free|bank transfer|pay online|paystack|stripe|scratch pin|pins? only|cash on delivery|subscription)\b/i.test(
+          userMessage
+        );
+      const access =
+        actions &&
+        (prevPillars.access ||
+          oneShotComplete ||
+          (Boolean(aiC.access) && (prevPillars.actions || userExplicitlyAnsweredPayment)) ||
+          (prevPillars.actions && aiAskedName));
+      const canAcceptInvented =
+        access &&
+        prevPillars.access &&
+        (isAnsweringNamePrompt || isNoNameResponse) &&
+        Boolean(cleanSafeAiName);
+      verifiedBrandName = prelimBrand || (canAcceptInvented ? cleanSafeAiName : '');
+      const name = access && (prevPillars.name || Boolean(verifiedBrandName));
+      nextPillars = { idea, actions, access, name };
+    }
 
-        if (canFinalizeName && isAnsweringNamePrompt && (verifiedBrandName || isNoNameResponse)) {
-          isReady = true;
-        }
+    // 4 hard server guardrails: monotonic readiness, strict chip policy, anti-subservient tone, safe naming
+    let isReady = false;
+    let readiness = 25;
+    let suggestions: string[] = [];
+    const replyJoined = finalReplies.join(' ');
 
-        const boundedAiProgress = hasValidAiProgress
-          ? Math.max(25, Math.min(92, Math.round(rawAiProgress)))
-          : Math.min(88, Math.max(28, prevReadiness + 10));
-
-        const suppressTurn1Chips = userTurnNumber === 1 && boundedAiProgress > 40;
-        suggestions =
-          isReady || suppressTurn1Chips
-            ? []
-            : rawSuggestions.filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).slice(0, 3);
-
-        if (isReady && !verifiedBrandName) {
-          isReady = false;
-          suggestions = ["I don't have a name yet"];
-          const nameQuestion = `What name should appear on this ${productLabel}?`;
-          const firstBubble =
-            finalReplies.length >= 2 && !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0])
-              ? finalReplies[0]
-              : null;
-          finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
-        }
-
-        readiness = isReady ? 100 : boundedAiProgress;
-        nextPillars = isReady
-          ? { idea: true, actions: true, access: true, name: true }
-          : {
-              idea: prevPillars.idea || readiness >= 45,
-              actions: prevPillars.actions || readiness >= 68,
-              access: prevPillars.access || readiness >= 85,
-              name: false,
-            };
+    if (!nextPillars.idea) {
+      verifiedBrandName = '';
+      readiness = 25;
+      suggestions = [];
+      if (
+        /pay inside|bank transfer|pay online|scratch pin|what name|name should appear|working name/i.test(replyJoined) ||
+        SUBSERVIENT_STALL_RE.test(replyJoined)
+      ) {
+        finalReplies = [
+          `To map this ${productLabel} properly, I need the real idea behind it.`,
+          `What is this ${productLabel} for, and what should people be able to do on it?`,
+        ];
+      }
+    } else if (!nextPillars.actions) {
+      verifiedBrandName = prevSpec.businessName || '';
+      readiness = 48;
+      suggestions = [];
+      if (
+        /what name|name should appear|working name/i.test(replyJoined) ||
+        SUBSERVIENT_STALL_RE.test(replyJoined)
+      ) {
+        finalReplies = [`What is the main thing people or staff will do inside this ${productLabel}?`];
+      }
+    } else if (!nextPillars.access) {
+      verifiedBrandName = prevSpec.businessName || '';
+      readiness = 70;
+      suggestions = rawSuggestions
+        .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+        .slice(0, 3);
+      if (SUBSERVIENT_STALL_RE.test(replyJoined)) {
+        finalReplies = [`How will people get access or pay on this ${productLabel}?`];
+      }
+    } else if (!nextPillars.name) {
+      verifiedBrandName = '';
+      readiness = 88;
+      suggestions = ["I don't have a name yet"];
+      const nameQuestion = `What name should appear on this ${productLabel}?`;
+      const firstBubble =
+        finalReplies.length >= 2 &&
+        !/blueprint|brief recorded|what name|name should appear/i.test(finalReplies[0]) &&
+        !SUBSERVIENT_STALL_RE.test(finalReplies[0])
+          ? finalReplies[0]
+          : null;
+      finalReplies = firstBubble ? [firstBubble, nameQuestion] : [nameQuestion];
+    } else {
+      isReady = true;
+      readiness = 100;
+      suggestions = [];
+      if (/what name|name should appear/i.test(replyJoined) && (verifiedBrandName || prevSpec.businessName)) {
+        finalReplies = [
+          `We'll use ${verifiedBrandName || prevSpec.businessName} as a working name for now, and you can change it anytime.`,
+          'Open your preview below to see how it comes together.',
+        ];
       }
     }
 

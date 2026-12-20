@@ -120,8 +120,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             'Will students test on school laptops, Android tablets, or both?',
           ],
           suggestedReplies: [],
-          readinessPercent: 100,
-          isReadyForPreview: true,
+          c: { idea: true, actions: true, access: true, name: true },
           extractedSpec: {
             businessName: 'Wrightsville Schools',
             projectTitle: 'Wrightsville Schools CBT',
@@ -938,8 +937,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
                   content: JSON.stringify({
                     r: ['Got it, a boat ferry booking app.', 'Phones only or laptops too?'],
                     q: ['Phones only', 'Phones & laptops'],
-                    p: 45,
-                    ok: false,
+                    c: { idea: true, actions: false, access: false, name: false },
                     n: 'LagFerry Express',
                     s: 'Boat ferry booking app between VI and Ikorodu',
                     m: ['Seat Booking', 'Live Jetty Tracker'],
@@ -1105,8 +1103,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
               'Should members also submit prayer requests or give offerings inside the app, and who approves posts?',
             ],
             q: ['Phones only', 'Phones & laptops'], // Must be stripped on Turn 1!
-            p: 45,
-            ok: false,
+            c: { idea: true, actions: false, access: false, name: false },
             n: 'ChurchConnect', // Hallucinated early name — must be ignored because user never typed it!
             s: 'Church mobile app for sermons and member updates.',
             m: ['Sermon Library', 'Church Announcements'],
@@ -1119,8 +1116,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
               'How should members give offerings or seed inside the app?',
             ],
             q: ['Pay online', 'Bank transfer', 'No payment needed'],
-            p: 72,
-            ok: false,
+            c: { idea: true, actions: true, access: false, name: false },
             n: '',
             s: 'Church mobile app with media-desk approved sermons, prayer requests, and member announcements.',
             m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval'],
@@ -1130,8 +1126,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
           return mockOpenRouterScopingJson({
             r: ['What name should appear on this mobile app?'],
             q: ["I don't have a name yet"],
-            p: 88,
-            ok: false,
+            c: { idea: true, actions: true, access: true, name: false },
             n: '',
             s: 'Church mobile app with media-desk approved sermons, prayer requests, and online Paystack giving.',
             m: ['Sermon Library', 'Prayer Request Desk', 'Media Admin Approval', 'Online Giving'],
@@ -1443,27 +1438,38 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     }
   });
 
-  it('never loops on "Take your time": a tapped starter chip is a real answer even if the AI mislabels c.idea=false', async () => {
+  it('never loops on "Take your time": replaces passive stall replies and holds at 25% until user explains real idea', async () => {
     const createRes = await callWorker('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectType: 'website', sectorHint: 'Business' }),
+      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
     });
     const { session } = (await createRes.json()) as { session: { id: string } };
 
+    let call = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.url;
       if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
-      // Misbehaving AI: always stalls and never sets c.idea
+      call += 1;
+      if (call === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Take your time.', "Whenever you're ready, tell me in plain words what you want this website to help people do."],
+          q: ['Sell products online', 'Take bookings', 'Share info & services'],
+          c: { idea: false, actions: false, access: false, name: false },
+          n: '',
+          s: '',
+          m: [],
+        });
+      }
       return mockOpenRouterScopingJson({
-        r: ['Take your time.', "Whenever you're ready, tell me in plain words what you want this website to help people do."],
-        q: ['Sell products online', 'Take bookings', 'Share info & services'],
-        c: { idea: false, actions: false, access: false, name: false },
+        r: ['A campus carpooling app connects students heading the same route.', 'Will riders pay drivers inside the app, via transfer, or arrange free rides?'],
+        q: ['Pay online', 'Bank transfer', 'No payment needed'],
+        c: { idea: true, actions: true, access: false, name: false },
         n: '',
-        ind: '',
-        plt: '',
-        s: '',
-        m: [],
+        ind: 'Campus Carpooling',
+        plt: 'Mobile-First Web Platform',
+        s: 'Campus ride-sharing idea connecting university students on shared routes.',
+        m: ['Route Matching', 'Ride Requests', 'Driver Verification'],
       });
     });
 
@@ -1473,18 +1479,23 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content }),
       });
+      expect(res.status).toBe(200);
       return (await res.json()) as {
-        session: { readinessPercent: number };
-        messages: Array<{ role: string; content: string }>;
+        session: { readinessPercent: number; extractedSpec: ExtractedSpec };
+        messages: Array<{ content: string; suggestedReplies: string[] }>;
       };
     };
 
-    await send('For business');
-    const afterChip = await send('Share info & services');
-    expect(afterChip.session.readinessPercent).toBe(48);
-    const lastReply = afterChip.messages[afterChip.messages.length - 1].content;
-    expect(lastReply).not.toMatch(/take your time|whenever you'?re ready/i);
-    expect(lastReply).toContain('What is the main thing people or staff will do');
+    const afterVague = await send('For business');
+    expect(afterVague.session.readinessPercent).toBe(25);
+    const vagueReply = afterVague.messages[afterVague.messages.length - 1];
+    expect(vagueReply.suggestedReplies).toEqual([]);
+    expect(vagueReply.content).not.toMatch(/take your time|whenever you'?re ready/i);
+
+    const afterIdea = await send('A campus ride sharing website where students post empty car seats and share rides to school');
+    expect(afterIdea.session.readinessPercent).toBe(70);
+    expect(afterIdea.session.extractedSpec.scopingPillars?.idea).toBe(true);
+    expect(afterIdea.session.extractedSpec.scopingPillars?.actions).toBe(true);
   });
 
   it('preserves honorific brand names, classifies estate_gate/ajo_thrift/agro-tractor accurately, and blocks pins_only price leaks + junk actionLabels', async () => {
@@ -2221,8 +2232,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             'What should people be able to do inside this mobile app?',
           ],
           q: ['Sell products', 'Take bookings', 'Track staff or records'],
-          p: 32,
-          ok: false,
+          c: { idea: false, actions: false, access: false, name: false },
           n: '',
           s: 'User wants a mobile app for their business; core purpose still being clarified.',
           m: [],
@@ -2235,8 +2245,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             'Which kind of business or service is this app for?',
           ],
           q: ['Online store', 'Bookings & appointments', 'Delivery & dispatch'],
-          p: 36,
-          ok: false,
+          c: { idea: false, actions: false, access: false, name: false },
           n: '',
           s: 'Clarifying what the mobile app should help people do.',
           m: [],
@@ -2249,8 +2258,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
             'Will shoppers pay online, send bank transfer, or pay on delivery?',
           ],
           q: ['Pay online', 'Bank transfer', 'Pay on delivery'],
-          p: 68,
-          ok: false,
+          c: { idea: true, actions: true, access: false, name: false },
           n: '',
           s: 'Lagos shoe store mobile app for browsing sizes and ordering delivery.',
           m: ['Shoe Catalog', 'Size Selection', 'Order Tracking'],
@@ -2260,8 +2268,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
         return mockOpenRouterScopingJson({
           r: ['What name should appear on this mobile app?'],
           q: ["I don't have a name yet"],
-          p: 88,
-          ok: false,
+          c: { idea: true, actions: true, access: true, name: false },
           n: '',
           s: 'Lagos shoe store mobile app with bank transfer confirmation and order tracking.',
           m: ['Shoe Catalog', 'Bank Transfer Upload', 'Order Tracking'],
@@ -2273,15 +2280,13 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
           'Open your preview below to see how it comes together.',
         ],
         q: [],
-        p: 100,
-        ok: true,
+        c: { idea: true, actions: true, access: true, name: true },
         n: 'Stride Lagos',
         s: 'Stride Lagos shoe store mobile app with bank transfer confirmation and order tracking.',
         m: ['Shoe Catalog', 'Bank Transfer Upload', 'Order Tracking'],
       });
     });
 
-    // Turn 1: vague input -> stays low at 32%, keeps helpful starter chips, NOT ready!
     const r1 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2291,11 +2296,10 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       session: { readinessPercent: number; isReadyForPreview: boolean };
       messages: Array<{ suggestedReplies: string[] }>;
     };
-    expect(d1.session.readinessPercent).toBe(32);
+    expect(d1.session.readinessPercent).toBe(25);
     expect(d1.session.isReadyForPreview).toBe(false);
-    expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+    expect(d1.messages[d1.messages.length - 1].suggestedReplies).toEqual([]);
 
-    // Turn 2: confused input -> gentle nudge to 36%, NOT forced ahead!
     const r2 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2304,10 +2308,9 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     const d2 = (await r2.json()) as {
       session: { readinessPercent: number; isReadyForPreview: boolean };
     };
-    expect(d2.session.readinessPercent).toBe(36);
+    expect(d2.session.readinessPercent).toBe(25);
     expect(d2.session.isReadyForPreview).toBe(false);
 
-    // Turn 3: real answer -> advances naturally to 68%
     const r3 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2316,10 +2319,9 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     const d3 = (await r3.json()) as {
       session: { readinessPercent: number; isReadyForPreview: boolean };
     };
-    expect(d3.session.readinessPercent).toBe(68);
+    expect(d3.session.readinessPercent).toBe(70);
     expect(d3.session.isReadyForPreview).toBe(false);
 
-    // Turn 4: payment answer -> asks for name at 88% (NOT forced ready at Turn 4!)
     const r4 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2331,7 +2333,6 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(d4.session.readinessPercent).toBe(88);
     expect(d4.session.isReadyForPreview).toBe(false);
 
-    // Turn 5: "I don't have a name yet" -> hits LIVE AI and uses AI-invented "Stride Lagos" (NOT "Verve Platform"!)
     const r5 = await callWorker(`/api/sessions/${session.id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2380,8 +2381,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
         return mockOpenRouterScopingJson({
           r: ['What delivery zones should this app cover?'],
           q: ['Lagos only', 'Nationwide', 'Same-day express'],
-          p: 45,
-          ok: false,
+          c: { idea: true, actions: false, access: false, name: false },
           n: '',
           s: 'Logistics mobile app for managing deliveries.',
           m: ['Dispatch Tracker', 'Rider App', 'Delivery Alerts'],
@@ -2667,8 +2667,8 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
       expect(d1.session.readinessPercent).toBe(25);
       expect(d1.session.isReadyForPreview).toBe(false);
       expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
-      expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer/i);
-      expect(d1.messages[d1.messages.length - 1].suggestedReplies.length).toBe(3);
+      expect(d1.messages[d1.messages.length - 1].content).not.toMatch(/pay inside|bank transfer|take your time|whenever you'?re ready/i);
+      expect(d1.messages[d1.messages.length - 1].suggestedReplies).toEqual([]);
     } finally {
       await callWorker('/api/admin/config', {
         method: 'PATCH',
@@ -2799,5 +2799,132 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     };
     expect(adminData.forensicSummary.maxScrollDepth).toBe(75);
     expect(adminData.forensicSummary.maxAudioProgress).toBe(100);
+  });
+
+  it('replaces passive "Take your time" and strips Pillar 1 starter chips on vague "For business" input', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let call = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      call += 1;
+      if (call === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Take your time.', "Whenever you're ready, tell me what this website should do."],
+          q: ['Sell products online', 'Take bookings', 'Share info & services'],
+          c: { idea: false, actions: false, access: false, name: false },
+          n: '',
+          s: '',
+          m: [],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: [
+          'An Abuja interior design website focused on project portfolios and consultation bookings.',
+          'Will clients pay a consultation fee online, via bank transfer, or book free?',
+        ],
+        q: ['Pay online', 'Bank transfer', 'No payment needed'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Interior Design Studio',
+        plt: 'Mobile-First Web Platform',
+        s: 'Abuja interior design portfolio and consultation booking website.',
+        m: ['Project Portfolio', 'Consultation Booking', 'Client Inquiry Desk'],
+      });
+    });
+
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'For business' }),
+    });
+    expect(t1.status).toBe(200);
+    const d1 = (await t1.json()) as {
+      session: { readinessPercent: number; isReadyForPreview: boolean; extractedSpec: ExtractedSpec };
+      messages: Array<{ content: string; suggestedReplies: string[] }>;
+    };
+    expect(d1.session.readinessPercent).toBe(25);
+    expect(d1.session.isReadyForPreview).toBe(false);
+    expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(false);
+    const lastT1 = d1.messages[d1.messages.length - 1];
+    expect(lastT1.suggestedReplies).toEqual([]);
+    expect(lastT1.content).not.toMatch(/take your time|whenever you'?re ready|no rush/i);
+
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'I run an interior design studio in Abuja where clients view past rooms and book consultations',
+      }),
+    });
+    expect(t2.status).toBe(200);
+    const d2 = (await t2.json()) as {
+      session: { readinessPercent: number; extractedSpec: ExtractedSpec };
+    };
+    expect(d2.session.readinessPercent).toBe(70);
+    expect(d2.session.extractedSpec.scopingPillars?.idea).toBe(true);
+    expect(d2.session.extractedSpec.scopingPillars?.actions).toBe(true);
+  });
+
+  it('never falsely stalls valid 2-word domains or actions like "Interior design", "Law firm", or "View gallery"', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: '' }),
+    });
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let call = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      call += 1;
+      if (call === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['An interior design website puts your work front and center.', 'What should visitors mainly do when they land on it?'],
+          q: [],
+          c: { idea: true, actions: false, access: false, name: false },
+          n: '',
+          ind: 'Interior Design',
+          plt: 'Mobile-First Web Platform',
+          s: 'Interior design business website.',
+          m: ['Project Showcase', 'Contact Form'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: ['A clean gallery showcase keeps past projects easy to browse.', 'Will visitors pay anything online or is no payment needed?'],
+        q: ['Pay online', 'Bank transfer', 'No payment needed'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Interior Design',
+        plt: 'Mobile-First Web Platform',
+        s: 'Interior design website where visitors browse a project gallery.',
+        m: ['Project Gallery', 'Inquiry Desk'],
+      });
+    });
+
+    const t1 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Interior design' }),
+    });
+    const d1 = (await t1.json()) as { session: { readinessPercent: number; extractedSpec: ExtractedSpec } };
+    expect(d1.session.readinessPercent).toBe(48);
+    expect(d1.session.extractedSpec.scopingPillars?.idea).toBe(true);
+
+    const t2 = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'View gallery' }),
+    });
+    const d2 = (await t2.json()) as { session: { readinessPercent: number; extractedSpec: ExtractedSpec } };
+    expect(d2.session.readinessPercent).toBe(70);
+    expect(d2.session.extractedSpec.scopingPillars?.actions).toBe(true);
   });
 });

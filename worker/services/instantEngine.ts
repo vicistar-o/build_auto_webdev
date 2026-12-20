@@ -1852,17 +1852,14 @@ export function runInstantScopingTurn(params: {
         : projectType === 'website'
         ? 'website'
         : 'website and app';
-    const calmReplies = [
-      'Take your time.',
-      `Whenever you're ready, tell me in plain words what you want this ${productLabel} to help people do.`,
+    const directReplies = [
+      `To map this ${productLabel} properly, I need the real idea behind it.`,
+      `What is this ${productLabel} for, and what should people be able to do on it?`,
     ];
     return {
-      reply: calmReplies.join('\n\n'),
-      replies: calmReplies,
-      suggestedReplies:
-        projectType === 'website'
-          ? ['Sell products online', 'Take bookings', 'Share info & services']
-          : ['Sell products online', 'Take bookings', 'Track orders or records'],
+      reply: directReplies.join('\n\n'),
+      replies: directReplies,
+      suggestedReplies: [],
       readinessPercent: 25,
       isReadyForPreview: false,
       extractedSpec: {
