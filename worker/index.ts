@@ -192,10 +192,10 @@ export default {
 
         const promptGreeting =
           projectType === 'mobile_app'
-            ? 'What should this mobile app do, and who will use it?'
+            ? 'What is this mobile app for?'
             : projectType === 'website'
-            ? 'What should this website do, and who is it for?'
-            : 'What should this website and mobile app do, and who are they for?';
+            ? 'What is this website for?'
+            : 'What are you building?';
 
         const pricing = getLocalizedStage4Pricing(cfCountry, config.commitment_fee);
 

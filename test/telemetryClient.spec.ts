@@ -270,4 +270,21 @@ describe('Client telemetry resilience & session isolation', () => {
     env.dispatchWindow('pagehide');
     expect(env.sendBeacon).toHaveBeenCalledTimes(2);
   });
+
+  it('flushes viewed_landing immediately without waiting for the debounce timer', async () => {
+    const env = setupBrowserGlobals();
+    const telemetry = await import('../src/lib/telemetry');
+
+    telemetry.recordTelemetryEvent(null, 'viewed_landing', 'navigation', 'entry', {
+      deviceSummary: telemetry.getDeviceSummary(),
+      referrerSource: telemetry.getReferrerSource(),
+    });
+
+    // No timer advance — critical event should flush synchronously right away
+    expect(env.fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(env.fetchMock.mock.calls[0][1]?.body));
+    expect(body.events[0].actionName).toBe('viewed_landing');
+    expect(body.events[0].meta.deviceSummary).toContain('Chrome');
+    expect(body.events[0].meta.referrerSource).toBeTruthy();
+  });
 });

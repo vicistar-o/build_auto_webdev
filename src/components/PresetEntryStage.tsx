@@ -23,7 +23,12 @@ import type {
 } from '../types';
 import { formatMoney } from '../lib/stage4Pricing';
 import { triggerHaptic } from '../lib/haptics';
-import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
+import {
+  getDeviceSummary,
+  getReferrerSource,
+  recordTelemetryEvent,
+  useScrollDepthTracker,
+} from '../lib/telemetry';
 
 interface PresetEntryStageProps {
   config: PublicPlatformConfig;
@@ -117,6 +122,8 @@ export function PresetEntryStage({
     recordTelemetryEvent(activeSession?.id ?? null, 'viewed_landing', 'navigation', 'entry', {
       paidCount: paidProjects.length,
       hasActiveSession: Boolean(activeSession),
+      deviceSummary: getDeviceSummary(),
+      referrerSource: getReferrerSource(),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -424,6 +431,9 @@ export function PresetEntryStage({
             {paidProjects.length > 0
               ? 'Want to build another project? Tap below to start a new one.'
               : 'Tap below to select what you want to build.'}
+          </p>
+          <p className="entry-process-line">
+            1. Share your idea (2 mins) &rarr; 2. Free live preview &rarr; 3. Pay only if you want us to build it
           </p>
         </div>
 

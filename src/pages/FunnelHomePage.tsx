@@ -29,7 +29,7 @@ import {
   writeActiveModalSnapshot,
   writeLocalFunnelState,
 } from '../lib/api';
-import { pickHighestCommitmentStep, resolvePeakCommitmentStep } from '../lib/flowHistoryLadder';
+import { pickHighestCommitmentStep, resolvePeakCommitmentStep, shouldResumeCommitmentModal } from '../lib/flowHistoryLadder';
 import { preloadGeoAudio } from '../lib/geoAudio';
 import {
   flushTelemetryQueue,
@@ -78,7 +78,7 @@ interface InitialFunnelBoot {
   messages: ScopingMessageDTO[];
   modalOpen: boolean;
   modalInitialStep: CommitmentStep;
-  modalMaxStep: CommitmentStep;
+  modalMaxStep: CommitmentStep | null;
   triggeredFeature: string;
   animateBlueprintWiring: boolean;
 }
@@ -94,7 +94,7 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
     messages: [],
     modalOpen: false,
     modalInitialStep: 'ownership_setup',
-    modalMaxStep: 'ownership_setup',
+    modalMaxStep: null,
     triggeredFeature: 'Main Working System',
     animateBlueprintWiring: true,
   };
@@ -135,7 +135,11 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
       };
     }
 
-    const peakStep = resolvePeakCommitmentStep(localState.session, localState.maxVisitedStep);
+    const resumedModalStep = shouldResumeCommitmentModal(
+      localState.session,
+      Boolean(localState.modalOpen),
+      localState.maxVisitedStep
+    );
     const hasBlueprint = Boolean(
       localState.session.previewBlueprint || localState.session.previewHtml
     );
@@ -147,10 +151,13 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
       ? 'scoping'
       : localState.stage || 'scoping';
 
-    const initialStep: CommitmentStep = peakStep || localState.currentStep || 'ownership_setup';
-    const maxStep: CommitmentStep =
-      pickHighestCommitmentStep(localState.maxVisitedStep, peakStep, initialStep) || initialStep;
-    const shouldResumeModalAtPeak = Boolean(peakStep || localState.modalOpen);
+    const initialStep: CommitmentStep =
+      resumedModalStep || localState.currentStep || 'ownership_setup';
+    const maxStep: CommitmentStep | null = resumedModalStep
+      ? pickHighestCommitmentStep(localState.maxVisitedStep, resumedModalStep, initialStep) ||
+        resumedModalStep
+      : null;
+    const shouldResumeModalAtPeak = Boolean(resumedModalStep);
 
     return {
       isReset: false,
@@ -192,10 +199,10 @@ function buildOptimisticOpening(projectType: ProjectType): {
 
   const promptText =
     projectType === 'mobile_app'
-      ? 'What should this mobile app do, and who will use it?'
+      ? 'What is this mobile app for?'
       : projectType === 'website'
-      ? 'What should this website do, and who is it for?'
-      : 'What should this website and mobile app do, and who are they for?';
+      ? 'What is this website for?'
+      : 'What are you building?';
 
   const defaultTitle =
     projectType === 'mobile_app'
@@ -292,7 +299,7 @@ export function FunnelHomePage() {
   const [modalCurrentStep, setModalCurrentStep] = useState<CommitmentStep>(
     initialBoot.modalInitialStep
   );
-  const [modalMaxStep, setModalMaxStep] = useState<CommitmentStep>(initialBoot.modalMaxStep);
+  const [modalMaxStep, setModalMaxStep] = useState<CommitmentStep | null>(initialBoot.modalMaxStep);
   const [modalInitialExitView, setModalInitialExitView] = useState<ExitView>('none');
   const [triggeredFeature, setTriggeredFeature] = useState(initialBoot.triggeredFeature);
 
@@ -307,7 +314,7 @@ export function FunnelHomePage() {
   const modalOpenRef = useRef<boolean>(modalOpen);
   const sessionRef = useRef<ProjectSessionDTO | null>(session);
   const messagesRef = useRef<ScopingMessageDTO[]>(messages);
-  const modalMaxStepRef = useRef<CommitmentStep>(modalMaxStep);
+  const modalMaxStepRef = useRef<CommitmentStep | null>(modalMaxStep);
   const triggeredFeatureRef = useRef<string>(triggeredFeature);
   const modalBackHandlerRef = useRef<(() => void) | null>(null);
   const backGuardArmedRef = useRef(false);
@@ -453,7 +460,7 @@ export function FunnelHomePage() {
       stage,
       modalOpen,
       currentStep: modalCurrentStep,
-      maxVisitedStep: modalMaxStep,
+      maxVisitedStep: modalOpen || modalMaxStep ? modalMaxStep : null,
       triggeredFeature,
       updatedAt: Date.now(),
     });
@@ -653,7 +660,11 @@ export function FunnelHomePage() {
             data.session.previewBlueprint || data.session.previewHtml ? 'preview_ready' : 'scoping';
           setStage(restoredStage);
 
-          const peakStep = resolvePeakCommitmentStep(data.session, activeSnapshot?.maxVisitedStep);
+          const peakStep = shouldResumeCommitmentModal(
+            data.session,
+            Boolean(activeSnapshot?.sessionId),
+            activeSnapshot?.maxVisitedStep
+          );
           if (peakStep) {
             setModalInitialStep(peakStep);
             setModalCurrentStep(peakStep);
@@ -691,7 +702,8 @@ export function FunnelHomePage() {
     setSession(optimistic.session);
     setMessages(optimistic.messages);
     setModalCurrentStep('ownership_setup');
-    setModalMaxStep('ownership_setup');
+    setModalMaxStep(null);
+    modalMaxStepRef.current = null;
     stageRef.current = 'scoping';
     setStage('scoping');
     armHistoryGuard(false);
@@ -882,7 +894,7 @@ export function FunnelHomePage() {
     setErrorBanner('');
     setCameBackFromBlueprint(false);
     const hasPreview = Boolean(session.hasPreview && (session.previewBlueprint || session.previewHtml));
-    const peakStep = resolvePeakCommitmentStep(session, modalMaxStep);
+    const peakStep = shouldResumeCommitmentModal(session, Boolean(modalMaxStep), modalMaxStep);
     recordTelemetryEvent(
       session.id.startsWith('pending_') ? null : session.id,
       'clicked_continue_active_project',

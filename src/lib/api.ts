@@ -35,7 +35,7 @@ export interface LocalFunnelSnapshot {
   stage: 'entry' | 'scoping' | 'building_preview' | 'preview_ready';
   modalOpen: boolean;
   currentStep: CommitmentStep;
-  maxVisitedStep: CommitmentStep;
+  maxVisitedStep?: CommitmentStep | null;
   triggeredFeature: string;
   updatedAt: number;
 }

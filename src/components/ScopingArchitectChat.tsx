@@ -52,12 +52,12 @@ function getTypeDisplayLabel(projectType: ProjectType): string {
 
 function getUniversalOpeningQuestion(projectType: ProjectType): string {
   if (projectType === 'mobile_app') {
-    return 'What should this mobile app do, and who will use it?';
+    return 'What is this mobile app for?';
   }
   if (projectType === 'website') {
-    return 'What should this website do, and who is it for?';
+    return 'What is this website for?';
   }
-  return 'What should this website and mobile app do, and who are they for?';
+  return 'What are you building?';
 }
 
 function getContextualPlaceholder(
@@ -68,12 +68,12 @@ function getContextualPlaceholder(
 ): string {
   if (isTurnZero) {
     if (projectType === 'mobile_app') {
-      return 'e.g. People can sign up on their phone, browse what is offered, place orders, and get updates...';
+      return 'e.g. An app where students find roommates...';
     }
     if (projectType === 'website') {
-      return 'e.g. People can visit to see what is offered, send requests, book, or pay online...';
+      return 'e.g. A store to sell shoes in Lagos...';
     }
-    return 'e.g. Users open the mobile app on their phone while everything is tracked on the website...';
+    return 'e.g. An app for customers plus a website to track orders...';
   }
   if (isNameQuestion) {
     if (projectType === 'mobile_app') return 'Type the name for your mobile app...';
@@ -699,9 +699,14 @@ export function ScopingArchitectChat({
                   </h1>
 
                   {isTurnZero && (
-                    <p className="brief-question-helper brief-stagger-1">
-                      Describe what it should do in 1 or 2 plain sentences.
-                    </p>
+                    <>
+                      <p className="brief-question-helper brief-stagger-1">
+                        Plain words are fine &mdash; e.g. &lsquo;a store for shoes in Lagos&rsquo; or &lsquo;an app where students find roommates&rsquo;.
+                      </p>
+                      <p className="brief-expectation-line brief-stagger-1">
+                        3 quick questions &middot; Free live preview &middot; No payment to test
+                      </p>
+                    </>
                   )}
                   {showAddDetail && session.hasPreview && (
                     <p className="brief-question-helper brief-stagger-1">
@@ -773,7 +778,7 @@ export function ScopingArchitectChat({
                           <span className={`brief-composer-status ${hasInput ? 'is-active' : ''}`}>
                             <span className="brief-composer-dot" />
                             <span>
-                              {hasInput ? 'Ready' : isTurnZero ? '1 to 2 sentences' : 'Short name'}
+                              {hasInput ? 'Ready' : isTurnZero ? 'Plain words' : 'Short name'}
                             </span>
                           </span>
                         )}

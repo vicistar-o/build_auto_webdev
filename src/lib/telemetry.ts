@@ -11,6 +11,7 @@ const MAX_BATCH_SIZE = 60;
 const FLUSH_DEBOUNCE_MS = 900;
 
 const CRITICAL_EVENTS = new Set([
+  'viewed_landing',
   'pressed_hardware_back',
   'pressed_hardware_back_in_modal',
   'clicked_final_pay_cta',
@@ -471,30 +472,52 @@ export function useScrollDepthTracker(
 
     const milestones = [25, 50, 75, 100];
     let rafId: number | null = null;
+    let initialScrollTop: number | null = null;
+    let initialPct: number | null = null;
+
+    const getScrollMetrics = () => {
+      const el = containerRef?.current;
+      if (el) {
+        return {
+          scrollTop: el.scrollTop,
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+        };
+      }
+      const doc = document.documentElement;
+      return {
+        scrollTop: window.scrollY || doc.scrollTop || 0,
+        clientHeight: window.innerHeight || doc.clientHeight || 0,
+        scrollHeight: doc.scrollHeight || document.body?.scrollHeight || 0,
+      };
+    };
+
+    const captureBaseline = () => {
+      const { scrollTop, clientHeight, scrollHeight } = getScrollMetrics();
+      if (scrollHeight <= 0 || clientHeight <= 0) return;
+      initialScrollTop = scrollTop;
+      initialPct = Math.min(100, Math.round(((scrollTop + clientHeight) / scrollHeight) * 100));
+    };
+
+    captureBaseline();
 
     const measureAndEmit = () => {
       rafId = null;
-      const el = containerRef?.current;
-      let scrollTop = 0;
-      let clientHeight = 0;
-      let scrollHeight = 0;
-
-      if (el) {
-        scrollTop = el.scrollTop;
-        clientHeight = el.clientHeight;
-        scrollHeight = el.scrollHeight;
-      } else {
-        const doc = document.documentElement;
-        scrollTop = window.scrollY || doc.scrollTop || 0;
-        clientHeight = window.innerHeight || doc.clientHeight || 0;
-        scrollHeight = doc.scrollHeight || document.body?.scrollHeight || 0;
-      }
-
+      const { scrollTop, clientHeight, scrollHeight } = getScrollMetrics();
       if (scrollHeight <= 0 || clientHeight <= 0) return;
       const pct = Math.min(100, Math.round(((scrollTop + clientHeight) / scrollHeight) * 100));
 
+      if (initialScrollTop === null || initialPct === null) {
+        initialScrollTop = scrollTop;
+        initialPct = pct;
+        return;
+      }
+
+      // Ignore page-load / browser scroll-restore bursts; only track genuine user scrolling
+      if (Math.abs(scrollTop - initialScrollTop) < 24) return;
+
       for (const m of milestones) {
-        if (pct >= m && !firedRef.current.has(m)) {
+        if (m > initialPct && pct >= m && !firedRef.current.has(m)) {
           firedRef.current.add(m);
           recordTelemetryEvent(sessionId, 'scroll_depth', 'engagement', stepName, {
             depthPct: m,

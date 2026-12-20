@@ -92,3 +92,40 @@ export function resolvePeakCommitmentStep(
     inferredStep
   );
 }
+
+/**
+ * Only auto-resume Stage 4 (ProjectCommitmentModal) if the user genuinely opened
+ * Stage 4 or reached a real Stage-4 step — never from a default/stale snapshot
+ * while still at Turn 0 scoping with the modal closed.
+ */
+export function shouldResumeCommitmentModal(
+  session: Pick<
+    ProjectSessionDTO,
+    | 'funnelStep'
+    | 'maxVisitedStep'
+    | 'ownershipMode'
+    | 'ownerName'
+    | 'notifContact'
+    | 'launchTimeline'
+    | 'budgetRange'
+  >,
+  localModalOpen: boolean,
+  snapshotMaxStep?: string | null
+): CommitmentStep | null {
+  const hasRealSessionStage4 =
+    getCommitmentStepRank(session.maxVisitedStep) > 0 ||
+    getCommitmentStepRank(session.funnelStep) > 0 ||
+    Boolean(
+      session.ownershipMode ||
+        session.ownerName?.trim() ||
+        session.notifContact?.trim() ||
+        session.launchTimeline?.trim() ||
+        session.budgetRange?.trim()
+    );
+
+  if (!localModalOpen && !hasRealSessionStage4) {
+    return null;
+  }
+
+  return resolvePeakCommitmentStep(session, snapshotMaxStep);
+}
