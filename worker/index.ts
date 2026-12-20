@@ -1646,6 +1646,113 @@ export default {
           const updated = await findSessionByIdOrSlug(env.DB, session.id);
           return jsonResponse({ session: updated ? serializeSessionForClient(updated, false) : null });
         }
+
+        // Delete a specific session/user and all of its associated records + R2 proof image
+        const deleteSessionMatch = path.match(/^\/api\/admin\/sessions\/([^/]+)$/);
+        if (deleteSessionMatch && method === 'DELETE') {
+          const id = decodeURIComponent(deleteSessionMatch[1]);
+          const session = await findSessionByIdOrSlug(env.DB, id);
+          if (!session) return errorResponse('Session not found', 404);
+
+          let proofDeleted = false;
+          if (session.proof_r2_key) {
+            try {
+              await env.MEDIA_BUCKET.delete(session.proof_r2_key);
+              proofDeleted = true;
+            } catch {
+              // Non-fatal: still remove DB rows cleanly
+            }
+          }
+
+          const results = await env.DB.batch([
+            env.DB.prepare('DELETE FROM scoping_messages WHERE session_id = ?').bind(session.id),
+            env.DB.prepare(
+              `DELETE FROM telemetry_events
+               WHERE session_id = ?
+                  OR (session_id IS NULL AND ? != '' AND visitor_id = ?)`
+            ).bind(session.id, session.visitor_id || '', session.visitor_id || ''),
+            env.DB.prepare('DELETE FROM payment_transactions WHERE session_id = ?').bind(session.id),
+            env.DB.prepare('DELETE FROM exit_inquiries WHERE session_id = ?').bind(session.id),
+            env.DB.prepare('DELETE FROM project_sessions WHERE id = ?').bind(session.id),
+          ]);
+
+          return jsonResponse({
+            ok: true,
+            deletedSessionId: session.id,
+            deletedReferenceCode: session.reference_code,
+            deletedCounts: {
+              messages: Number(results[0]?.meta?.changes || 0),
+              telemetry: Number(results[1]?.meta?.changes || 0),
+              payments: Number(results[2]?.meta?.changes || 0),
+              exits: Number(results[3]?.meta?.changes || 0),
+              sessions: Number(results[4]?.meta?.changes || 0),
+              proofDeleted,
+            },
+          });
+        }
+
+        // Wipe ALL user-generated data (preserves platform_config and R2 audio/* assets)
+        if (path === '/api/admin/data' && method === 'DELETE') {
+          const body = await readJsonBody<{ confirm?: string }>(request).catch(() => ({
+            confirm: '',
+          }));
+          if (body.confirm !== 'DELETE_ALL_USER_DATA') {
+            return errorResponse('Confirmation token DELETE_ALL_USER_DATA is required', 400);
+          }
+
+          const proofKeys = new Set<string>();
+          try {
+            const rows = await env.DB.prepare(
+              "SELECT proof_r2_key FROM project_sessions WHERE proof_r2_key != ''"
+            ).all<{ proof_r2_key: string }>();
+            for (const r of rows.results || []) {
+              if (r.proof_r2_key) proofKeys.add(r.proof_r2_key);
+            }
+          } catch {
+            // Continue with R2 prefix scan
+          }
+
+          let r2ProofsDeleted = 0;
+          try {
+            let cursor: string | undefined;
+            do {
+              const listed = await env.MEDIA_BUCKET.list({ prefix: 'proofs/', cursor });
+              for (const obj of listed.objects || []) {
+                proofKeys.add(obj.key);
+              }
+              cursor = listed.truncated ? listed.cursor : undefined;
+            } while (cursor);
+
+            const allKeys = Array.from(proofKeys);
+            for (let i = 0; i < allKeys.length; i += 100) {
+              const chunk = allKeys.slice(i, i + 100);
+              await env.MEDIA_BUCKET.delete(chunk);
+              r2ProofsDeleted += chunk.length;
+            }
+          } catch {
+            // Non-fatal: still wipe D1 tables cleanly
+          }
+
+          const results = await env.DB.batch([
+            env.DB.prepare('DELETE FROM telemetry_events'),
+            env.DB.prepare('DELETE FROM exit_inquiries'),
+            env.DB.prepare('DELETE FROM payment_transactions'),
+            env.DB.prepare('DELETE FROM scoping_messages'),
+            env.DB.prepare('DELETE FROM project_sessions'),
+          ]);
+
+          return jsonResponse({
+            ok: true,
+            deletedCounts: {
+              telemetry: Number(results[0]?.meta?.changes || 0),
+              exits: Number(results[1]?.meta?.changes || 0),
+              payments: Number(results[2]?.meta?.changes || 0),
+              messages: Number(results[3]?.meta?.changes || 0),
+              sessions: Number(results[4]?.meta?.changes || 0),
+              r2Proofs: r2ProofsDeleted,
+            },
+          });
+        }
       }
 
       return errorResponse('API endpoint not found', 404);

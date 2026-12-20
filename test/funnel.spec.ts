@@ -3258,4 +3258,102 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(iconBp.session.previewBlueprint.architecture?.tiles[1]?.priceOrMeta).toBe('₦5,000');
     expect(iconBp.session.previewBlueprint.architecture?.systemCards[2]?.items).toEqual(['History', 'Calendar']);
   });
+
+  it('allows admin to delete a single session or wipe all user data while preserving platform_config and R2 audio', async () => {
+    // Reject unauthenticated calls
+    const unauthOne = await callWorker('/api/admin/sessions/fake-id', { method: 'DELETE' });
+    expect(unauthOne.status).toBe(401);
+    const unauthAll = await callWorker('/api/admin/data', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'DELETE_ALL_USER_DATA' }),
+    });
+    expect(unauthAll.status).toBe(401);
+
+    // Seed 2 sessions + 1 R2 proof + 1 R2 audio asset
+    const s1Res = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', visitorId: 'vis-del-1' }),
+    });
+    const { session: s1 } = (await s1Res.json()) as { session: { id: string } };
+    const s2Res = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-keep-2' }),
+    });
+    const { session: s2 } = (await s2Res.json()) as { session: { id: string } };
+
+    // Seed telemetry attached to s1 and s2
+    await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: s1.id,
+        visitorId: 'vis-del-1',
+        events: [{ eventId: 'ev-del-1', actionName: 'viewed_landing', category: 'navigation', step: 'entry' }],
+      }),
+    });
+    await callWorker('/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: s2.id,
+        visitorId: 'vis-keep-2',
+        events: [{ eventId: 'ev-keep-2', actionName: 'viewed_landing', category: 'navigation', step: 'entry' }],
+      }),
+    });
+
+    // Put a proof image and an audio file in R2
+    await env.MEDIA_BUCKET.put('proofs/test-wipe-proof.png', new Uint8Array([1, 2, 3]));
+    await env.MEDIA_BUCKET.put('audio/keep-me.mp3', new Uint8Array([4, 5, 6]));
+
+    // Delete ONLY s1
+    const delOneRes = await callWorker(`/api/admin/sessions/${s1.id}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+    });
+    expect(delOneRes.status).toBe(200);
+    const delOne = (await delOneRes.json()) as { ok: boolean; deletedCounts: { sessions: number; messages: number; telemetry: number } };
+    expect(delOne.ok).toBe(true);
+    expect(delOne.deletedCounts.sessions).toBe(1);
+    expect(delOne.deletedCounts.messages).toBeGreaterThanOrEqual(3);
+    expect(delOne.deletedCounts.telemetry).toBeGreaterThanOrEqual(1);
+
+    // s1 is gone (404), s2 still exists (200)
+    expect((await callWorker(`/api/sessions/${s1.id}`)).status).toBe(404);
+    expect((await callWorker(`/api/sessions/${s2.id}`)).status).toBe(200);
+
+    // Reject wipe-all without exact confirmation string
+    const badConfirm = await callWorker('/api/admin/data', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'x-admin-passcode': 'aliax-admin-2026' },
+      body: JSON.stringify({ confirm: 'NOPE' }),
+    });
+    expect(badConfirm.status).toBe(400);
+
+    // Wipe ALL remaining user data
+    const wipeRes = await callWorker('/api/admin/data', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'x-admin-passcode': 'aliax-admin-2026' },
+      body: JSON.stringify({ confirm: 'DELETE_ALL_USER_DATA' }),
+    });
+    expect(wipeRes.status).toBe(200);
+    const wipe = (await wipeRes.json()) as { ok: boolean; deletedCounts: { sessions: number; r2Proofs: number } };
+    expect(wipe.ok).toBe(true);
+    expect(wipe.deletedCounts.sessions).toBeGreaterThanOrEqual(1);
+    expect(wipe.deletedCounts.r2Proofs).toBeGreaterThanOrEqual(1);
+
+    // Overview is completely empty, s2 is gone, config still exists, R2 proof deleted, R2 audio preserved
+    const afterOverview = (await (
+      await callWorker('/api/admin/overview', {
+        headers: { 'x-admin-passcode': 'aliax-admin-2026' },
+      })
+    ).json()) as { metrics: { totalSessions: number } };
+    expect(afterOverview.metrics.totalSessions).toBe(0);
+    expect((await callWorker(`/api/sessions/${s2.id}`)).status).toBe(404);
+    expect((await callWorker('/api/config')).status).toBe(200);
+    expect(await env.MEDIA_BUCKET.get('proofs/test-wipe-proof.png')).toBeNull();
+    expect(await env.MEDIA_BUCKET.get('audio/keep-me.mp3')).not.toBeNull();
+  });
 });

@@ -592,3 +592,46 @@ export async function updateAdminStage1Publish(
     body: JSON.stringify({ stage1Published }),
   });
 }
+
+export async function deleteAdminSession(
+  passcode: string,
+  sessionId: string
+): Promise<{
+  ok: boolean;
+  deletedSessionId: string;
+  deletedReferenceCode: string;
+  deletedCounts: {
+    messages: number;
+    telemetry: number;
+    payments: number;
+    exits: number;
+    sessions: number;
+    proofDeleted: boolean;
+  };
+}> {
+  return apiFetch(`/api/admin/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    headers: { 'x-admin-passcode': passcode },
+  });
+}
+
+export async function clearAllAdminData(passcode: string): Promise<{
+  ok: boolean;
+  deletedCounts: {
+    telemetry: number;
+    exits: number;
+    payments: number;
+    messages: number;
+    sessions: number;
+    r2Proofs: number;
+  };
+}> {
+  return apiFetch('/api/admin/data', {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify({ confirm: 'DELETE_ALL_USER_DATA' }),
+  });
+}

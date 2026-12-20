@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Trash2,
   Upload,
   Volume2,
   X,
@@ -35,6 +36,8 @@ import type {
 import { formatMoney } from '../lib/stage4Pricing';
 import {
   approveAdminPayment,
+  clearAllAdminData,
+  deleteAdminSession,
   fetchAdminOverview,
   fetchAdminSessionDetail,
   generateAdminStage1,
@@ -339,6 +342,14 @@ export function AdminDashboard() {
   const [manageStatusMsg, setManageStatusMsg] = useState('');
   const [manageStatusIsError, setManageStatusIsError] = useState(false);
 
+  // Admin delete / wipe state
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const [wipeConfirmText, setWipeConfirmText] = useState('');
+  const [wipingAllData, setWipingAllData] = useState(false);
+  const [adminNoticeMsg, setAdminNoticeMsg] = useState('');
+  const [adminNoticeIsError, setAdminNoticeIsError] = useState(false);
+
   // Stage-1 builder state
   const [engineerNotes, setEngineerNotes] = useState('');
   const [generatingStage1, setGeneratingStage1] = useState(false);
@@ -467,6 +478,56 @@ export function AdminDashboard() {
       setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save notes');
     } finally {
       setSavingManage(false);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    if (!passcode) return;
+    setDeletingSessionId(sessionId);
+    setAdminNoticeMsg('');
+    setAdminNoticeIsError(false);
+    try {
+      const res = await deleteAdminSession(passcode, sessionId);
+      setConfirmDeleteId(null);
+      if (selectedId === sessionId) {
+        setSelectedId(null);
+        setDetail(null);
+      }
+      await loadOverview(passcode);
+      setAdminNoticeIsError(false);
+      setAdminNoticeMsg(
+        `Deleted #${res.deletedReferenceCode} (${res.deletedCounts.messages} messages, ${res.deletedCounts.telemetry} events${res.deletedCounts.proofDeleted ? ', receipt proof' : ''}).`
+      );
+    } catch (err) {
+      setAdminNoticeIsError(true);
+      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to delete session');
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
+  const handleWipeAllUserData = async () => {
+    if (!passcode || wipeConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setWipingAllData(true);
+    setAdminNoticeMsg('');
+    setAdminNoticeIsError(false);
+    try {
+      const res = await clearAllAdminData(passcode);
+      setWipeConfirmText('');
+      setConfirmDeleteId(null);
+      setSelectedId(null);
+      setDetail(null);
+      await loadOverview(passcode);
+      const c = res.deletedCounts;
+      setAdminNoticeIsError(false);
+      setAdminNoticeMsg(
+        `Cleared all user data: ${c.sessions} sessions, ${c.messages} messages, ${c.telemetry} events, ${c.payments} payments, ${c.exits} inquiries, ${c.r2Proofs} receipt proofs. Platform settings & audio kept.`
+      );
+    } catch (err) {
+      setAdminNoticeIsError(true);
+      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to clear user data');
+    } finally {
+      setWipingAllData(false);
     }
   };
 
@@ -699,7 +760,7 @@ export function AdminDashboard() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               id="admin-refresh-btn"
               type="button"
@@ -710,6 +771,22 @@ export function AdminDashboard() {
               <RefreshCw size={14} />
               <span>Refresh</span>
             </button>
+            <button
+              id="admin-open-wipe-btn"
+              type="button"
+              className="btn btn-outline"
+              style={{
+                minHeight: 38,
+                padding: '6px 12px',
+                fontSize: 12,
+                color: '#dc2626',
+                borderColor: 'rgba(220,38,38,0.35)',
+              }}
+              onClick={() => setTab('settings')}
+            >
+              <Trash2 size={14} />
+              <span>Clear Data</span>
+            </button>
             <Link to="/" className="btn btn-outline" style={{ minHeight: 38, padding: '6px 12px', fontSize: 12 }}>
               Open Live Funnel
             </Link>
@@ -718,6 +795,35 @@ export function AdminDashboard() {
       </header>
 
       <div className="main-container main-container-wide">
+        {adminNoticeMsg && (
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '10px 14px',
+              marginBottom: 14,
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+              background: adminNoticeIsError ? 'rgba(220,38,38,0.08)' : 'rgba(5,150,105,0.1)',
+              color: adminNoticeIsError ? '#b91c1c' : '#065f46',
+              border: `1px solid ${adminNoticeIsError ? 'rgba(220,38,38,0.25)' : 'rgba(5,150,105,0.25)'}`,
+            }}
+          >
+            <span>{adminNoticeMsg}</span>
+            <button
+              type="button"
+              aria-label="Dismiss message"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 2 }}
+              onClick={() => setAdminNoticeMsg('')}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
         {metrics && (
           <div className="kpi-grid">
             <div className="kpi-card">
@@ -1105,11 +1211,64 @@ export function AdminDashboard() {
                                 </a>
                               ) : null;
                             })()}
+                            {confirmDeleteId === detail.session.id ? (
+                              <>
+                                <button
+                                  id="admin-confirm-delete-session-btn"
+                                  type="button"
+                                  className="btn"
+                                  disabled={deletingSessionId === detail.session.id}
+                                  style={{
+                                    minHeight: 32,
+                                    padding: '4px 10px',
+                                    fontSize: 11.5,
+                                    background: '#dc2626',
+                                    color: '#fff',
+                                    border: '1px solid #dc2626',
+                                  }}
+                                  onClick={() => void handleDeleteSession(detail.session.id)}
+                                >
+                                  <Trash2 size={13} />
+                                  <span>
+                                    {deletingSessionId === detail.session.id ? 'Deleting…' : 'Confirm Delete'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline"
+                                  disabled={deletingSessionId === detail.session.id}
+                                  style={{ minHeight: 32, padding: '4px 10px', fontSize: 11.5 }}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                id="admin-delete-session-btn"
+                                type="button"
+                                className="btn btn-outline"
+                                style={{
+                                  minHeight: 32,
+                                  padding: '4px 10px',
+                                  fontSize: 11.5,
+                                  color: '#dc2626',
+                                  borderColor: 'rgba(220,38,38,0.35)',
+                                }}
+                                onClick={() => setConfirmDeleteId(detail.session.id)}
+                              >
+                                <Trash2 size={13} />
+                                <span>Delete</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-outline"
                               style={{ minHeight: 32, padding: '4px 10px', fontSize: 11.5 }}
-                              onClick={() => setSelectedId(null)}
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                setSelectedId(null);
+                              }}
                             >
                               Close
                             </button>
@@ -1768,6 +1927,48 @@ export function AdminDashboard() {
                 </button>
               </div>
             </form>
+
+            <div
+              className="card"
+              style={{ borderColor: 'rgba(220,38,38,0.35)', background: 'rgba(220,38,38,0.03)' }}
+            >
+              <h3 style={{ marginTop: 0, fontSize: 16, color: '#b91c1c', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Trash2 size={16} />
+                <span>Danger Zone — Clear All User-Generated Data</span>
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 0, lineHeight: 1.5 }}>
+                Permanently deletes every <strong>session</strong>, <strong>chat message</strong>,{' '}
+                <strong>telemetry event</strong> (including pre-session landing visits),{' '}
+                <strong>payment record</strong>, <strong>exit inquiry</strong>, and uploaded{' '}
+                <strong>receipt proof</strong> in R2. Your <strong>platform settings</strong>,{' '}
+                <strong>admin passcode</strong>, and <strong>uploaded voice-note MP3s</strong> are kept safe.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <input
+                  id="admin-wipe-confirm-input"
+                  className="admin-input mono"
+                  style={{ maxWidth: 220 }}
+                  placeholder="Type DELETE to unlock"
+                  value={wipeConfirmText}
+                  onChange={(e) => setWipeConfirmText(e.target.value)}
+                />
+                <button
+                  id="admin-wipe-all-btn"
+                  type="button"
+                  className="btn"
+                  disabled={wipingAllData || wipeConfirmText.trim().toUpperCase() !== 'DELETE'}
+                  style={{
+                    background: wipeConfirmText.trim().toUpperCase() === 'DELETE' ? '#dc2626' : '#fca5a5',
+                    color: '#fff',
+                    border: 'none',
+                  }}
+                  onClick={() => void handleWipeAllUserData()}
+                >
+                  <Trash2 size={15} />
+                  <span>{wipingAllData ? 'Wiping…' : 'Clear All User Data'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
