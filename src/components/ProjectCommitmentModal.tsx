@@ -36,6 +36,7 @@ import {
   clearStep4Progress,
   flushTelemetry,
   initPaymentTransaction,
+  isSessionNotFoundError,
   logFunnelTelemetry,
   patchFunnelState,
   saveCurrentSessionId,
@@ -113,6 +114,7 @@ interface ProjectCommitmentModalProps {
   triggeredFeature: string;
   onClose: () => void;
   onSessionUpdated: (updated: ProjectSessionDTO) => void;
+  onSessionMissing?: () => void;
   registerBackHandler?: (handler: (() => void) | null) => void;
   onStepChange?: (step: CommitmentStep, maxVisitedStep: CommitmentStep) => void;
 }
@@ -136,6 +138,7 @@ function ProjectCommitmentModalInner({
   triggeredFeature,
   onClose,
   onSessionUpdated,
+  onSessionMissing,
   registerBackHandler,
   onStepChange,
 }: ProjectCommitmentModalProps) {
@@ -227,17 +230,25 @@ function ProjectCommitmentModalInner({
         .then((res) => {
           if (res?.session) onSessionUpdated(res.session);
         })
-        .catch(() => {
+        .catch((err) => {
+          if (isSessionNotFoundError(err)) {
+            onSessionMissing?.();
+            return;
+          }
           window.setTimeout(() => {
             void patchFunnelState(sessionId, patchPayload)
               .then((res) => {
                 if (res?.session) onSessionUpdated(res.session);
               })
-              .catch(() => {});
+              .catch((retryErr) => {
+                if (isSessionNotFoundError(retryErr)) {
+                  onSessionMissing?.();
+                }
+              });
           }, 1200);
         });
     },
-    [onSessionUpdated]
+    [onSessionUpdated, onSessionMissing]
   );
 
   const runTactileChoiceTap = useCallback(

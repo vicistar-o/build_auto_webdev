@@ -231,11 +231,26 @@ export function clearLocalFunnelState(): void {
   writeLocalFunnelState(null);
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function isSessionNotFoundError(err: unknown): boolean {
+  if (err instanceof ApiError && err.status === 404) return true;
+  const msg = err instanceof Error ? err.message : '';
+  return /\b(?:project\s+)?session\s+not\s+found\b/i.test(msg);
+}
+
 async function apiFetch<T>(url: string, init?: Parameters<typeof fetch>[1]): Promise<T> {
   const res = await fetch(url, init);
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
   }
   return data;
 }

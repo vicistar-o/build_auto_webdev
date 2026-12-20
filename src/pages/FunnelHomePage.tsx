@@ -17,6 +17,7 @@ import {
   fetchPublicConfig,
   fetchSession,
   generateFrontPreviewRequest,
+  isSessionNotFoundError,
   logFunnelTelemetry,
   readActiveModalSnapshot,
   readCurrentSessionId,
@@ -592,7 +593,7 @@ export function FunnelHomePage() {
       }
 
       // If already hydrated from localStorage, NEVER override stage/modal/step/messages.
-      // Only silently check if server-side paymentStatus settled to paid/proof_uploaded.
+      // Silently check if payment settled OR if the session was deleted on the server (404).
       if (initialBoot.hydratedFromLocal) {
         const localSessionId = initialBoot.session?.id;
         if (localSessionId && !localSessionId.startsWith('pending_')) {
@@ -613,10 +614,28 @@ export function FunnelHomePage() {
               setSession(null);
               setMessages([]);
               setModalOpen(false);
+              setModalMaxStep(null);
+              modalMaxStepRef.current = null;
               setStage('entry');
             }
-          } catch {
-            // Keep local state intact on network error
+          } catch (err) {
+            if (!active || activeFlowTokenRef.current !== mountFlowToken) return;
+            if (isSessionNotFoundError(err)) {
+              // Stale deleted session in localStorage: clear cleanly and give the user a fresh entry screen
+              saveCurrentSessionId(null);
+              clearStep4Progress();
+              writeActiveModalSnapshot(null);
+              clearLocalFunnelState();
+              setTelemetrySessionId(null);
+              setSavedStep4(null);
+              setSession(null);
+              setMessages([]);
+              setModalOpen(false);
+              setModalMaxStep(null);
+              modalMaxStepRef.current = null;
+              setStage('entry');
+            }
+            // Keep local state intact on transient network errors
           }
         }
         return;
@@ -678,8 +697,14 @@ export function FunnelHomePage() {
             setModalOpen(true);
           }
           return;
-        } catch {
+        } catch (err) {
           saveCurrentSessionId(null);
+          if (isSessionNotFoundError(err)) {
+            writeActiveModalSnapshot(null);
+            clearStep4Progress();
+            clearLocalFunnelState();
+            setTelemetrySessionId(null);
+          }
         }
       }
     };
@@ -806,7 +831,22 @@ export function FunnelHomePage() {
           setSession((prev) => (prev && prev.id === data.session.id ? { ...prev, ...data.session } : prev));
           setConfig(data.config);
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (isSessionNotFoundError(err)) {
+            clearStep4Progress();
+            saveCurrentSessionId(null);
+            writeActiveModalSnapshot(null);
+            clearLocalFunnelState();
+            setTelemetrySessionId(null);
+            setSavedStep4(null);
+            setModalOpen(false);
+            setModalMaxStep(null);
+            modalMaxStepRef.current = null;
+            setSession(null);
+            setMessages([]);
+            setStage('entry');
+          }
+        });
       return;
     }
 
@@ -861,7 +901,26 @@ export function FunnelHomePage() {
     try {
       const targetId = await resolveActiveSessionId();
       if (!targetId) throw new Error('Session unavailable — please restart.');
-      const res = await sendScopingMessage(targetId, content);
+      let res;
+      try {
+        res = await sendScopingMessage(targetId, content);
+      } catch (sendErr) {
+        if (!isSessionNotFoundError(sendErr)) throw sendErr;
+        // Old session was deleted on the server: silently create a fresh session and replay the user's message
+        const created = await createScopingSession(session.projectType);
+        if (activeFlowTokenRef.current !== flowToken) return;
+        saveCurrentSessionId(created.session.id);
+        setTelemetrySessionId(created.session.id);
+        setConfig(created.config);
+        writeActiveModalSnapshot(null);
+        clearStep4Progress();
+        setModalOpen(false);
+        setModalMaxStep(null);
+        modalMaxStepRef.current = null;
+        setSession(created.session);
+        setMessages(created.messages);
+        res = await sendScopingMessage(created.session.id, content);
+      }
       if (activeFlowTokenRef.current !== flowToken) return;
 
       // Fast, responsive minimum review pause so responses land crisply
@@ -876,9 +935,24 @@ export function FunnelHomePage() {
       setMessages(res.messages);
     } catch (err) {
       if (activeFlowTokenRef.current === flowToken) {
-        setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
-        setFailedDraft({ text: content, nonce: Date.now() });
-        setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
+        if (isSessionNotFoundError(err)) {
+          saveCurrentSessionId(null);
+          clearStep4Progress();
+          writeActiveModalSnapshot(null);
+          clearLocalFunnelState();
+          setTelemetrySessionId(null);
+          setModalOpen(false);
+          setModalMaxStep(null);
+          modalMaxStepRef.current = null;
+          setSession(null);
+          setMessages([]);
+          setStage('entry');
+          setErrorBanner('Your previous session expired. Tap below to start a fresh one.');
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+          setFailedDraft({ text: content, nonce: Date.now() });
+          setErrorBanner(err instanceof Error ? err.message : 'Message failed — please send again.');
+        }
       }
     } finally {
       if (activeFlowTokenRef.current === flowToken) {
@@ -986,8 +1060,23 @@ export function FunnelHomePage() {
       setStage('preview_ready');
       logFunnelTelemetry(targetId, 'viewed_live_front_preview', 'preview', 'preview_ready');
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Preview generation failed');
-      setStage('scoping');
+      if (isSessionNotFoundError(err)) {
+        saveCurrentSessionId(null);
+        clearStep4Progress();
+        writeActiveModalSnapshot(null);
+        clearLocalFunnelState();
+        setTelemetrySessionId(null);
+        setModalOpen(false);
+        setModalMaxStep(null);
+        modalMaxStepRef.current = null;
+        setSession(null);
+        setMessages([]);
+        setStage('entry');
+        setErrorBanner('Your previous session expired. Tap below to start a fresh one.');
+      } else {
+        setErrorBanner(err instanceof Error ? err.message : 'Preview generation failed');
+        setStage('scoping');
+      }
     } finally {
       setBuildingPreview(false);
     }
@@ -1020,17 +1109,58 @@ export function FunnelHomePage() {
     try {
       const targetId = await resolveActiveSessionId();
       if (!targetId) throw new Error('Session unavailable — please restart.');
-      const res = await sendScopingMessage(targetId, changeNote);
+      let res;
+      let nextTargetId = targetId;
+      let replacedSession = false;
+      try {
+        res = await sendScopingMessage(targetId, changeNote);
+      } catch (sendErr) {
+        if (!isSessionNotFoundError(sendErr)) throw sendErr;
+        const created = await createScopingSession(session.projectType);
+        if (activeFlowTokenRef.current !== flowToken) return;
+        nextTargetId = created.session.id;
+        replacedSession = true;
+        saveCurrentSessionId(nextTargetId);
+        setTelemetrySessionId(nextTargetId);
+        setConfig(created.config);
+        writeActiveModalSnapshot(null);
+        clearStep4Progress();
+        setModalOpen(false);
+        setModalMaxStep(null);
+        modalMaxStepRef.current = null;
+        setSession(created.session);
+        setMessages(created.messages);
+        res = await sendScopingMessage(nextTargetId, changeNote);
+      }
       if (activeFlowTokenRef.current !== flowToken) return;
       setSession(res.session);
       setMessages(res.messages);
       setSendingMessage(false);
       setCameBackFromBlueprint(false);
-      await runPreviewGeneration(true, targetId);
+      if (replacedSession && !res.session.isReadyForPreview) {
+        setStage('scoping');
+        return;
+      }
+      await runPreviewGeneration(true, nextTargetId);
     } catch (err) {
       if (activeFlowTokenRef.current === flowToken) {
         setSendingMessage(false);
-        setErrorBanner(err instanceof Error ? err.message : 'Update failed — please try again.');
+        if (isSessionNotFoundError(err)) {
+          saveCurrentSessionId(null);
+          clearStep4Progress();
+          writeActiveModalSnapshot(null);
+          clearLocalFunnelState();
+          setTelemetrySessionId(null);
+          setModalOpen(false);
+          setModalMaxStep(null);
+          modalMaxStepRef.current = null;
+          setSession(null);
+          setMessages([]);
+          setStage('entry');
+          setErrorBanner('Your previous session expired. Tap below to start a fresh one.');
+        } else {
+          setErrorBanner(err instanceof Error ? err.message : 'Update failed — please try again.');
+        }
       }
     }
   };
@@ -1194,6 +1324,21 @@ export function FunnelHomePage() {
           registerBackHandler={registerModalBackHandler}
           onStepChange={handleModalStepChange}
           onClose={handleUiCloseModal}
+          onSessionMissing={() => {
+            saveCurrentSessionId(null);
+            clearStep4Progress();
+            writeActiveModalSnapshot(null);
+            clearLocalFunnelState();
+            setTelemetrySessionId(null);
+            setSavedStep4(null);
+            setModalOpen(false);
+            setModalMaxStep(null);
+            modalMaxStepRef.current = null;
+            setSession(null);
+            setMessages([]);
+            setStage('entry');
+            setErrorBanner('Your previous session expired. Tap below to start a fresh one.');
+          }}
           onSessionUpdated={(updated) =>
             setSession((prev) =>
               prev
