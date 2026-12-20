@@ -1010,9 +1010,21 @@ function extractPaymentPreference(messages: Array<{ role: string; content: strin
       );
 
     const mentionsTransfer =
-      /bank\s+transfer|\btransfer\b|receipt\s+proof|manual\s+pay|cash\s+on\s+delivery|pay\s+on\s+delivery/i.test(
+      /bank\s+transfer|wire\s+transfer|receipt\s+proof|manual\s+pay|cash\s+on\s+delivery|pay\s+on\s+delivery/i.test(
+        lower
+      ) || (isPaymentAnswer && /\btransfer\b/i.test(lower));
+
+    const mentionsManualOrFree =
+      !mentionsOnline &&
+      !mentionsTransfer &&
+      !mentionsScratchPin &&
+      /\b(?:pay\s+cash|cash\s+only|cash\s+at|in\s+person|pay\s+at\s+the\s+(?:office|bursar|desk|shop|clinic)|approves?\s+(?:members?|users?|students?)\s+manually|manual\s+approval|no\s+charge|completely\s+free|free\s+to\s+use)\b/i.test(
         lower
       );
+    if (mentionsManualOrFree) {
+      pref = 'no_payment';
+      continue;
+    }
 
     const mentionsNoPay =
       (!mentionsTransfer &&

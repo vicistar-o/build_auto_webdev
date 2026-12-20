@@ -2927,4 +2927,171 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(d2.session.readinessPercent).toBe(70);
     expect(d2.session.extractedSpec.scopingPillars?.actions).toBe(true);
   });
+
+  it('preserves real ₦5,000 prices and AI-chosen palette on paid blueprints while allowing transfer/receipt/History on free apps', async () => {
+    const paidCreate = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Laundry' }),
+    });
+    const { session: paidSession } = (await paidCreate.json()) as { session: { id: string } };
+
+    let step = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      step += 1;
+      if (step === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Brief recorded for FreshPress Lagos.', 'Open your preview below.'],
+          q: [],
+          c: { idea: true, actions: true, access: true, name: true },
+          n: 'FreshPress Lagos',
+          ind: 'Laundry & Dry Cleaning',
+          plt: 'Mobile-First Web Platform',
+          s: 'Lagos laundry pickup and wash-and-fold booking website with online payment.',
+          m: ['Wash & Fold', 'Pickup Tracker', 'Online Checkout'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        pal: 'royal_amber',
+        tag: 'Fast doorstep laundry pickup in Lagos',
+        sub: 'LAGOS LAUNDRY',
+        hero: 'Book Wash & Fold Pickup Today',
+        tags: ['Pickup', 'Lagos', 'Express'],
+        pil: [
+          { t: 'Same-Day Pickup', s: 'Riders collect at your door' },
+          { t: 'Wash & Press', s: 'Clean folded clothes fast' },
+          { t: 'Order Alerts', s: 'Live WhatsApp delivery updates' },
+        ],
+        sec: 'Popular Bundles',
+        tabs: ['Bundles', 'Express', 'Orders'],
+        cta: 'Book Pickup',
+        tiles: [
+          { t: 'Weekly Wash Bundle', s: 'Up to 15 everyday items', p: '₦5,000', b: 'POPULAR', i: 'bag', a: 'Book' },
+          { t: 'Express Suit Press', s: 'Same-day iron and press', p: '₦3,500', b: 'FAST', i: 'bolt', a: 'Book' },
+          { t: 'Duvet Deep Clean', s: 'Fresh king-size wash', p: '₦8,000', b: 'CARE', i: 'home', a: 'Book' },
+          { t: 'Rider Pickup', s: 'Doorstep collection & drop', p: '₦1,500', b: 'LIVE', i: 'truck', a: 'Track' },
+        ],
+        mh: 'Active Laundry',
+        rows: [
+          { l: 'Weekly Bundle', v: '₦5,000 Paid' },
+          { l: 'Rider Status', v: 'En Route' },
+        ],
+        sc: [
+          { t: 'ORDER APPROVAL', d: 'Approve incoming laundry pickups fast.', items: ['Approve', 'Hold'] },
+          { t: 'RECORDS & ALERTS', d: 'Keep full order logs.', items: ['History', 'Users'] },
+        ],
+      });
+    });
+
+    await callWorker(`/api/sessions/${paidSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'FreshPress Lagos website for customers to book laundry pickup and pay online via card.',
+      }),
+    });
+
+    const paidBpRes = await callWorker(`/api/sessions/${paidSession.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    const paidBp = (await paidBpRes.json()) as {
+      session: {
+        previewBlueprint: {
+          architecture?: {
+            palette: string;
+            tiles: Array<{ title: string; priceOrMeta?: string }>;
+            mobileScreen: { rows: Array<{ label: string; value?: string }> };
+            systemCards: Array<{ items: string[] }>;
+          };
+        };
+      };
+    };
+    expect(paidBp.session.previewBlueprint.architecture?.palette).toBe('royal_amber');
+    expect(paidBp.session.previewBlueprint.architecture?.tiles[0]?.priceOrMeta).toBe('₦5,000');
+    expect(paidBp.session.previewBlueprint.architecture?.mobileScreen.rows[0]?.value).toBe('₦5,000 Paid');
+    expect(paidBp.session.previewBlueprint.architecture?.systemCards[2]?.items).toEqual(['History', 'Users']);
+
+    vi.restoreAllMocks();
+    const freeCreate = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', sectorHint: 'Club Shuttle' }),
+    });
+    const { session: freeSession } = (await freeCreate.json()) as { session: { id: string } };
+
+    let freeStep = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      freeStep += 1;
+      if (freeStep === 1) {
+        return mockOpenRouterScopingJson({
+          r: ['Brief recorded for Ikoyi Shuttle.', 'Open your preview below.'],
+          q: [],
+          c: { idea: true, actions: true, access: true, name: true },
+          n: 'Ikoyi Shuttle',
+          ind: 'Private Shuttle Coordination',
+          plt: 'Mobile-First Web Platform',
+          s: 'Private club shuttle schedule where secretary approves members manually.',
+          m: ['Airport Transfer', 'Pickup Receipt', 'Member Roster'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        pal: 'forest_emerald',
+        tag: 'Coordinate private club shuttle rides',
+        sub: 'CLUB SHUTTLE',
+        hero: 'Book Club Airport Transfer Easily',
+        tags: ['Shuttle', 'Members', 'Free'],
+        sec: 'Shuttle Services',
+        tabs: ['Rides', 'Schedule', 'Passes'],
+        cta: 'Book Shuttle',
+        tiles: [
+          { t: 'Airport Transfer', s: 'Scheduled member airport drop', p: 'Open', b: 'FREE', i: 'truck', a: 'Book' },
+          { t: 'Pickup Receipt', s: 'Digital boarding confirmation pass', p: 'Live', b: 'PASS', i: 'file', a: 'Open' },
+        ],
+        mh: 'Member Pass',
+        rows: [
+          { l: 'Airport Transfer', v: 'Confirmed' },
+          { l: 'Pickup Receipt', v: 'Issued' },
+        ],
+        sc: [
+          { t: 'MEMBER APPROVAL', d: 'Secretary approves riders.', items: ['Approve', 'Hold'] },
+          { t: 'RIDE LOGS', d: 'Track completed rides.', items: ['History', 'Calendar'] },
+        ],
+      });
+    });
+
+    await callWorker(`/api/sessions/${freeSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'Ikoyi Shuttle website for private airport transfer rides where the secretary approves members manually.',
+      }),
+    });
+
+    const freeBpRes = await callWorker(`/api/sessions/${freeSession.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    const freeBp = (await freeBpRes.json()) as {
+      session: {
+        previewBlueprint: {
+          architecture?: {
+            tiles: Array<{ title: string }>;
+            systemCards: Array<{ title: string; items: string[] }>;
+          };
+        };
+      };
+    };
+    const freeSerialized = JSON.stringify(freeBp.session.previewBlueprint);
+    expect(freeSerialized).not.toMatch(/Paystack/i);
+    expect(freeBp.session.previewBlueprint.architecture?.tiles[0]?.title).toBe('Airport Transfer');
+    expect(freeBp.session.previewBlueprint.architecture?.tiles[1]?.title).toBe('Pickup Receipt');
+    expect(freeBp.session.previewBlueprint.architecture?.systemCards[2]?.items).toEqual(['History', 'Calendar']);
+  });
 });
