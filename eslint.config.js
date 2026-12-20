@@ -25,6 +25,7 @@ export default tseslint.config(
         React: "writable", // React is global in JSX files (React 17+)
         DynamicRecord: "readonly",
         DynamicValue: "readonly",
+        __APP_BUILD_ID__: "readonly",
       },
       parserOptions: {
         ecmaFeatures: {

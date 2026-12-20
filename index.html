@@ -6,6 +6,116 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
+    <script>
+      (function () {
+        try {
+          // Clean temporary _v cache-bust param on arrival without dropping app query params or history state
+          var url = new URL(window.location.href);
+          if (url.searchParams.has('_v')) {
+            url.searchParams.delete('_v');
+            var search = url.searchParams.toString();
+            var cleanUrl = url.pathname + (search ? '?' + search : '') + url.hash;
+            window.history.replaceState(window.history.state, '', cleanUrl);
+          }
+
+          var GUARD_KEY = 'app_asset_recover_at';
+          var memoryRecoverAt = 0;
+
+          function canAttemptRecovery(now) {
+            if (memoryRecoverAt && now - memoryRecoverAt < 30000) return false;
+            try {
+              var last = Number(window.sessionStorage.getItem(GUARD_KEY) || '0');
+              if (last && now - last < 30000) return false;
+              window.sessionStorage.setItem(GUARD_KEY, String(now));
+            } catch (e) {
+              // Fall back to in-memory guard in restricted storage contexts
+            }
+            memoryRecoverAt = now;
+            return true;
+          }
+
+          function recoverStaleAssets() {
+            var now = Date.now();
+            if (!canAttemptRecovery(now)) return;
+
+            var nextUrl = new URL(window.location.href);
+            nextUrl.searchParams.set('_v', now.toString(36));
+
+            var didNavigate = false;
+            function doNavigate() {
+              if (didNavigate) return;
+              didNavigate = true;
+              window.location.replace(nextUrl.toString());
+            }
+
+            if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+              var fallbackTimer = window.setTimeout(doNavigate, 1500);
+              window.caches
+                .keys()
+                .then(function (names) {
+                  return Promise.all(
+                    names.map(function (name) {
+                      return window.caches.delete(name);
+                    })
+                  );
+                })
+                .catch(function () {})
+                .finally(function () {
+                  window.clearTimeout(fallbackTimer);
+                  doNavigate();
+                });
+            } else {
+              doNavigate();
+            }
+          }
+
+          function isSameOriginAssetUrl(rawUrl) {
+            if (!rawUrl) return false;
+            try {
+              var parsed = new URL(rawUrl, window.location.origin);
+              return (
+                parsed.origin === window.location.origin &&
+                parsed.pathname.indexOf('/assets/') === 0
+              );
+            } catch (e) {
+              return false;
+            }
+          }
+
+          // Catch failed same-origin /assets/* script or stylesheet loads before React mounts
+          window.addEventListener(
+            'error',
+            function (event) {
+              var target = event && event.target;
+              if (!target || typeof target.tagName !== 'string') return;
+              var tag = target.tagName.toUpperCase();
+              var src = '';
+              if (tag === 'SCRIPT') {
+                src = target.src || '';
+              } else if (tag === 'LINK') {
+                var rel = String(target.rel || '').toLowerCase();
+                if (rel === 'stylesheet' || rel === 'modulepreload' || rel === 'preload') {
+                  src = target.href || '';
+                }
+              }
+              if (isSameOriginAssetUrl(src)) {
+                recoverStaleAssets();
+              }
+            },
+            true
+          );
+
+          window.addEventListener('vite:preloadError', function (event) {
+            if (event && typeof event.preventDefault === 'function') {
+              event.preventDefault();
+            }
+            recoverStaleAssets();
+          });
+        } catch (e) {
+          // Ignore URL/storage errors in restricted browsing contexts
+        }
+      })();
+    </script>
     <meta name="theme-color" content="#052617" />
     <link rel="icon" type="image/svg+xml" href="/aliax-logo.svg" />
     <link rel="canonical" href="https://build.aliax.xyz/" />

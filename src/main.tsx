@@ -16,6 +16,7 @@ import './styles/animations.css';
 import './styles/app.css';
 import './styles/blueprint.css';
 import { App } from './App';
+import { initAppUpdater } from './lib/appUpdater';
 import {
   attemptAndroidChromeBreakout,
   buildChromeIntentUrl,
@@ -98,38 +99,7 @@ if (attemptAndroidChromeBreakout()) {
     }
   }
 } else {
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => {
-        regs.forEach((r) => r.unregister().catch(() => {}));
-      })
-      .catch(() => {});
-
-    if (typeof caches !== 'undefined') {
-      caches
-        .keys()
-        .then((names) => {
-          names.forEach((n) => caches.delete(n).catch(() => {}));
-        })
-        .catch(() => {});
-    }
-  }
-
-  window.addEventListener('vite:preloadError', (event) => {
-    const reloadKey = `aliax_chunk_preload_reload_${window.location.pathname}`;
-    try {
-      const lastReload = Number(sessionStorage.getItem(reloadKey) || 0);
-      const now = Date.now();
-      if (now - lastReload > 10000) {
-        sessionStorage.setItem(reloadKey, String(now));
-        event.preventDefault();
-        window.location.reload();
-      }
-    } catch {
-      /* noop */
-    }
-  });
+  initAppUpdater();
 
   if (rootEl) {
     createRoot(rootEl).render(

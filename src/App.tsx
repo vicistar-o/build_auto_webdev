@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppUpdateWatcher } from './components/AppUpdateWatcher';
 import { IosMetaBreakoutBanner } from './components/IosMetaBreakoutBanner';
 import { FunnelHomePage } from './pages/FunnelHomePage';
 import { ProjectKickoffRoom } from './pages/ProjectKickoffRoom';
@@ -8,6 +9,7 @@ import { AdminDashboard } from './pages/AdminDashboard';
 export function App() {
   return (
     <BrowserRouter>
+      <AppUpdateWatcher />
       <IosMetaBreakoutBanner />
       <Routes>
         <Route path="/" element={<FunnelHomePage />} />
