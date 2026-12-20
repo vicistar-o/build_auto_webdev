@@ -304,8 +304,11 @@ export default {
         const session = await findSessionByIdOrSlug(env.DB, sessionId);
         if (!session) return errorResponse('Session not found', 404);
 
-        const body = await readJsonBody<{ content?: string }>(request);
+        const body = await readJsonBody<{ content?: string; warmupContext?: string }>(request);
         const userMessage = (body.content || '').trim();
+        const warmupContext = (typeof body.warmupContext === 'string' ? body.warmupContext : '')
+          .trim()
+          .slice(0, 240);
         if (!userMessage) return errorResponse('Message content is required');
         if (userMessage.length > 2000) return errorResponse('Message too long (max 2000 characters)');
 
@@ -323,6 +326,7 @@ export default {
           prevReadiness: session.readiness_percent || 25,
           visitorCountry: session.visitor_country || 'NG',
           alreadyReady: Boolean(session.is_ready_for_preview === 1 || session.preview_html),
+          warmupContext,
         });
 
         const OPENING_PRESETS = new Set([
@@ -365,6 +369,7 @@ export default {
                  extracted_spec_json = ?,
                  project_title = ?,
                  slug = ?,
+                 sector_hint = CASE WHEN sector_hint = '' AND ? != '' THEN ? ELSE sector_hint END,
                  updated_at = datetime('now')
              WHERE id = ?`
           ).bind(
@@ -374,6 +379,8 @@ export default {
             JSON.stringify(aiResult.extractedSpec),
             resolvedTitle,
             nextSlug,
+            warmupContext,
+            warmupContext,
             session.id
           ),
         ];

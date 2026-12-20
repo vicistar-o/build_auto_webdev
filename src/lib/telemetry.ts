@@ -12,6 +12,10 @@ const FLUSH_DEBOUNCE_MS = 900;
 
 const CRITICAL_EVENTS = new Set([
   'viewed_landing',
+  'selected_warmup_for',
+  'selected_warmup_stage',
+  'selected_warmup_goal',
+  'viewed_scoping_typing_box',
   'pressed_hardware_back',
   'pressed_hardware_back_in_modal',
   'clicked_final_pay_cta',

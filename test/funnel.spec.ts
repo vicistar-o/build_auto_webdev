@@ -3356,4 +3356,111 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(await env.MEDIA_BUCKET.get('proofs/test-wipe-proof.png')).toBeNull();
     expect(await env.MEDIA_BUCKET.get('audio/keep-me.mp3')).not.toBeNull();
   });
+
+  it('saves warmupContext into sector_hint and forwards ctx= to OpenRouter without mutating the user message text', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', visitorId: 'vis-warmup-ctx' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let capturedSystem = '';
+    let capturedUserPrompt = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      const payload = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      capturedSystem = payload.messages?.find((m) => m.role === 'system')?.content || '';
+      const lastUser = [...(payload.messages || [])].reverse().find((m) => m.role === 'user');
+      capturedUserPrompt = lastUser?.content || '';
+      return mockOpenRouterScopingJson({
+        r: ['Wigs and hair extensions storefront is clear.', 'Will customers pay online, by bank transfer, or cash on delivery?'],
+        q: ['Online card/transfer', 'Bank transfer only', 'Cash on delivery'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Beauty & Hair Store',
+        plt: 'Mobile-First Web Store',
+        s: 'Online storefront for selling wigs and hair extensions in Lagos.',
+        m: ['Product Catalog', 'Cart & Checkout', 'Delivery Notes'],
+      });
+    });
+
+    const userText = 'Wigs and hair in Lagos';
+    const warmupContext = 'A Business or Service · Yes, starting fresh · Sell or Take Orders';
+    const msgRes = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: userText, warmupContext }),
+    });
+    expect(msgRes.status).toBe(200);
+    const msgData = (await msgRes.json()) as {
+      session: { readinessPercent: number };
+      messages: Array<{ role: string; content: string }>;
+    };
+
+    // Visible user message bubble stays completely clean (no bracket tags or ctx prefix)
+    const savedUserMsg = msgData.messages.filter((m) => m.role === 'user').pop();
+    expect(savedUserMsg?.content).toBe(userText);
+
+    // D1 sector_hint stores the warmupContext when previously empty
+    const row = await env.DB.prepare('SELECT sector_hint FROM project_sessions WHERE id = ?')
+      .bind(session.id)
+      .first<{ sector_hint: string }>();
+    expect(row?.sector_hint).toBe(warmupContext);
+
+    // OpenRouter prompt receives |ctx= and system rule saying typed words override ctx=
+    expect(capturedSystem).toContain("user's typed words ALWAYS override ctx=");
+    expect(capturedUserPrompt).toContain(`|ctx=${warmupContext}`);
+    expect(capturedUserPrompt.endsWith(`\n${userText}`)).toBe(true);
+    expect(msgData.session.readinessPercent).toBe(70);
+  });
+
+  it('remains backward-compatible when warmupContext is omitted and omits ctx= from the prompt', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-warmup-none' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let capturedUserPrompt = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      const payload = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      const lastUser = [...(payload.messages || [])].reverse().find((m) => m.role === 'user');
+      capturedUserPrompt = lastUser?.content || '';
+      return mockOpenRouterScopingJson({
+        r: ['An offline school exam app is clear.', 'How will students get access to take tests?'],
+        q: ['School-issued PINs', 'Student accounts'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Education & Offline CBT',
+        plt: 'Android App & Lab PCs',
+        s: 'Offline school CBT app for past exam practice.',
+        m: ['Offline Exam Runner', 'Past Question Bank', 'Result Review'],
+      });
+    });
+
+    const userText = 'Offline CBT app for our secondary school students';
+    const msgRes = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: userText }),
+    });
+    expect(msgRes.status).toBe(200);
+    const row = await env.DB.prepare('SELECT sector_hint FROM project_sessions WHERE id = ?')
+      .bind(session.id)
+      .first<{ sector_hint: string }>();
+    expect(row?.sector_hint).toBe('');
+    expect(capturedUserPrompt).not.toContain('|ctx=');
+    expect(capturedUserPrompt.endsWith(`\n${userText}`)).toBe(true);
+  });
 });

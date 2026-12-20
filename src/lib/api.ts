@@ -13,6 +13,7 @@ import type {
   ScopingMessageDTO,
   SessionForensicSummary,
   TelemetryEventDTO,
+  WarmupAnswers,
 } from '../types';
 import { getCommitmentStepRank } from './flowHistoryLadder';
 import {
@@ -36,6 +37,7 @@ export interface LocalFunnelSnapshot {
   modalOpen: boolean;
   currentStep: CommitmentStep;
   maxVisitedStep?: CommitmentStep | null;
+  warmup?: WarmupAnswers | null;
   triggeredFeature: string;
   updatedAt: number;
 }
@@ -290,17 +292,19 @@ export async function fetchSession(idOrSlug: string): Promise<{
 
 export async function sendScopingMessage(
   sessionId: string,
-  content: string
+  content: string,
+  warmupContext?: string
 ): Promise<{
   session: ProjectSessionDTO;
   messages: ScopingMessageDTO[];
   usedFallback?: boolean;
 }> {
   const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/messages`;
+  const cleanCtx = (warmupContext || '').trim().slice(0, 240);
   const init = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(cleanCtx ? { content, warmupContext: cleanCtx } : { content }),
   };
 
   try {

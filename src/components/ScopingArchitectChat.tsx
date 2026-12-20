@@ -13,10 +13,71 @@ import type {
   ProjectType,
   PublicPlatformConfig,
   ScopingMessageDTO,
+  WarmupAnswers,
 } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { triggerHaptic } from '../lib/haptics';
 import { recordTelemetryEvent } from '../lib/telemetry';
+
+interface WarmupOption {
+  value: string;
+  sub: string;
+}
+
+const WARMUP_STEP_1_OPTIONS: WarmupOption[] = [
+  { value: 'A Business or Service', sub: 'Shop, company, clinic, delivery' },
+  { value: 'A New Idea', sub: 'Something new to launch' },
+  { value: 'A School, Church, or Group', sub: 'Students, members, staff' },
+  { value: 'Personal or For a Client', sub: 'Portfolio, event, or someone else' },
+];
+
+const WARMUP_STEP_2_OPTIONS: WarmupOption[] = [
+  { value: 'Yes, starting fresh', sub: 'No site or app yet' },
+  { value: 'Replacing an old one', sub: 'Upgrading what exists' },
+];
+
+const WARMUP_STEP_3_OPTIONS: WarmupOption[] = [
+  { value: 'Sell or Take Orders', sub: 'Products, food, delivery' },
+  { value: 'Book Services or View Info', sub: 'Company site, appointments, portfolio' },
+  { value: 'Log In, Learn, or Track', sub: 'School CBT, members, chat, accounts' },
+  { value: 'Something Else', sub: "I'll explain in my own words" },
+];
+
+const WARMUP_TRANSITION_MS = 1900;
+
+function getWarmupTailoredPrompt(goal: string, projectType: ProjectType): {
+  heading: string;
+  placeholder: string;
+} {
+  if (goal === 'Sell or Take Orders') {
+    return {
+      heading: 'What are you selling?',
+      placeholder: "e.g. Men's shoes and kaftans in Lagos...",
+    };
+  }
+  if (goal === 'Book Services or View Info') {
+    return {
+      heading: 'What does it offer or showcase?',
+      placeholder: 'e.g. Interior design projects and consultations in Abuja...',
+    };
+  }
+  if (goal === 'Log In, Learn, or Track') {
+    return {
+      heading: 'What should people do inside it?',
+      placeholder: 'e.g. Offline WAEC and NECO CBT tests for our school...',
+    };
+  }
+  if (goal === 'Something Else') {
+    return {
+      heading: 'Explain the idea in plain words.',
+      placeholder: 'e.g. Students find roommates and split hostel rent...',
+    };
+  }
+  return {
+    heading: getUniversalOpeningQuestion(projectType),
+    placeholder: getContextualPlaceholder(projectType, '', true, false),
+  };
+}
 
 interface ScopingArchitectChatProps {
   session: ProjectSessionDTO;
@@ -26,6 +87,9 @@ interface ScopingArchitectChatProps {
   returnedFromBlueprint?: boolean;
   failedDraft?: { text: string; nonce: number } | null;
   onConsumeFailedDraft?: () => void;
+  warmup?: WarmupAnswers;
+  onWarmupChange?: (next: WarmupAnswers) => void;
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
   onSendMessage: (text: string) => Promise<void> | void;
   onUpdateBlueprint?: (changeNote: string) => Promise<void> | void;
   onGeneratePreview: () => void;
@@ -156,6 +220,9 @@ export function ScopingArchitectChat({
   returnedFromBlueprint = false,
   failedDraft = null,
   onConsumeFailedDraft,
+  warmup,
+  onWarmupChange,
+  registerBackHandler,
   onSendMessage,
   onUpdateBlueprint,
   onGeneratePreview,
@@ -167,9 +234,33 @@ export function ScopingArchitectChat({
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [expertNoteSaved, setExpertNoteSaved] = useState(false);
   const [reviewPhase, setReviewPhase] = useState(0);
+  const [warmupTransition, setWarmupTransition] = useState<{
+    title: string;
+    echo: string;
+  } | null>(null);
 
+  const warmupTimerRef = useRef<number | null>(null);
+  const typingViewedLoggedRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const activeWarmup: WarmupAnswers = useMemo(
+    () => warmup || { step: 'typing', forWho: '', stage: '', goal: '' },
+    [warmup]
+  );
+
+  const clearWarmupTimer = () => {
+    if (warmupTimerRef.current !== null) {
+      window.clearTimeout(warmupTimerRef.current);
+      warmupTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearWarmupTimer();
+    };
+  }, []);
 
   useEffect(() => {
     if (!session.id || session.id.startsWith('pending_')) return;
@@ -312,12 +403,104 @@ export function ScopingArchitectChat({
     el.style.height = `${Math.max(minH, Math.min(el.scrollHeight, 200))}px`;
   }, [inputText, session.turnCount, qaPairs.length]);
 
-  // True AI-driven progress: starts at 25% on turn 0, reflects session.readinessPercent, 100% when ready
+  // True AI-driven progress: 20% -> 30% -> 40% during warm-up, 45% on typing box, then AI readiness, 100% when ready
+  const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
+  const isInWarmupFlow = isTurnZero && !session.hasPreview && !showAddDetail && activeWarmup.step !== 'typing';
+
+  // Log viewed_scoping_typing_box once when Turn 0 typing screen becomes visible
+  useEffect(() => {
+    if (
+      !isTurnZero ||
+      session.hasPreview ||
+      showAddDetail ||
+      activeWarmup.step !== 'typing' ||
+      warmupTransition
+    ) {
+      return;
+    }
+    const key = session.id || 'pending';
+    if (typingViewedLoggedRef.current === key) return;
+    typingViewedLoggedRef.current = key;
+    recordTelemetryEvent(
+      session.id && !session.id.startsWith('pending_') ? session.id : null,
+      'viewed_scoping_typing_box',
+      'navigation',
+      'scoping',
+      {
+        projectType: session.projectType,
+        goal: activeWarmup.goal || '',
+      }
+    );
+  }, [
+    isTurnZero,
+    session.hasPreview,
+    session.id,
+    session.projectType,
+    showAddDetail,
+    activeWarmup.step,
+    activeWarmup.goal,
+    warmupTransition,
+  ]);
+
+  // Register warm-up step-back handler for BOTH UI Back and Android hardware Back (popstate)
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    const handleStepBack = (): boolean => {
+      if (!isTurnZero || session.hasPreview || showAddDetail) {
+        return false;
+      }
+      // If a loading transition timer is in flight, cancel it and keep the user on the current step
+      if (warmupTimerRef.current !== null || warmupTransition) {
+        clearWarmupTimer();
+        setWarmupTransition(null);
+        return true;
+      }
+      if (!onWarmupChange) return false;
+      if (activeWarmup.step === 'typing') {
+        onWarmupChange({ ...activeWarmup, step: 3 });
+        return true;
+      }
+      if (activeWarmup.step === 3) {
+        onWarmupChange({ ...activeWarmup, step: 2 });
+        return true;
+      }
+      if (activeWarmup.step === 2) {
+        onWarmupChange({ ...activeWarmup, step: 1 });
+        return true;
+      }
+      return false;
+    };
+    registerBackHandler(handleStepBack);
+    return () => registerBackHandler(null);
+  }, [
+    registerBackHandler,
+    isTurnZero,
+    session.hasPreview,
+    showAddDetail,
+    activeWarmup,
+    onWarmupChange,
+    warmupTransition,
+  ]);
+
   const progressPercent = useMemo(() => {
     if (session.isReadyForPreview) return 100;
-    if (session.turnCount === 0 || (session.readinessPercent ?? 25) <= 25) return 25;
+    if (isTurnZero && !session.hasPreview && !showAddDetail) {
+      if (activeWarmup.step === 1) return 20;
+      if (activeWarmup.step === 2) return 30;
+      if (activeWarmup.step === 3) return 40;
+      return 45;
+    }
+    if (session.turnCount === 0 || (session.readinessPercent ?? 25) <= 25) return 45;
     return Math.min(96, Math.max(25, Math.round(session.readinessPercent || 25)));
-  }, [session.isReadyForPreview, session.readinessPercent, session.turnCount]);
+  }, [
+    session.isReadyForPreview,
+    session.turnCount,
+    session.readinessPercent,
+    session.hasPreview,
+    isTurnZero,
+    showAddDetail,
+    activeWarmup.step,
+  ]);
 
   const capturedCount = useMemo(() => {
     const pillars = session.extractedSpec.scopingPillars;
@@ -338,7 +521,11 @@ export function ScopingArchitectChat({
     return Math.max(pillarCount, substantivePairs);
   }, [qaPairs, session.extractedSpec.scopingPillars]);
 
-  const isTurnZero = session.turnCount === 0 && qaPairs.length === 0;
+  const tailoredTurnZero = useMemo(
+    () => getWarmupTailoredPrompt(activeWarmup.goal, session.projectType),
+    [activeWarmup.goal, session.projectType]
+  );
+
   const displayedHeadingSource = showAddDetail
     ? session.hasPreview
       ? canLiveUpdateBlueprint
@@ -347,6 +534,8 @@ export function ScopingArchitectChat({
       : 'What extra detail would you like us to include?'
     : session.isReadyForPreview
     ? notedText || activeQuestion || 'Brief recorded.'
+    : isTurnZero && activeWarmup.step === 'typing'
+    ? tailoredTurnZero.heading
     : activeQuestion;
 
   const { displayed: typedHeading, isTyping: isHeadingTyping } = useTypewriterReveal(
@@ -385,6 +574,37 @@ export function ScopingArchitectChat({
       setExpertNoteSaved(true);
     }
     void onSendMessage(cleaned);
+  };
+
+  const handleWarmupPick = (step: 1 | 2 | 3, value: string) => {
+    if (warmupTimerRef.current !== null || warmupTransition || !onWarmupChange) return;
+    triggerHaptic('medium');
+    const sid = session.id && !session.id.startsWith('pending_') ? session.id : null;
+    if (step === 1) {
+      recordTelemetryEvent(sid, 'selected_warmup_for', 'funnel', 'scoping', { value });
+      setWarmupTransition({ title: 'Setting up your brief...', echo: value });
+      warmupTimerRef.current = window.setTimeout(() => {
+        warmupTimerRef.current = null;
+        setWarmupTransition(null);
+        onWarmupChange({ ...activeWarmup, forWho: value, step: 2 });
+      }, WARMUP_TRANSITION_MS);
+    } else if (step === 2) {
+      recordTelemetryEvent(sid, 'selected_warmup_stage', 'funnel', 'scoping', { value });
+      setWarmupTransition({ title: 'Checking project structure...', echo: value });
+      warmupTimerRef.current = window.setTimeout(() => {
+        warmupTimerRef.current = null;
+        setWarmupTransition(null);
+        onWarmupChange({ ...activeWarmup, stage: value, step: 3 });
+      }, WARMUP_TRANSITION_MS);
+    } else {
+      recordTelemetryEvent(sid, 'selected_warmup_goal', 'funnel', 'scoping', { value });
+      setWarmupTransition({ title: 'Preparing your custom question...', echo: value });
+      warmupTimerRef.current = window.setTimeout(() => {
+        warmupTimerRef.current = null;
+        setWarmupTransition(null);
+        onWarmupChange({ ...activeWarmup, goal: value, step: 'typing' });
+      }, WARMUP_TRANSITION_MS);
+    }
   };
 
   const handleQuickChip = (chip: string) => {
@@ -520,6 +740,8 @@ export function ScopingArchitectChat({
                     : 'NOTE FOR SENIOR EXPERT'
                   : session.isReadyForPreview
                   ? 'PROJECT BRIEF · COMPLETE'
+                  : warmupTransition
+                  ? 'SETTING UP BRIEF'
                   : sending
                   ? 'UPDATING BRIEF'
                   : 'PROJECT BRIEF · IN PROGRESS'}
@@ -544,9 +766,9 @@ export function ScopingArchitectChat({
             />
           </div>
 
-          {/* Card Body: Updating | Ready for Preview | Active Question */}
+          {/* Card Body: Updating | Warm-up Transition | Warm-up Taps | Ready for Preview | Active Question */}
           <div className="brief-card-body">
-            {sending ? (
+            {sending || warmupTransition ? (
               <div
                 key="reviewing-state"
                 className="brief-reviewing-panel brief-card-enter"
@@ -557,16 +779,21 @@ export function ScopingArchitectChat({
                   <EngineeringMotionMark />
                   <div className="brief-reviewing-copy">
                     <div className="brief-reviewing-kicker">ALIAX ENGINEERING DESK</div>
-                    <div key={reviewingTitle} className="brief-reviewing-title anim-step-panel">
-                      {reviewingTitle}
+                    <div
+                      key={warmupTransition ? warmupTransition.title : reviewingTitle}
+                      className="brief-reviewing-title anim-step-panel"
+                    >
+                      {warmupTransition ? warmupTransition.title : reviewingTitle}
                     </div>
                   </div>
                 </div>
 
-                {latestUserAnswer && (
+                {(warmupTransition ? warmupTransition.echo : latestUserAnswer) && (
                   <div className="brief-echo-box">
                     <span className="brief-echo-label">CAPTURED NOTE</span>
-                    <p className="brief-echo-text">&ldquo;{latestUserAnswer}&rdquo;</p>
+                    <p className="brief-echo-text">
+                      &ldquo;{warmupTransition ? warmupTransition.echo : latestUserAnswer}&rdquo;
+                    </p>
                   </div>
                 )}
 
@@ -584,7 +811,7 @@ export function ScopingArchitectChat({
                         color: '#065f46',
                       }}
                     >
-                      {reviewPhase === 0 ? 'Analyzing...' : 'Updating...'}
+                      {warmupTransition ? 'Preparing...' : reviewPhase === 0 ? 'Analyzing...' : 'Updating...'}
                     </span>
                   </div>
                   <div
@@ -607,6 +834,54 @@ export function ScopingArchitectChat({
                     <span className="brief-draft-pill brief-spec-shimmer" style={{ width: '96px' }} />
                     <span className="brief-draft-pill brief-spec-shimmer" style={{ width: '122px', animationDelay: '0.24s' }} />
                   </div>
+                </div>
+              </div>
+            ) : isInWarmupFlow ? (
+              <div
+                key={`warmup-${activeWarmup.step}`}
+                className="brief-form brief-card-enter"
+              >
+                <div className="brief-question-block">
+                  <h1 className="brief-question-title">
+                    {activeWarmup.step === 1
+                      ? 'What is this for?'
+                      : activeWarmup.step === 2
+                      ? 'Are you starting from scratch?'
+                      : 'What will people mainly do on it?'}
+                  </h1>
+                  <p className="brief-expectation-line">
+                    Step {activeWarmup.step} of 3 &middot; Free live preview
+                  </p>
+                </div>
+
+                <div className="brief-choices-stack brief-stagger-1" role="group">
+                  {(activeWarmup.step === 1
+                    ? WARMUP_STEP_1_OPTIONS
+                    : activeWarmup.step === 2
+                    ? WARMUP_STEP_2_OPTIONS
+                    : WARMUP_STEP_3_OPTIONS
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="brief-choice-card"
+                      disabled={Boolean(warmupTransition)}
+                      onClick={() =>
+                        handleWarmupPick(activeWarmup.step as 1 | 2 | 3, opt.value)
+                      }
+                    >
+                      <span className="brief-choice-left">
+                        <span className="brief-choice-radio" aria-hidden="true" />
+                        <span className="brief-choice-copy">
+                          <span className="brief-choice-text">{opt.value}</span>
+                          <span className="brief-choice-sub">{opt.sub}</span>
+                        </span>
+                      </span>
+                      <span className="brief-choice-arrow-pill" aria-hidden="true">
+                        <ArrowRight size={14} strokeWidth={2.5} />
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : session.isReadyForPreview && !showAddDetail ? (
@@ -701,7 +976,9 @@ export function ScopingArchitectChat({
                   {isTurnZero && (
                     <>
                       <p className="brief-question-helper brief-stagger-1">
-                        {session.projectType === 'website'
+                        {activeWarmup.goal
+                          ? 'Plain words are fine \u2014 we\u2019ll build your preview from this.'
+                          : session.projectType === 'website'
                           ? 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018a site where students find roommates\u2019.'
                           : session.projectType === 'mobile_app'
                           ? 'Plain words are fine \u2014 e.g. \u2018an app for ordering food\u2019 or \u2018an app where students find roommates\u2019.'
@@ -818,6 +1095,8 @@ export function ScopingArchitectChat({
                           placeholder={
                             showAddDetail && session.hasPreview
                               ? 'e.g. Change color to green, remove red, or add a new feature...'
+                              : isTurnZero && activeWarmup.goal
+                              ? tailoredTurnZero.placeholder
                               : getContextualPlaceholder(
                                   session.projectType,
                                   activeQuestion,

@@ -328,6 +328,7 @@ Voice (strict):
 - Calm, direct, plain everyday English. You lead the call like a senior consultant.
 - NEVER write passive filler ("Take your time", "Whenever you're ready", "No rush", "Let me know when"), hype ("Great idea", "Awesome", "Perfect", "Sure,", "Okay", "Got it", "I understand", "We'll build", "We will build", "sir", "boss"), jargon ("workflow", "architecture", "modules", "stakeholders", "PWA", "fulfillment"), em-dashes, bullets, or prices.
 - NEVER assume they own an existing business — many people are bringing a brand-new idea. Say "this app/website/project" and "your idea", NOT "your business" or "what you sell" (unless they specifically mention a business). Match currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) silently.
+- If ctx= is present, use it to understand the project faster, but the user's typed words ALWAYS override ctx= if they differ.
 - r: 1-2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
 - Price question: if they ask cost first, state calmly in 1 sentence that cost depends on what the project must do (simple showcase vs orders, bookings, or payments), then ask what their idea is for. Keep c.idea=false until they explain.
 
@@ -417,6 +418,7 @@ export async function runScopingTurn(params: {
   prevReadiness?: number;
   visitorCountry?: string;
   alreadyReady?: boolean;
+  warmupContext?: string;
 }): Promise<ScopingTurnResult> {
   const {
     apiKey,
@@ -428,6 +430,7 @@ export async function runScopingTurn(params: {
     prevReadiness = 25,
     visitorCountry = 'NG',
     alreadyReady = false,
+    warmupContext = '',
   } = params;
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
@@ -541,7 +544,10 @@ export async function runScopingTurn(params: {
     : !prevPillars.access
     ? 'PAYMENT(if user answered payment/free/entry->access=true & ask name)'
     : 'NAME(accept user name or invent 2-word name if no name->name=true)';
-  const compactUserTurn = `need=${stageDirective}|pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
+  const ctxHint = warmupContext.trim()
+    ? `|ctx=${warmupContext.trim().slice(0, 220)}`
+    : '';
+  const compactUserTurn = `need=${stageDirective}|pillars=idea:${prevPillars.idea ? 1 : 0},actions:${prevPillars.actions ? 1 : 0},access:${prevPillars.access ? 1 : 0},name:${prevPillars.name ? 1 : 0}|type=${typeLabel}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}${localChipHint}${ctxHint}|name=${prevSpec.businessName || ''}\n${userMessage.trim()}`;
 
   const chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: COMPACT_SCOPING_SYSTEM },

@@ -9,7 +9,15 @@ import type {
   SavedPaidProject,
   SavedStep4Progress,
   ScopingMessageDTO,
+  WarmupAnswers,
 } from '../types';
+
+const DEFAULT_WARMUP: WarmupAnswers = {
+  step: 1,
+  forWho: '',
+  stage: '',
+  goal: '',
+};
 import {
   clearLocalFunnelState,
   clearStep4Progress,
@@ -80,6 +88,7 @@ interface InitialFunnelBoot {
   modalOpen: boolean;
   modalInitialStep: CommitmentStep;
   modalMaxStep: CommitmentStep | null;
+  warmup: WarmupAnswers;
   triggeredFeature: string;
   animateBlueprintWiring: boolean;
 }
@@ -96,6 +105,7 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
     modalOpen: false,
     modalInitialStep: 'ownership_setup',
     modalMaxStep: null,
+    warmup: { ...DEFAULT_WARMUP },
     triggeredFeature: 'Main Working System',
     animateBlueprintWiring: true,
   };
@@ -171,6 +181,7 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
       modalOpen: shouldResumeModalAtPeak,
       modalInitialStep: initialStep,
       modalMaxStep: maxStep,
+      warmup: localState.warmup ? { ...DEFAULT_WARMUP, ...localState.warmup } : { ...DEFAULT_WARMUP },
       triggeredFeature:
         localState.triggeredFeature ||
         localState.session.triggeredFeature ||
@@ -301,6 +312,7 @@ export function FunnelHomePage() {
     initialBoot.modalInitialStep
   );
   const [modalMaxStep, setModalMaxStep] = useState<CommitmentStep | null>(initialBoot.modalMaxStep);
+  const [warmup, setWarmup] = useState<WarmupAnswers>(initialBoot.warmup);
   const [modalInitialExitView, setModalInitialExitView] = useState<ExitView>('none');
   const [triggeredFeature, setTriggeredFeature] = useState(initialBoot.triggeredFeature);
 
@@ -316,8 +328,10 @@ export function FunnelHomePage() {
   const sessionRef = useRef<ProjectSessionDTO | null>(session);
   const messagesRef = useRef<ScopingMessageDTO[]>(messages);
   const modalMaxStepRef = useRef<CommitmentStep | null>(modalMaxStep);
+  const warmupRef = useRef<WarmupAnswers>(warmup);
   const triggeredFeatureRef = useRef<string>(triggeredFeature);
   const modalBackHandlerRef = useRef<(() => void) | null>(null);
+  const scopingBackHandlerRef = useRef<(() => boolean) | null>(null);
   const backGuardArmedRef = useRef(false);
   const needsGestureRearmRef = useRef(true);
 
@@ -374,6 +388,7 @@ export function FunnelHomePage() {
     sessionRef.current = session;
     messagesRef.current = messages;
     modalMaxStepRef.current = modalMaxStep;
+    warmupRef.current = warmup;
     triggeredFeatureRef.current = triggeredFeature;
     if (session && !session.id.startsWith('pending_')) {
       setTelemetrySessionId(session.id);
@@ -394,7 +409,7 @@ export function FunnelHomePage() {
         );
       }
     }
-  }, [stage, modalOpen, session, messages, modalMaxStep, triggeredFeature, config?.commitmentFee]);
+  }, [stage, modalOpen, session, messages, modalMaxStep, warmup, triggeredFeature, config?.commitmentFee]);
 
   const shouldArmBackGuard = stage !== 'entry' || modalOpen;
 
@@ -462,10 +477,11 @@ export function FunnelHomePage() {
       modalOpen,
       currentStep: modalCurrentStep,
       maxVisitedStep: modalOpen || modalMaxStep ? modalMaxStep : null,
+      warmup,
       triggeredFeature,
       updatedAt: Date.now(),
     });
-  }, [session, messages, stage, modalOpen, modalCurrentStep, modalMaxStep, triggeredFeature]);
+  }, [session, messages, stage, modalOpen, modalCurrentStep, modalMaxStep, warmup, triggeredFeature]);
 
   // Single Unified Hardware Back (popstate) Handler
   useEffect(() => {
@@ -518,6 +534,11 @@ export function FunnelHomePage() {
       }
 
       if (stageRef.current === 'scoping') {
+        if (scopingBackHandlerRef.current && scopingBackHandlerRef.current()) {
+          window.history.pushState({ aliaxNav: 'active', ts: Date.now() }, '');
+          backGuardArmedRef.current = true;
+          return;
+        }
         const cur = sessionRef.current;
         recordTelemetryEvent(
           cur && !cur.id.startsWith('pending_') ? cur.id : null,
@@ -729,6 +750,9 @@ export function FunnelHomePage() {
     setModalCurrentStep('ownership_setup');
     setModalMaxStep(null);
     modalMaxStepRef.current = null;
+    const freshWarmup: WarmupAnswers = { ...DEFAULT_WARMUP };
+    setWarmup(freshWarmup);
+    warmupRef.current = freshWarmup;
     stageRef.current = 'scoping';
     setStage('scoping');
     armHistoryGuard(false);
@@ -901,9 +925,14 @@ export function FunnelHomePage() {
     try {
       const targetId = await resolveActiveSessionId();
       if (!targetId) throw new Error('Session unavailable — please restart.');
+      const curWarmup = warmupRef.current;
+      const warmupContext =
+        session.turnCount === 0
+          ? [curWarmup.forWho, curWarmup.stage, curWarmup.goal].filter(Boolean).join(' · ')
+          : '';
       let res;
       try {
-        res = await sendScopingMessage(targetId, content);
+        res = await sendScopingMessage(targetId, content, warmupContext || undefined);
       } catch (sendErr) {
         if (!isSessionNotFoundError(sendErr)) throw sendErr;
         // Old session was deleted on the server: silently create a fresh session and replay the user's message
@@ -919,7 +948,7 @@ export function FunnelHomePage() {
         modalMaxStepRef.current = null;
         setSession(created.session);
         setMessages(created.messages);
-        res = await sendScopingMessage(created.session.id, content);
+        res = await sendScopingMessage(created.session.id, content, warmupContext || undefined);
       }
       if (activeFlowTokenRef.current !== flowToken) return;
 
@@ -1198,8 +1227,20 @@ export function FunnelHomePage() {
     setStage('scoping');
   };
 
+  const registerScopingBackHandler = useCallback((fn: (() => boolean) | null) => {
+    scopingBackHandlerRef.current = fn;
+  }, []);
+
+  const handleWarmupChange = useCallback((next: WarmupAnswers) => {
+    warmupRef.current = next;
+    setWarmup(next);
+  }, []);
+
   const handleUiBackFromScoping = () => {
     userInteractionVersionRef.current += 1;
+    if (scopingBackHandlerRef.current && scopingBackHandlerRef.current()) {
+      return;
+    }
     recordTelemetryEvent(
       session && !session.id.startsWith('pending_') ? session.id : null,
       'clicked_ui_back_from_scoping',
@@ -1296,6 +1337,9 @@ export function FunnelHomePage() {
           returnedFromBlueprint={cameBackFromBlueprint}
           failedDraft={failedDraft}
           onConsumeFailedDraft={() => setFailedDraft(null)}
+          warmup={warmup}
+          onWarmupChange={handleWarmupChange}
+          registerBackHandler={registerScopingBackHandler}
           onSendMessage={handleSendMessage}
           onUpdateBlueprint={handleUpdateBlueprintWithMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}
