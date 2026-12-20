@@ -985,7 +985,7 @@ export function ScopingArchitectChat({
                           : 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018an app where students find roommates\u2019.'}
                       </p>
                       <p className="brief-expectation-line brief-stagger-1">
-                        3 quick questions &middot; Free live preview
+                        {activeWarmup.goal ? 'Almost there' : '3 quick questions'} &middot; Free live preview
                       </p>
                     </>
                   )}
