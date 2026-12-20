@@ -701,10 +701,14 @@ export function ScopingArchitectChat({
                   {isTurnZero && (
                     <>
                       <p className="brief-question-helper brief-stagger-1">
-                        Plain words are fine &mdash; e.g. &lsquo;a store for shoes in Lagos&rsquo; or &lsquo;an app where students find roommates&rsquo;.
+                        {session.projectType === 'website'
+                          ? 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018a site where students find roommates\u2019.'
+                          : session.projectType === 'mobile_app'
+                          ? 'Plain words are fine \u2014 e.g. \u2018an app for ordering food\u2019 or \u2018an app where students find roommates\u2019.'
+                          : 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018an app where students find roommates\u2019.'}
                       </p>
                       <p className="brief-expectation-line brief-stagger-1">
-                        3 quick questions &middot; Free live preview &middot; No payment to test
+                        3 quick questions &middot; Free live preview
                       </p>
                     </>
                   )}

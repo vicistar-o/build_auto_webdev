@@ -433,7 +433,7 @@ export function PresetEntryStage({
               : 'Tap below to select what you want to build.'}
           </p>
           <p className="entry-process-line">
-            1. Share your idea (2 mins) &rarr; 2. Free live preview &rarr; 3. Pay only if you want us to build it
+            1. Share your idea &rarr; 2. Free live preview &rarr; 3. Pay only to build
           </p>
         </div>
 
@@ -473,7 +473,7 @@ export function PresetEntryStage({
               </div>
               <div className="entry-option-copy">
                 <span className="entry-option-label">I want to build a Website</span>
-                <span className="entry-option-meta">CUSTOM BUSINESS WEBSITE</span>
+                <span className="entry-option-meta">CUSTOM WEBSITE</span>
               </div>
             </div>
             <ArrowRight size={18} strokeWidth={2.3} className="entry-option-arrow" />
