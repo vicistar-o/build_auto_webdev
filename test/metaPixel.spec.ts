@@ -209,4 +209,14 @@ describe('metaPixel', () => {
       { eventID: `Purchase_${sessionId}` }
     );
   });
+
+  it('never throws into callers if window.fbq throws due to a blocker or IAB quirk', () => {
+    const { fbq } = installMockWindow('build.aliax.xyz', '/');
+    fbq.mockImplementationOnce(() => {
+      throw new Error('fbq blocked');
+    });
+    expect(() => trackMetaViewContent('vis_throw_1', 'website')).not.toThrow();
+    expect(trackMetaViewContent('vis_throw_1', 'website')).toBe(false);
+    expect(fbq).toHaveBeenCalledTimes(1);
+  });
 });

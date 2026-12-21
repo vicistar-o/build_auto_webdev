@@ -92,8 +92,12 @@ export function trackMetaEvent(
 
   const eventID = `${eventName}_${sessionId}`;
   markFiredInSession(dedupKey);
-  window.fbq('track', eventName, params || {}, { eventID });
-  return true;
+  try {
+    window.fbq('track', eventName, params || {}, { eventID });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function resolveSafeAmount(amount?: number): number {
