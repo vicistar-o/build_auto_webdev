@@ -13,6 +13,7 @@
     "test": "vitest run",
     "lint": "eslint src worker test cloudflare.config.ts vite.config.ts vitest.config.ts",
     "lint:src": "eslint src",
+    "check-all": "concurrently --kill-others-on-fail \"npm:typecheck\" \"npm:lint\" \"npm:test\" && npm run build",
     "db:migrate:local": "cf d1 migrations apply aliax-funnel-db --local",
     "capture:blueprints": "node scripts/capture-blueprints.mjs"
   },
@@ -33,6 +34,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.1",
     "cf": "^1.1.0",
+    "concurrently": "^10.1.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
