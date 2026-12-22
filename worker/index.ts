@@ -448,6 +448,26 @@ export default {
         const history = await getSessionMessages(env.DB, session.id);
         const spec = parseExtractedSpec(session.extracted_spec_json);
 
+        // Track B (Existing Codebase / Confidential NDA): zero wireframe AI call — render Audit Brief immediately
+        if (spec.scopingTrack === 'audit_nda') {
+          await env.DB.prepare(
+            `UPDATE project_sessions
+             SET preview_html = ?,
+                 preview_generation_count = CASE WHEN preview_generation_count = 0 THEN 1 ELSE preview_generation_count END,
+                 funnel_step = 'preview_ready',
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          )
+            .bind('<!-- ALIAX_AUDIT_BRIEF -->', session.id)
+            .run();
+
+          const updated = await findSessionByIdOrSlug(env.DB, session.id);
+          return jsonResponse({
+            session: updated ? serializeSessionForClient(updated) : null,
+            usedFallback: false,
+          });
+        }
+
         const generated = await generateFrontPreview({
           apiKey: env.OPENROUTER_API_KEY,
           config,
@@ -599,8 +619,13 @@ export default {
 
         if (becomingCaptured && updated) {
           const config = await getPlatformConfig(env.DB);
+          const updatedSpec = parseExtractedSpec(updated.extracted_spec_json);
+          const leadAlertTitle =
+            updatedSpec.scopingTrack === 'audit_nda'
+              ? 'New Lead Contact Captured [NDA / EXISTING PROJECT]'
+              : 'New Lead Contact Captured (Step 3)';
           ctx.waitUntil(
-            sendTelegramAlert(config, env, 'New Lead Contact Captured (Step 3)', [
+            sendTelegramAlert(config, env, leadAlertTitle, [
               `Ref: #${updated.reference_code}`,
               `Owner: ${updated.owner_name || 'Pending'}`,
               `Project: ${updated.project_title}`,

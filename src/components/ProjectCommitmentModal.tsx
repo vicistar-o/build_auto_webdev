@@ -328,6 +328,7 @@ function ProjectCommitmentModalInner({
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentStatusNote, setPaymentStatusNote] = useState('');
   const [showTransferSheet, setShowTransferSheet] = useState(false);
+  const [showPostKorapayStrip, setShowPostKorapayStrip] = useState(false);
   const [activePayReference, setActivePayReference] = useState(session.korapayReference || '');
   const [activePayCurrency, setActivePayCurrency] = useState<string>(
     session.paymentCurrency || pricing.currency
@@ -355,7 +356,9 @@ function ProjectCommitmentModalInner({
   const [inquiryId, setInquiryId] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState('');
 
-  const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl);
+  const isAuditTrack = session.extractedSpec?.scopingTrack === 'audit_nda';
+  const scopingTrack = isAuditTrack ? 'audit_nda' : 'new_build';
+  const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl, scopingTrack);
   const audioUrl = pickBestPlayableAudioUrl(audioSources);
 
   useEffect(() => {
@@ -372,7 +375,7 @@ function ProjectCommitmentModalInner({
   }, [session.id, safeInitialStep, triggeredFeature, visitorCountry, pricing.currency]);
 
   useEffect(() => {
-    preloadGeoAudio(session.visitorCountry, config.audioUrl);
+    preloadGeoAudio(session.visitorCountry, config.audioUrl, scopingTrack);
     if (open && audioRef.current) {
       try {
         audioRef.current.load();
@@ -380,7 +383,7 @@ function ProjectCommitmentModalInner({
         // Ignore WebView preload blocks
       }
     }
-  }, [open, session.visitorCountry, config.audioUrl, audioSources.primary, audioSources.fallback]);
+  }, [open, session.visitorCountry, config.audioUrl, scopingTrack, audioSources.primary, audioSources.fallback]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -606,6 +609,24 @@ function ProjectCommitmentModalInner({
 
   const performStepBack = useCallback(
     (source: 'ui' | 'hardware') => {
+      // P0: If Korapay checkout overlay is open, Back closes Korapay cleanly and keeps user on final_commitment
+      if (
+        typeof document !== 'undefined' &&
+        document.documentElement.getAttribute('data-korapay-open') === 'true'
+      ) {
+        closeKorapayModal();
+        setPaymentBusy(false);
+        setShowPostKorapayStrip(true);
+        logFunnelTelemetry(
+          session.id,
+          'closed_korapay_via_back',
+          'payment',
+          currentStepRef.current,
+          { source }
+        );
+        return;
+      }
+
       safePauseAudio();
       triggerHaptic('light');
       const fromStep = exitViewRef.current !== 'none' ? exitViewRef.current : currentStepRef.current;
@@ -1015,12 +1036,6 @@ function ProjectCommitmentModalInner({
       return;
     }
 
-    logFunnelTelemetry(session.id, 'korapay_modal_opened', 'payment', 'final_commitment', {
-      reference: init.reference,
-      currency: init.currency,
-      forceNgn,
-    });
-
     await openKorapayModal({
       publicKey: init.korapayPublicKey,
       reference: init.reference,
@@ -1032,6 +1047,13 @@ function ProjectCommitmentModalInner({
       narration: init.narration,
       notificationUrl: init.notificationUrl,
       metadata: init.metadata,
+      onBeforeOpen: () => {
+        logFunnelTelemetry(session.id, 'korapay_modal_opened', 'payment', 'final_commitment', {
+          reference: init.reference,
+          currency: init.currency,
+          forceNgn,
+        });
+      },
       onSuccess: async (data) => {
         closeKorapayModal();
         setPaymentBusy(true);
@@ -1110,7 +1132,12 @@ function ProjectCommitmentModalInner({
         setPaymentBusy(false);
         setShowTransferSheet(true);
       },
-      onError: () => {
+      onError: (err) => {
+        logFunnelTelemetry(session.id, 'korapay_sdk_error', 'payment', 'final_commitment', {
+          reference: init.reference,
+          currency: init.currency,
+          message: err instanceof Error ? err.message : String(err || 'checkout_error').slice(0, 140),
+        });
         if (!forceNgn && (init.currency || 'NGN') !== 'NGN') {
           logFunnelTelemetry(
             session.id,
@@ -1142,6 +1169,7 @@ function ProjectCommitmentModalInner({
           reference: init.reference,
         });
         setPaymentBusy(false);
+        setShowPostKorapayStrip(true);
       },
     });
   };
@@ -1167,6 +1195,9 @@ function ProjectCommitmentModalInner({
     try {
       await launchKorapayAttempt(false);
     } catch (err) {
+      logFunnelTelemetry(session.id, 'korapay_sdk_error', 'payment', 'final_commitment', {
+        message: err instanceof Error ? err.message.slice(0, 140) : 'korapay_init_failed',
+      });
       const isNetworkOrOffline =
         (typeof navigator !== 'undefined' && navigator.onLine === false) ||
         (err instanceof Error && /network|fetch|offline|connect|timeout|failed/i.test(err.message));
@@ -1425,6 +1456,12 @@ function ProjectCommitmentModalInner({
               const current = audioRef.current.currentSrc || audioRef.current.src || '';
               if (!current.endsWith(audioSources.fallback)) {
                 audioRef.current.src = audioSources.fallback;
+                audioRef.current.load();
+              } else if (
+                audioSources.secondaryFallback &&
+                !current.endsWith(audioSources.secondaryFallback)
+              ) {
+                audioRef.current.src = audioSources.secondaryFallback;
                 audioRef.current.load();
               }
             } catch {
@@ -1755,13 +1792,19 @@ function ProjectCommitmentModalInner({
                       style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
                     >
                       <label className="field-label" htmlFor="workspace-title-input">
-                        Project or App Name
+                        {isAuditTrack
+                          ? 'Project Reference Name (a code name is fine if confidential)'
+                          : 'Project or App Name'}
                       </label>
                       <input
                         id="workspace-title-input"
                         type="text"
                         className="modal-input"
-                        placeholder="e.g. Wrightsville Schools Portal"
+                        placeholder={
+                          isAuditTrack
+                            ? 'e.g. Project Atlas (or your app name)'
+                            : 'e.g. Wrightsville Schools Portal'
+                        }
                         value={projectTitle}
                         onChange={(e) => setProjectTitle(e.target.value)}
                       />
@@ -2465,24 +2508,49 @@ function ProjectCommitmentModalInner({
 
                       <div className="receipt-assurances-box">
                         <ul className="anchor-guarantees anchor-guarantees-compact">
-                          <li>
-                            <CheckCircle2 size={14} />
-                            <span>
-                              <strong>Senior Engineer</strong> reviews your project details
-                            </span>
-                          </li>
-                          <li>
-                            <CheckCircle2 size={14} />
-                            <span>
-                              <strong>Sample preview</strong> via WhatsApp &amp; Email
-                            </span>
-                          </li>
-                          <li>
-                            <CheckCircle2 size={14} />
-                            <span>
-                              <strong>Signed 1-page agreement</strong> · {config.cacNumber}
-                            </span>
-                          </li>
+                          {isAuditTrack ? (
+                            <>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>1-page written NDA</strong> before reviewing private code
+                                </span>
+                              </li>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>Senior Engineer</strong> codebase review &amp; written fix plan
+                                </span>
+                              </li>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>Fixed timeline &amp; cost</strong> · {config.cacNumber}
+                                </span>
+                              </li>
+                            </>
+                          ) : (
+                            <>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>Senior Engineer</strong> reviews your project details
+                                </span>
+                              </li>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>Sample preview</strong> via WhatsApp &amp; Email
+                                </span>
+                              </li>
+                              <li>
+                                <CheckCircle2 size={14} />
+                                <span>
+                                  <strong>Signed 1-page agreement</strong> · {config.cacNumber}
+                                </span>
+                              </li>
+                            </>
+                          )}
                         </ul>
                       </div>
                     </div>
@@ -2565,6 +2633,75 @@ function ProjectCommitmentModalInner({
                             ? 'Hide Direct Bank Transfer'
                             : 'Prefer Direct Bank Transfer or Receipt Upload?'}
                         </button>
+                      </div>
+                    )}
+
+                    {showPostKorapayStrip && !showTransferSheet && (
+                      <div
+                        className="anim-fade-in"
+                        style={{
+                          marginTop: 10,
+                          padding: '10px 12px',
+                          borderRadius: 12,
+                          background: '#f3fbf7',
+                          border: '1px solid #cce7d8',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          fontSize: 12.5,
+                          color: '#064e3b',
+                        }}
+                      >
+                        <span>Prefer bank transfer or have a question?</span>
+                        <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('medium');
+                              setShowTransferSheet(true);
+                              logFunnelTelemetry(
+                                session.id,
+                                'toggled_bank_transfer_sheet',
+                                'payment',
+                                'final_commitment',
+                                { open: true, source: 'post_korapay_strip' }
+                              );
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: 0,
+                              color: '#047857',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              textDecoration: 'underline',
+                              fontSize: 12.5,
+                            }}
+                          >
+                            Bank transfer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              exitViewRef.current = 'need_help';
+                              setExitView('need_help');
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: 0,
+                              color: '#0f172a',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              textDecoration: 'underline',
+                              fontSize: 12.5,
+                            }}
+                          >
+                            Ask a question
+                          </button>
+                        </div>
                       </div>
                     )}
 

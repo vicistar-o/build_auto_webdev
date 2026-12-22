@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Layers, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Layers, ShieldCheck, X } from 'lucide-react';
 import type { ProjectSessionDTO } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
@@ -196,16 +196,25 @@ export function BuildTheatreAndPreview({
   const [wiringDone, setWiringDone] = useState(!animateWiring);
   const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
 
+  const isAuditTrack = session.extractedSpec?.scopingTrack === 'audit_nda';
+
   useScrollDepthTracker(session.id, isBuilding ? '' : 'preview_ready');
 
   useEffect(() => {
     if (isBuilding) return;
-    recordTelemetryEvent(session.id, 'viewed_system_blueprint', 'navigation', 'preview_ready', {
-      projectType: session.projectType,
-      hasBlueprint: Boolean(session.previewBlueprint),
-    });
+    recordTelemetryEvent(
+      session.id,
+      isAuditTrack ? 'viewed_audit_brief' : 'viewed_system_blueprint',
+      'navigation',
+      'preview_ready',
+      {
+        projectType: session.projectType,
+        hasBlueprint: Boolean(session.previewBlueprint),
+        scopingTrack: isAuditTrack ? 'audit_nda' : 'new_build',
+      }
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id, isBuilding]);
+  }, [session.id, isBuilding, isAuditTrack]);
 
   // Keep postMessage bridge active only if viewing legacy raw-HTML preview
   useEffect(() => {
@@ -238,6 +247,172 @@ export function BuildTheatreAndPreview({
 
   if (isBuilding) {
     return <BuildLoadingTheatre key={projectName} projectName={projectName} />;
+  }
+
+  if (isAuditTrack) {
+    const auditSummary =
+      session.extractedSpec.coreSummary ||
+      'Confidential codebase review, bug resolution, and feature upgrade plan under written NDA protection.';
+    const auditItems =
+      session.extractedSpec.keyModules && session.extractedSpec.keyModules.length > 0
+        ? session.extractedSpec.keyModules
+        : [
+            'Written NDA Protection',
+            'Codebase & Bug Audit',
+            'Feature Upgrade Plan',
+            'Fixed Timeline & Quote',
+          ];
+    return (
+      <section className="bpa-stage-shell">
+        <div className="bpa-topbar-wrap">
+          <div className="bpa-topbar-pill">
+            <button
+              type="button"
+              className="bpa-back-btn"
+              onClick={onBackToChat}
+              aria-label="Back"
+            >
+              <ArrowLeft size={15} strokeWidth={2.4} />
+              <span>Back</span>
+            </button>
+
+            <div className="bpa-topbar-center">
+              <img
+                src="/aliax-logo.svg"
+                alt="Aliax"
+                width={20}
+                height={20}
+                className="bpa-topbar-logo"
+              />
+              <span className="bpa-topbar-wordmark">aliax</span>
+            </div>
+
+            <div className="bpa-wiring-pill is-ready">
+              <span className="bpa-wiring-dot" />
+              <span>NDA Brief Ready</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="bpa-canvas-container" style={{ maxWidth: 560, paddingBottom: 112 }}>
+          <div
+            className="brief-card anim-stage-enter"
+            style={{
+              background: '#ffffff',
+              borderRadius: 22,
+              border: '1px solid #d5e6dc',
+              boxShadow: '0 14px 36px rgba(5, 38, 23, 0.08)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                background: '#052617',
+                color: '#ffffff',
+                padding: '18px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                  color: '#6ee7b7',
+                }}
+              >
+                <ShieldCheck size={14} strokeWidth={2.4} />
+                <span>NDA · WRITTEN CONFIDENTIALITY PROTECTED</span>
+              </div>
+              <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.25 }}>
+                Confidential Engineering Audit Brief
+              </h1>
+            </div>
+
+            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.55, color: '#1e293b' }}>
+                {auditSummary}
+              </p>
+
+              <div className="brief-modules-box" style={{ margin: 0 }}>
+                <div className="brief-modules-label">WHAT YOU RECEIVE FIRST</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+                  {[
+                    '1-Page Written Confidentiality / NDA Agreement before reviewing private code or specs',
+                    'Senior Engineer review of your existing system, bugs, or upgrade goals',
+                    'Clear written technical plan, timeline, and fixed cost before any large engineering fee',
+                  ].map((line) => (
+                    <div
+                      key={line}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                        fontSize: 13.5,
+                        lineHeight: 1.45,
+                        color: '#0f172a',
+                      }}
+                    >
+                      <CheckCircle2
+                        size={16}
+                        strokeWidth={2.4}
+                        style={{ color: '#059669', flexShrink: 0, marginTop: 2 }}
+                      />
+                      <span>{line}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="brief-modules-box" style={{ margin: 0 }}>
+                <div className="brief-modules-label">AUDIT FOCUS</div>
+                <div className="brief-modules-grid">
+                  {auditItems.slice(0, 5).map((item) => (
+                    <span key={item} className="brief-module-tag">
+                      <CheckCircle2 size={12} strokeWidth={2.5} />
+                      <span>{item}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bpa-sticky-dock is-ready">
+          <div className="bpa-sticky-inner">
+            <div className="bpa-sticky-meta">
+              <span className="bpa-sticky-meta-dot" />
+              <span>Written NDA &amp; Senior Engineer Code Review</span>
+            </div>
+            <button
+              id="open-commitment-modal-btn"
+              type="button"
+              className="bpa-proceed-cta anim-sheen"
+              onClick={() => {
+                triggerHaptic('heavy');
+                recordTelemetryEvent(
+                  session.id,
+                  'clicked_proceed_to_development',
+                  'funnel',
+                  'preview_ready',
+                  { feature: 'Proceed to Engineering Kickoff', source: 'audit_brief_dock' }
+                );
+                onEnterMainSystem('Proceed to Engineering Kickoff');
+              }}
+            >
+              <span>Proceed to Engineering Kickoff</span>
+              <ArrowRight size={18} strokeWidth={2.4} />
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   }
 
   return (

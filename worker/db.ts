@@ -440,6 +440,12 @@ export function parseExtractedSpec(raw: string): ExtractedSpec {
             }
           : undefined,
       scopingSource: parsed.scopingSource === 'ai' ? 'ai' : undefined,
+      scopingTrack:
+        parsed.scopingTrack === 'audit_nda'
+          ? 'audit_nda'
+          : parsed.scopingTrack === 'new_build'
+          ? 'new_build'
+          : undefined,
     };
   } catch {
     return fallback;

@@ -87,6 +87,7 @@ export interface ExtractedSpec {
   scopingPillars?: ScopingPillars;
   /** 'ai' when live AI saved the pillar labels; offline fallback only trusts labels with this marker */
   scopingSource?: 'ai';
+  scopingTrack?: 'new_build' | 'audit_nda';
 }
 
 export type BlueprintArchetype =

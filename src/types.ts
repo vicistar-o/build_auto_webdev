@@ -1,12 +1,14 @@
 export type ProjectType = 'mobile_app' | 'website' | 'both';
 
 export type WarmupStep = 1 | 2 | 3 | 'typing';
+export type ScopingTrack = 'new_build' | 'audit_nda';
 
 export interface WarmupAnswers {
   step: WarmupStep;
   forWho: string;
   stage: string;
   goal: string;
+  track?: ScopingTrack;
 }
 export type OwnershipMode = 'managed_business_ownership' | 'direct_code_handover';
 export type NotifMethod = 'whatsapp' | 'sms' | 'email';
@@ -85,6 +87,7 @@ export interface ExtractedSpec {
   nigerianOperationalNotes: string[];
   scopingPillars?: ScopingPillars;
   scopingSource?: 'ai';
+  scopingTrack?: ScopingTrack;
 }
 
 export type BlueprintArchetype =

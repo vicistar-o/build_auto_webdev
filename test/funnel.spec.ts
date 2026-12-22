@@ -3463,4 +3463,104 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(capturedUserPrompt).not.toContain('|ctx=');
     expect(capturedUserPrompt.endsWith(`\n${userText}`)).toBe(true);
   });
+
+  it('routes confidential NDA / existing-app rescue onto Track B (audit_nda) with no fake name and $0 wireframe preview skip', async () => {
+    const createRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'both', visitorId: 'vis-audit-nda' }),
+    });
+    expect(createRes.status).toBe(201);
+    const { session } = (await createRes.json()) as { session: { id: string } };
+
+    let fetchCount = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        return mockOpenRouterScopingJson({
+          r: [
+            'We sign a 1-page written confidentiality agreement before reviewing private code or specs.',
+            'Do you have access to the existing source code or admin login, and what needs attention most right now?',
+          ],
+          q: ['I have the source code', 'Live site/app only', 'Need NDA before sharing'],
+          ready: false,
+          ind: 'Existing App Rescue',
+          plt: 'Website, Android & iOS',
+          s: 'Confidential 80%-built social platform needing bug fixes and new features.',
+          m: ['Written NDA Protection', 'Codebase & Bug Audit', 'Feature Upgrade Plan'],
+        });
+      }
+      return mockOpenRouterScopingJson({
+        r: [
+          'Your confidential engineering brief is recorded.',
+          'Review your NDA and audit summary below to begin.',
+        ],
+        q: [],
+        ready: true,
+        ind: 'Existing App Rescue',
+        plt: 'Website, Android & iOS',
+        s: 'Confidential 80%-built social platform with source code access ready for NDA review.',
+        m: ['Written NDA Protection', 'Codebase & Bug Audit', 'Feature Upgrade Plan'],
+      });
+    });
+
+    // Turn 1: confidential existing app (Abraham's exact scenario)
+    const t1Res = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'It is confidential and already built to 80%, fix bugs and add new features',
+        warmupContext: 'A New Idea · Fixing or upgrading an existing one · Existing Project / NDA',
+      }),
+    });
+    expect(t1Res.status).toBe(200);
+    const t1 = (await t1Res.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: { scopingTrack?: string; businessName: string };
+      };
+    };
+    expect(t1.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(t1.session.extractedSpec.businessName).toBe('');
+    expect(t1.session.readinessPercent).toBe(65);
+    expect(t1.session.isReadyForPreview).toBe(false);
+
+    // Turn 2: answers source code access -> 100% ready without ever asking for a fake name
+    const t2Res = await callWorker(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'I have the source code' }),
+    });
+    expect(t2Res.status).toBe(200);
+    const t2 = (await t2Res.json()) as {
+      session: {
+        readinessPercent: number;
+        isReadyForPreview: boolean;
+        extractedSpec: { scopingTrack?: string; businessName: string };
+      };
+    };
+    expect(t2.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(t2.session.extractedSpec.businessName).toBe('');
+    expect(t2.session.readinessPercent).toBe(100);
+    expect(t2.session.isReadyForPreview).toBe(true);
+    expect(fetchCount).toBe(2);
+
+    // Generate preview on Track B skips wireframe OpenRouter call completely ($0 cost!)
+    const prevRes = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prevRes.status).toBe(200);
+    const prevData = (await prevRes.json()) as {
+      session: { hasPreview: boolean; previewBlueprint: unknown; extractedSpec: { scopingTrack?: string } };
+    };
+    expect(prevData.session.hasPreview).toBe(true);
+    expect(prevData.session.previewBlueprint).toBeNull();
+    expect(prevData.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(fetchCount).toBe(2); // Zero extra OpenRouter calls!
+  });
 });

@@ -197,7 +197,22 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
     nigerianOperationalNotes,
     scopingPillars: next.scopingPillars ?? prev.scopingPillars,
     scopingSource: next.scopingSource ?? prev.scopingSource,
+    scopingTrack: next.scopingTrack ?? prev.scopingTrack,
   };
+}
+
+export function detectAuditNdaTrack(
+  warmupContext: string,
+  userMessage: string,
+  prevSpec?: ExtractedSpec
+): boolean {
+  if (prevSpec?.scopingTrack === 'audit_nda') return true;
+  if (/fixing or upgrading an existing one|audit_nda|existing project\s*\/\s*nda/i.test(warmupContext || '')) {
+    return true;
+  }
+  return /\b(confidential|nda|non[- ]disclosure|already\s+(?:built|have\s+an?\s+(?:app|website|code|system))|built\s+to\s+\d+%|fix\s+(?:the\s+)?bugs?|existing\s+(?:app|website|codebase|code|system)|take\s?over)\b/i.test(
+    userMessage || ''
+  );
 }
 
 const OPENING_PRESET_MESSAGES = new Set([
@@ -329,6 +344,7 @@ Voice (strict):
 - NEVER write passive filler ("Take your time", "Whenever you're ready", "No rush", "Let me know when"), hype ("Great idea", "Awesome", "Perfect", "Sure,", "Okay", "Got it", "I understand", "We'll build", "We will build", "sir", "boss"), jargon ("workflow", "architecture", "modules", "stakeholders", "PWA", "fulfillment"), em-dashes, bullets, or prices.
 - NEVER assume they own an existing business — many people are bringing a brand-new idea. Say "this app/website/project" and "your idea", NOT "your business" or "what you sell" (unless they specifically mention a business). Match currency to mkt (₦ NG, £ GB, $ US/INTL, GH₵ GH, KSh KE) silently.
 - If ctx= is present, use it to understand the project faster, but the user's typed words ALWAYS override ctx= if they differ.
+- Nigerian shorthand: recognize VTU (airtime, data, and electricity bill top-up storefront), POS, CBT, and Ajo immediately on Turn 1 without asking "What is this project for?".
 - r: 1-2 short sentences (8-22 words each). Always end with ONE clear question when c.name=false.
 - Price question: if they ask cost first, state calmly in 1 sentence that cost depends on what the project must do (simple showcase vs orders, bookings, or payments), then ask what their idea is for. Keep c.idea=false until they explain.
 
@@ -352,6 +368,16 @@ Spec fields (fill only once c.idea=true):
 Example (school CBT):
 - User describes offline school CBT with WAEC/NECO/UTME papers -> {"r":["Your school will run offline CBT with past WAEC, NECO and UTME papers.","How will students get access: school accounts, scratch PINs, or payment?"],"q":["Scratch PINs","School accounts","Pay online"],"c":{"idea":true,"actions":true,"access":false,"name":false},"n":"","ind":"Education & Offline CBT","plt":"Android, Tablets & Lab PCs","s":"Offline school CBT app with WAEC, NECO, and UTME past papers.","m":["Offline CBT Runner","Past Papers Bank","Score Tracking"]}
 - Next user says "scratch PINs, no online payment" -> {"r":["What name should appear on this mobile app?"],"q":["I don't have a name yet"],"c":{"idea":true,"actions":true,"access":true,"name":false},"n":"","ind":"Education & Offline CBT","plt":"Android, Tablets & Lab PCs","s":"Offline school CBT app using school-issued scratch PINs.","m":["Offline CBT Runner","Past Papers Bank","Scratch PIN Access"]}`;
+
+const AUDIT_SCOPING_SYSTEM = `You are a sharp Principal Engineer at Aliax Services handling an EXISTING codebase takeover, bug-fix/upgrade, or CONFIDENTIAL NDA project.
+Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"ready":false,"ind":"","plt":"","s":"","m":[]}
+
+Rules (strict):
+- Calm, executive, plain English. Never ask for a fake app name, never demand private secrets/IP before NDA, and never repeat yourself.
+- If they mention confidentiality or NDA, reassure them in 1 calm sentence that Aliax signs a 1-page written confidentiality agreement before reviewing private code or specs.
+- Turn 1 (when code access or priority is still unknown): acknowledge their high-level goal and ask ONE sharp question: "Do you have access to the existing source code or admin login, and what needs attention most right now?" with q=["I have the source code","Live site/app only","Need NDA before sharing"] and ready=false.
+- Turn 2 (or Turn 1 if they already stated both what needs fixing/adding AND code access or NDA need): set ready=true, q=[], r=["Your confidential engineering brief is recorded.","Review your NDA and audit summary below to begin."].
+- Fill ind (2-4 words, e.g. "Existing App Rescue"), plt (platforms label), s (1-2 sentence high-level summary preserving confidentiality), m (3-5 concrete audit/engineering items like ["Written NDA Protection","Codebase & Bug Audit","Feature Completion Plan"]).`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -432,6 +458,209 @@ export async function runScopingTurn(params: {
     alreadyReady = false,
     warmupContext = '',
   } = params;
+
+  const isAuditTrack = detectAuditNdaTrack(warmupContext, userMessage, prevSpec);
+  const auditTypeLabel =
+    projectType === 'mobile_app'
+      ? 'mobile app'
+      : projectType === 'website'
+      ? 'website'
+      : 'website and mobile app';
+
+  if (isAuditTrack && !alreadyReady) {
+    const priorUserTurns = history.filter(
+      (m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim())
+    ).length;
+    const hasAccessOrNdaReply =
+      priorUserTurns >= 1 ||
+      /\b(source code|github|repo|admin login|live site|live app|need nda|before sharing|sign.*(?:nda|confidential))\b/i.test(
+        userMessage
+      );
+
+    const buildAuditFallback = (): ScopingTurnResult => {
+      const mentionsNda = /\b(confidential|nda|non[- ]disclosure|secret)\b/i.test(userMessage);
+      const ready = hasAccessOrNdaReply;
+      const replies = ready
+        ? [
+            'Your confidential engineering brief is recorded.',
+            'Review your NDA and audit summary below to begin.',
+          ]
+        : [
+            mentionsNda
+              ? 'We sign a 1-page written confidentiality agreement before reviewing any private code or details.'
+              : `Your existing ${auditTypeLabel} takeover request is noted.`,
+            'Do you have access to the existing source code or admin login, and what needs attention most right now?',
+          ];
+      const summary = prevSpec.coreSummary
+        ? `${prevSpec.coreSummary} ${userMessage.trim()}`.slice(0, 260)
+        : `Confidential review and engineering takeover for an existing ${auditTypeLabel}: ${userMessage.trim()}`.slice(
+            0,
+            260
+          );
+      const auditSpec = mergeSpec(
+        prevSpec,
+        {
+          businessName: '',
+          projectTitle: 'Confidential Engineering Audit',
+          industry: 'Existing System & NDA Audit',
+          platforms:
+            projectType === 'mobile_app'
+              ? 'Android & iOS App'
+              : projectType === 'website'
+              ? 'Web Platform'
+              : 'Website, Android & iOS',
+          coreSummary: summary,
+          keyModules: [
+            'Written NDA Protection',
+            'Codebase & Bug Audit',
+            'Feature Upgrade Plan',
+            'Fixed Timeline & Quote',
+          ],
+          scopingPillars: { idea: true, actions: true, access: ready, name: ready },
+          scopingSource: prevSpec.scopingSource,
+          scopingTrack: 'audit_nda',
+        },
+        projectType
+      );
+      return {
+        reply: replies.join('\n\n'),
+        replies,
+        suggestedReplies: ready
+          ? []
+          : ['I have the source code', 'Live site/app only', 'Need NDA before sharing'],
+        readinessPercent: ready ? 100 : 65,
+        isReadyForPreview: ready,
+        extractedSpec: auditSpec,
+        usedFallback: true,
+        engineSource: 'fallback',
+      };
+    };
+
+    if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
+      return buildAuditFallback();
+    }
+
+    try {
+      const ctxHint = warmupContext.trim()
+        ? `|ctx=${warmupContext.trim().slice(0, 220)}`
+        : '';
+      const auditUserTurn = `track=audit_nda|turn=${priorUserTurns + 1}|type=${auditTypeLabel}${ctxHint}\n${userMessage.trim()}`;
+      const recentHist = history
+        .filter((m) => !OPENING_PRESET_MESSAGES.has(m.content.trim()) && m.content.trim() !== 'Okay')
+        .slice(-6)
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant',
+          content: m.content.slice(0, 240),
+        }));
+      const model = config.scoping_model || 'openai/gpt-oss-20b';
+      const reasoning = resolveReasoningForModel(model, 'low');
+      const raw = await callOpenRouterChat(
+        apiKey,
+        model,
+        reasoning,
+        [
+          { role: 'system', content: AUDIT_SCOPING_SYSTEM },
+          ...recentHist,
+          { role: 'user', content: auditUserTurn },
+        ],
+        1000,
+        true,
+        18000
+      );
+      const parsed = safeJsonParseObject<{
+        r?: string[];
+        q?: string[];
+        ready?: boolean;
+        ind?: string;
+        plt?: string;
+        s?: string;
+        m?: string[];
+      }>(raw);
+      if (!parsed) throw new Error('Invalid audit scoping JSON');
+      const ready = Boolean(parsed.ready) || priorUserTurns >= 1;
+      const aiReplies = Array.isArray(parsed.r)
+        ? parsed.r
+            .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+            .map((x) => x.trim())
+            .slice(0, 2)
+        : [];
+      const finalReplies = ready
+        ? [
+            'Your confidential engineering brief is recorded.',
+            'Review your NDA and audit summary below to begin.',
+          ]
+        : aiReplies.length > 0
+        ? aiReplies
+        : [
+            'We sign a 1-page written confidentiality agreement before reviewing private code or specs.',
+            'Do you have access to the existing source code or admin login, and what needs attention most right now?',
+          ];
+      const finalChips = ready
+        ? []
+        : Array.isArray(parsed.q) && parsed.q.length > 0
+        ? parsed.q
+            .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+            .map((x) => x.trim())
+            .slice(0, 3)
+        : ['I have the source code', 'Live site/app only', 'Need NDA before sharing'];
+      const aiModules = Array.isArray(parsed.m)
+        ? parsed.m
+            .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
+            .map((x) => x.trim())
+            .slice(0, 5)
+        : [];
+      const auditSpec = mergeSpec(
+        prevSpec,
+        {
+          businessName: '',
+          projectTitle: 'Confidential Engineering Audit',
+          industry: (parsed.ind || '').trim() || 'Existing System & NDA Audit',
+          platforms:
+            (parsed.plt || '').trim() ||
+            (projectType === 'mobile_app'
+              ? 'Android & iOS App'
+              : projectType === 'website'
+              ? 'Web Platform'
+              : 'Website, Android & iOS'),
+          coreSummary:
+            (parsed.s || '').trim() ||
+            prevSpec.coreSummary ||
+            `Confidential review and engineering takeover for an existing ${auditTypeLabel}.`,
+          keyModules:
+            aiModules.length > 0
+              ? aiModules
+              : [
+                  'Written NDA Protection',
+                  'Codebase & Bug Audit',
+                  'Feature Upgrade Plan',
+                  'Fixed Timeline & Quote',
+                ],
+          scopingPillars: { idea: true, actions: true, access: ready, name: ready },
+          scopingSource: 'ai',
+          scopingTrack: 'audit_nda',
+        },
+        projectType
+      );
+      return {
+        reply: finalReplies.join('\n\n'),
+        replies: finalReplies,
+        suggestedReplies: finalChips,
+        readinessPercent: ready ? 100 : 65,
+        isReadyForPreview: ready,
+        extractedSpec: auditSpec,
+        usedFallback: false,
+        engineSource: 'openrouter',
+      };
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'runScopingTurn audit_nda fell back deterministically',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return buildAuditFallback();
+    }
+  }
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
     const trustAi = prevSpec.scopingSource === 'ai';

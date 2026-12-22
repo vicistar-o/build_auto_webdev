@@ -33,8 +33,14 @@ const WARMUP_STEP_1_OPTIONS: WarmupOption[] = [
 
 const WARMUP_STEP_2_OPTIONS: WarmupOption[] = [
   { value: 'Yes, starting fresh', sub: 'No site or app yet' },
-  { value: 'Replacing an old one', sub: 'Upgrading what exists' },
+  { value: 'Rebuilding an old one', sub: 'Need a fresh modern version' },
+  {
+    value: 'Fixing or upgrading an existing one',
+    sub: 'Already built — bug fixes, features, or NDA takeover',
+  },
 ];
+
+const AUDIT_STAGE_VALUE = 'Fixing or upgrading an existing one';
 
 const WARMUP_STEP_3_OPTIONS: WarmupOption[] = [
   { value: 'Sell or Take Orders', sub: 'Products, food, delivery' },
@@ -45,10 +51,21 @@ const WARMUP_STEP_3_OPTIONS: WarmupOption[] = [
 
 const WARMUP_TRANSITION_MS = 1900;
 
-function getWarmupTailoredPrompt(goal: string, projectType: ProjectType): {
+function getWarmupTailoredPrompt(
+  goal: string,
+  forWho: string,
+  projectType: ProjectType,
+  isAuditTrack: boolean
+): {
   heading: string;
   placeholder: string;
 } {
+  if (isAuditTrack) {
+    return {
+      heading: 'What needs fixing, finishing, or adding?',
+      placeholder: 'e.g. App is 80% built, need bug fixes and new features...',
+    };
+  }
   if (goal === 'Sell or Take Orders') {
     return {
       heading: 'What are you selling?',
@@ -62,9 +79,17 @@ function getWarmupTailoredPrompt(goal: string, projectType: ProjectType): {
     };
   }
   if (goal === 'Log In, Learn, or Track') {
+    const placeholder =
+      forWho === 'A Business or Service'
+        ? 'e.g. Customer accounts, order tracking, or staff dashboard...'
+        : forWho === 'A New Idea'
+        ? 'e.g. Member logins, live tracking, or community chat...'
+        : forWho === 'A School, Church, or Group'
+        ? 'e.g. Offline WAEC/NECO CBT tests or parent portal...'
+        : 'e.g. Member accounts, tracking dashboard, or private portal...';
     return {
       heading: 'What should people do inside it?',
-      placeholder: 'e.g. Offline WAEC and NECO CBT tests for our school...',
+      placeholder,
     };
   }
   if (goal === 'Something Else') {
@@ -457,7 +482,10 @@ export function ScopingArchitectChat({
       }
       if (!onWarmupChange) return false;
       if (activeWarmup.step === 'typing') {
-        onWarmupChange({ ...activeWarmup, step: 3 });
+        onWarmupChange({
+          ...activeWarmup,
+          step: activeWarmup.track === 'audit_nda' ? 2 : 3,
+        });
         return true;
       }
       if (activeWarmup.step === 3) {
@@ -521,9 +549,18 @@ export function ScopingArchitectChat({
     return Math.max(pillarCount, substantivePairs);
   }, [qaPairs, session.extractedSpec.scopingPillars]);
 
+  const isAuditWarmup =
+    activeWarmup.track === 'audit_nda' || session.extractedSpec.scopingTrack === 'audit_nda';
+
   const tailoredTurnZero = useMemo(
-    () => getWarmupTailoredPrompt(activeWarmup.goal, session.projectType),
-    [activeWarmup.goal, session.projectType]
+    () =>
+      getWarmupTailoredPrompt(
+        activeWarmup.goal,
+        activeWarmup.forWho,
+        session.projectType,
+        isAuditWarmup
+      ),
+    [activeWarmup.goal, activeWarmup.forWho, session.projectType, isAuditWarmup]
   );
 
   const displayedHeadingSource = showAddDetail
@@ -590,11 +627,32 @@ export function ScopingArchitectChat({
       }, WARMUP_TRANSITION_MS);
     } else if (step === 2) {
       recordTelemetryEvent(sid, 'selected_warmup_stage', 'funnel', 'scoping', { value });
-      setWarmupTransition({ title: 'Checking project structure...', echo: value });
+      const isAuditPick = value === AUDIT_STAGE_VALUE;
+      setWarmupTransition({
+        title: isAuditPick
+          ? 'Preparing confidential NDA review...'
+          : 'Checking project structure...',
+        echo: value,
+      });
       warmupTimerRef.current = window.setTimeout(() => {
         warmupTimerRef.current = null;
         setWarmupTransition(null);
-        onWarmupChange({ ...activeWarmup, stage: value, step: 3 });
+        if (isAuditPick) {
+          onWarmupChange({
+            ...activeWarmup,
+            stage: value,
+            goal: 'Existing Project / NDA',
+            track: 'audit_nda',
+            step: 'typing',
+          });
+        } else {
+          onWarmupChange({
+            ...activeWarmup,
+            stage: value,
+            track: 'new_build',
+            step: 3,
+          });
+        }
       }, WARMUP_TRANSITION_MS);
     } else {
       recordTelemetryEvent(sid, 'selected_warmup_goal', 'funnel', 'scoping', { value });
@@ -911,7 +969,9 @@ export function ScopingArchitectChat({
 
                 {keyModules.length > 0 && (
                   <div className="brief-modules-box brief-stagger-2">
-                    <div className="brief-modules-label">PLANNED MODULES</div>
+                    <div className="brief-modules-label">
+                      {isAuditWarmup ? 'AUDIT & TAKEOVER SCOPE' : 'PLANNED MODULES'}
+                    </div>
                     <div className="brief-modules-grid">
                       {keyModules.slice(0, 6).map((mod) => (
                         <span key={mod} className="brief-module-tag">
@@ -935,7 +995,15 @@ export function ScopingArchitectChat({
                     onGeneratePreview();
                   }}
                 >
-                  <span>{session.hasPreview ? 'Return to Blueprint' : 'Open System Blueprint'}</span>
+                  <span>
+                    {isAuditWarmup
+                      ? session.hasPreview
+                        ? 'Return to Audit Brief'
+                        : 'Open Confidential Audit Brief'
+                      : session.hasPreview
+                      ? 'Return to Blueprint'
+                      : 'Open System Blueprint'}
+                  </span>
                   <ArrowRight size={18} strokeWidth={2.4} />
                 </button>
 
@@ -976,7 +1044,9 @@ export function ScopingArchitectChat({
                   {isTurnZero && (
                     <>
                       <p className="brief-question-helper brief-stagger-1">
-                        {activeWarmup.goal
+                        {isAuditWarmup
+                          ? 'High-level details are fine \u2014 we sign a written confidentiality agreement before reviewing private code or specs.'
+                          : activeWarmup.goal
                           ? 'Plain words are fine \u2014 we\u2019ll build your preview from this.'
                           : session.projectType === 'website'
                           ? 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018a site where students find roommates\u2019.'
@@ -985,7 +1055,11 @@ export function ScopingArchitectChat({
                           : 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018an app where students find roommates\u2019.'}
                       </p>
                       <p className="brief-expectation-line brief-stagger-1">
-                        {activeWarmup.goal ? 'Almost there' : '3 quick questions'} &middot; Free live preview
+                        {isAuditWarmup
+                          ? 'NDA protected \u00b7 Confidential review'
+                          : activeWarmup.goal
+                          ? 'Almost there \u00b7 Free live preview'
+                          : '3 quick questions \u00b7 Free live preview'}
                       </p>
                     </>
                   )}
