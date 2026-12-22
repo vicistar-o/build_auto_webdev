@@ -85,6 +85,7 @@ export const ACTION_LABELS: Record<string, string> = {
   selected_warmup_stage: 'Warm-Up 2: Project Stage',
   selected_warmup_goal: 'Warm-Up 3: Main Goal',
   viewed_scoping_typing_box: 'Opened Scoping Typing Box',
+  toggled_nda_first: 'Toggled Confidentiality Agreement (NDA)',
   viewed_audit_brief: 'Viewed Confidential Audit Brief',
   closed_korapay_via_back: 'Closed Korapay via Back Button',
   korapay_sdk_error: 'Korapay SDK Load/Init Error',

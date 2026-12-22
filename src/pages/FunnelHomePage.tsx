@@ -928,7 +928,14 @@ export function FunnelHomePage() {
       const curWarmup = warmupRef.current;
       const warmupContext =
         session.turnCount === 0
-          ? [curWarmup.forWho, curWarmup.stage, curWarmup.goal].filter(Boolean).join(' · ')
+          ? [
+              curWarmup.forWho,
+              curWarmup.stage,
+              curWarmup.goal,
+              curWarmup.ndaFirst ? 'Confidential NDA First (audit_nda)' : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
           : '';
       let res;
       try {

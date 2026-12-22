@@ -16,6 +16,7 @@ const CRITICAL_EVENTS = new Set([
   'selected_warmup_stage',
   'selected_warmup_goal',
   'viewed_scoping_typing_box',
+  'toggled_nda_first',
   'viewed_audit_brief',
   'closed_korapay_via_back',
   'korapay_sdk_error',

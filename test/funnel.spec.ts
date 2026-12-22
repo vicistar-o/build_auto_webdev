@@ -3562,5 +3562,28 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(prevData.session.previewBlueprint).toBeNull();
     expect(prevData.session.extractedSpec.scopingTrack).toBe('audit_nda');
     expect(fetchCount).toBe(2); // Zero extra OpenRouter calls!
+
+    // Optional Track A NDA-first toggle routes a fresh-idea Turn 1 cleanly onto Track B too
+    const freshNdaRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-fresh-nda-toggle' }),
+    });
+    const { session: freshNda } = (await freshNdaRes.json()) as { session: { id: string } };
+    const freshTurn = await callWorker(`/api/sessions/${freshNda.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'Fintech savings platform',
+        warmupContext:
+          'A New Idea · Yes, starting fresh · Something Else · Confidential NDA First (audit_nda)',
+      }),
+    });
+    expect(freshTurn.status).toBe(200);
+    const freshData = (await freshTurn.json()) as {
+      session: { extractedSpec: { scopingTrack?: string; businessName: string } };
+    };
+    expect(freshData.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(freshData.session.extractedSpec.businessName).toBe('');
   });
 });

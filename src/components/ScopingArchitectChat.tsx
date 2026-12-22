@@ -551,6 +551,22 @@ export function ScopingArchitectChat({
 
   const isAuditWarmup =
     activeWarmup.track === 'audit_nda' || session.extractedSpec.scopingTrack === 'audit_nda';
+  const ndaFirst = Boolean(activeWarmup.ndaFirst);
+  const showNdaToggle =
+    isTurnZero &&
+    !isInWarmupFlow &&
+    !showAddDetail &&
+    !isAuditWarmup &&
+    Boolean(onWarmupChange);
+
+  const handleToggleNdaFirst = () => {
+    if (!onWarmupChange || sending) return;
+    triggerHaptic('light');
+    const next = !ndaFirst;
+    const sid = session.id && !session.id.startsWith('pending_') ? session.id : null;
+    recordTelemetryEvent(sid, 'toggled_nda_first', 'funnel', 'scoping', { enabled: next });
+    onWarmupChange({ ...activeWarmup, ndaFirst: next });
+  };
 
   const tailoredTurnZero = useMemo(
     () =>
@@ -1116,6 +1132,31 @@ export function ScopingArchitectChat({
                 {/* Studio Composer + Submit (primary for open questions/name, expandable for choice questions) */}
                 {showComposerSection && (
                   <>
+                    {showNdaToggle && ndaFirst && (
+                      <div
+                        className="anim-fade-in"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          padding: '9px 12px',
+                          borderRadius: 12,
+                          background: '#ecfdf5',
+                          border: '1px solid #a7f3d0',
+                          color: '#065f46',
+                          fontSize: 12.5,
+                          lineHeight: 1.4,
+                          marginBottom: 10,
+                        }}
+                      >
+                        <Lock size={14} strokeWidth={2.4} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span>
+                          Confidentiality mode on &mdash; share just the general category for now;
+                          private details wait for your written agreement.
+                        </span>
+                      </div>
+                    )}
+
                     <div className={`brief-composer-frame brief-stagger-2 ${hasInput ? 'has-value' : ''}`}>
                       <div className="brief-composer-header">
                         <span className="brief-composer-label">
@@ -1169,6 +1210,8 @@ export function ScopingArchitectChat({
                           placeholder={
                             showAddDetail && session.hasPreview
                               ? 'e.g. Change color to green, remove red, or add a new feature...'
+                              : showNdaToggle && ndaFirst
+                              ? 'e.g. Social media app, fintech platform, or logistics tool...'
                               : isTurnZero && activeWarmup.goal
                               ? tailoredTurnZero.placeholder
                               : getContextualPlaceholder(
@@ -1190,6 +1233,70 @@ export function ScopingArchitectChat({
                         />
                       )}
                     </div>
+
+                    {showNdaToggle && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={ndaFirst}
+                        disabled={sending}
+                        onClick={handleToggleNdaFirst}
+                        className="brief-stagger-2"
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 11,
+                          padding: '10px 12px',
+                          marginTop: 10,
+                          borderRadius: 13,
+                          border: ndaFirst ? '1.5px solid #059669' : '1px solid #d5e2dc',
+                          background: ndaFirst ? '#f0fdf7' : '#f8fbf9',
+                          textAlign: 'left',
+                          cursor: sending ? 'not-allowed' : 'pointer',
+                          transition: 'border-color 140ms ease, background 140ms ease',
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 19,
+                            height: 19,
+                            borderRadius: 6,
+                            border: ndaFirst ? '1.5px solid #059669' : '1.5px solid #94a3b8',
+                            background: ndaFirst ? '#059669' : '#ffffff',
+                            color: '#ffffff',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {ndaFirst && <Check size={13} strokeWidth={3} />}
+                        </span>
+                        <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 700,
+                              color: ndaFirst ? '#064e3b' : '#0f172a',
+                              lineHeight: 1.25,
+                            }}
+                          >
+                            Need a confidentiality agreement first?
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              color: ndaFirst ? '#047857' : '#64748b',
+                              lineHeight: 1.25,
+                            }}
+                          >
+                            Written NDA before sharing private details
+                          </span>
+                        </span>
+                      </button>
+                    )}
 
                     <div className="brief-actions-col brief-stagger-3">
                       <button

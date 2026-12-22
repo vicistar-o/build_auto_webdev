@@ -9,6 +9,7 @@ export interface WarmupAnswers {
   stage: string;
   goal: string;
   track?: ScopingTrack;
+  ndaFirst?: boolean;
 }
 export type OwnershipMode = 'managed_business_ownership' | 'direct_code_handover';
 export type NotifMethod = 'whatsapp' | 'sms' | 'email';
