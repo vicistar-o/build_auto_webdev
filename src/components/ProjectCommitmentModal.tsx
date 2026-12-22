@@ -357,8 +357,7 @@ function ProjectCommitmentModalInner({
   const [inquiryError, setInquiryError] = useState('');
 
   const isAuditTrack = session.extractedSpec?.scopingTrack === 'audit_nda';
-  const scopingTrack = isAuditTrack ? 'audit_nda' : 'new_build';
-  const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl, scopingTrack);
+  const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl);
   const audioUrl = pickBestPlayableAudioUrl(audioSources);
 
   useEffect(() => {
@@ -375,7 +374,7 @@ function ProjectCommitmentModalInner({
   }, [session.id, safeInitialStep, triggeredFeature, visitorCountry, pricing.currency]);
 
   useEffect(() => {
-    preloadGeoAudio(session.visitorCountry, config.audioUrl, scopingTrack);
+    preloadGeoAudio(session.visitorCountry, config.audioUrl);
     if (open && audioRef.current) {
       try {
         audioRef.current.load();
@@ -383,7 +382,7 @@ function ProjectCommitmentModalInner({
         // Ignore WebView preload blocks
       }
     }
-  }, [open, session.visitorCountry, config.audioUrl, scopingTrack, audioSources.primary, audioSources.fallback]);
+  }, [open, session.visitorCountry, config.audioUrl, audioSources.primary, audioSources.fallback]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -1456,12 +1455,6 @@ function ProjectCommitmentModalInner({
               const current = audioRef.current.currentSrc || audioRef.current.src || '';
               if (!current.endsWith(audioSources.fallback)) {
                 audioRef.current.src = audioSources.fallback;
-                audioRef.current.load();
-              } else if (
-                audioSources.secondaryFallback &&
-                !current.endsWith(audioSources.secondaryFallback)
-              ) {
-                audioRef.current.src = audioSources.secondaryFallback;
                 audioRef.current.load();
               }
             } catch {

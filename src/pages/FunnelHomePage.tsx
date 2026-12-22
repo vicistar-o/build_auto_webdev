@@ -570,12 +570,8 @@ export function FunnelHomePage() {
     if (!session?.visitorCountry && stage !== 'preview_ready' && stage !== 'building_preview') {
       return;
     }
-    preloadGeoAudio(
-      session?.visitorCountry,
-      config.audioUrl,
-      session?.extractedSpec?.scopingTrack === 'audit_nda' ? 'audit_nda' : 'new_build'
-    );
-  }, [session?.visitorCountry, session?.extractedSpec?.scopingTrack, config.audioUrl, stage]);
+    preloadGeoAudio(session?.visitorCountry, config.audioUrl);
+  }, [session?.visitorCountry, config.audioUrl, stage]);
 
   useEffect(() => {
     let active = true;

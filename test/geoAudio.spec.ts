@@ -55,20 +55,4 @@ describe('resolveGeoAudioSources', () => {
       variant: 'custom',
     });
   });
-
-  it('returns Track B audit_nda audio sources with graceful standard secondaryFallback', () => {
-    expect(resolveGeoAudioSources('NG', '/audio/final-cta-ng.mp3', 'audit_nda')).toEqual({
-      primary: '/audio/final-cta-audit-ng.webm',
-      fallback: '/audio/final-cta-audit-ng.mp3',
-      secondaryFallback: '/audio/final-cta-ng.mp3',
-      variant: 'ng',
-    });
-
-    expect(resolveGeoAudioSources('GB', '/audio/final-cta-ng.mp3', 'audit_nda')).toEqual({
-      primary: '/audio/final-cta-audit-global.webm',
-      fallback: '/audio/final-cta-audit-global.mp3',
-      secondaryFallback: '/audio/final-cta-global.mp3',
-      variant: 'global',
-    });
-  });
 });
