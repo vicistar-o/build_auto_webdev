@@ -139,6 +139,9 @@ export function savePaidProject(session: ProjectSessionDTO): SavedPaidProject[] 
     budgetRange: session.budgetRange,
     launchTimeline: session.launchTimeline,
     stage1Published: session.stage1Published,
+    scopingTrack:
+      session.extractedSpec?.scopingTrack ||
+      (session.previewHtml?.includes('ALIAX_AUDIT_BRIEF') ? 'audit_nda' : 'new_build'),
     paidAt: session.paidAt,
     updatedAt: session.updatedAt,
   };

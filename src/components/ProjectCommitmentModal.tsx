@@ -274,16 +274,27 @@ function ProjectCommitmentModalInner({
   const defaultDialCode = getDefaultDialCode(visitorCountry);
   const pricing = getLocalizedStage4Pricing(visitorCountry, config.commitmentFee || 5000);
 
+  const isAuditTrack =
+    session.extractedSpec?.scopingTrack === 'audit_nda' ||
+    Boolean(session.previewHtml?.includes('ALIAX_AUDIT_BRIEF'));
+  const rawInitialTitle =
+    session.projectTitle ||
+    session.extractedSpec.businessName ||
+    session.extractedSpec.projectTitle ||
+    '';
+  const cleanedInitialTitle =
+    isAuditTrack &&
+    /^(?:custom (?:mobile app|business website|website)|website & mobile app platform|confidential engineering audit)$/i.test(
+      rawInitialTitle.trim()
+    )
+      ? ''
+      : rawInitialTitle;
+
   // Beat 1-5 User Inputs
   const [ownershipMode, setOwnershipMode] = useState<OwnershipMode | null>(
     session.ownershipMode || null
   );
-  const [projectTitle, setProjectTitle] = useState(
-    session.projectTitle ||
-      session.extractedSpec.businessName ||
-      session.extractedSpec.projectTitle ||
-      ''
-  );
+  const [projectTitle, setProjectTitle] = useState(cleanedInitialTitle);
   const [ownerName, setOwnerName] = useState(session.ownerName || '');
   const [verificationStage, setVerificationStage] = useState(1);
 
@@ -302,7 +313,7 @@ function ProjectCommitmentModalInner({
 
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
-  const [audioDuration, setAudioDuration] = useState(28);
+  const [audioDuration, setAudioDuration] = useState(65);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [audioQualified, setAudioQualified] = useState(Boolean(session.audioQualified));
   const [audioHighlight, setAudioHighlight] = useState(false);
@@ -356,7 +367,6 @@ function ProjectCommitmentModalInner({
   const [inquiryId, setInquiryId] = useState<string | null>(null);
   const [inquiryError, setInquiryError] = useState('');
 
-  const isAuditTrack = session.extractedSpec?.scopingTrack === 'audit_nda';
   const audioSources = resolveGeoAudioSources(session.visitorCountry, config.audioUrl);
   const audioUrl = pickBestPlayableAudioUrl(audioSources);
 
@@ -1573,7 +1583,9 @@ function ProjectCommitmentModalInner({
                     className="stage4-quiet-link"
                     onClick={handleForceClose}
                   >
-                    Leave setup &amp; return to preview
+                    {isAuditTrack
+                      ? 'Leave setup & return to project file'
+                      : 'Leave setup & return to preview'}
                   </button>
                 </div>
               </div>
@@ -1585,7 +1597,9 @@ function ProjectCommitmentModalInner({
                 <span className="step-pill">Senior Expert Desk</span>
                 <h2 className="modal-h1">Message our Senior Expert</h2>
                 <p className="modal-sub">
-                  Ask anything about your project, timeline, or sample preview. {config.leadEngineerName} will reply directly on WhatsApp.
+                  {isAuditTrack
+                    ? `Ask anything about confidentiality, timeline, or technical review. ${config.leadEngineerName} will reply directly on WhatsApp.`
+                    : `Ask anything about your project, timeline, or sample preview. ${config.leadEngineerName} will reply directly on WhatsApp.`}
                 </p>
                 <form onSubmit={handleSubmitInquiry}>
                   <div className="field-group">
@@ -1619,7 +1633,11 @@ function ProjectCommitmentModalInner({
                       className="stage4-textarea"
                       value={inquiryQuestion}
                       onChange={(e) => setInquiryQuestion(e.target.value)}
-                      placeholder="Type your question clearly here..."
+                      placeholder={
+                        isAuditTrack
+                          ? 'Ask anything about confidentiality, timeline, or technical review...'
+                          : 'Type your question clearly here...'
+                      }
                     />
                   </div>
                   {inquiryError && <p className="stage4-error-text">{inquiryError}</p>}
@@ -1691,7 +1709,9 @@ function ProjectCommitmentModalInner({
                     >
                       <Lock size={13} />
                       <span>
-                        {triggeredFeature.toLowerCase() === 'proceed to development'
+                        {isAuditTrack
+                          ? 'Confidential Technical Review · Written NDA First'
+                          : triggeredFeature.toLowerCase().startsWith('proceed to')
                           ? `Project File · ${projectTitle || session.referenceCode}`
                           : `Project setup: ${triggeredFeature}`}
                       </span>
@@ -1706,7 +1726,9 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'ownership_setup' && (
                   <div>
                     <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
-                      How should we build and run this for you?
+                      {isAuditTrack
+                        ? 'How should we handle this project?'
+                        : 'How should we build and run this for you?'}
                     </h1>
 
                     <div className="choice-stack">
@@ -1732,9 +1754,15 @@ function ProjectCommitmentModalInner({
                             <Building2 size={20} />
                           </div>
                           <div className="choice-text">
-                            <strong className="choice-title">Build &amp; Manage Everything for Me</strong>
+                            <strong className="choice-title">
+                              {isAuditTrack
+                                ? 'Handle & Manage Everything for Me'
+                                : 'Build & Manage Everything for Me'}
+                            </strong>
                             <span className="choice-desc">
-                              It belongs to me, while Aliax keeps it online, working, and updated for me.
+                              {isAuditTrack
+                                ? 'Aliax completes the engineering work and keeps it online, secure, and updated for me.'
+                                : 'It belongs to me, while Aliax keeps it online, working, and updated for me.'}
                             </span>
                           </div>
                         </div>
@@ -1762,9 +1790,15 @@ function ProjectCommitmentModalInner({
                             <Lock size={20} />
                           </div>
                           <div className="choice-text">
-                            <strong className="choice-title">Send Me the Files to Run Myself</strong>
+                            <strong className="choice-title">
+                              {isAuditTrack
+                                ? 'Complete & Hand Over Code to Me'
+                                : 'Send Me the Files to Run Myself'}
+                            </strong>
                             <span className="choice-desc">
-                              Hand over all the code and files to me or my developer to run.
+                              {isAuditTrack
+                                ? 'Aliax completes the work and hands over all code and files to me or my developer.'
+                                : 'Hand over all the code and files to me or my developer to run.'}
                             </span>
                           </div>
                         </div>
@@ -1777,7 +1811,9 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'workspace_entry' && (
                   <div>
                     <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
-                      Who should this project file be registered under?
+                      {isAuditTrack
+                        ? 'Who should this confidential file be registered under?'
+                        : 'Who should this project file be registered under?'}
                     </h1>
 
                     <div
@@ -1795,7 +1831,7 @@ function ProjectCommitmentModalInner({
                         className="modal-input"
                         placeholder={
                           isAuditTrack
-                            ? 'e.g. Project Atlas (or your app name)'
+                            ? 'e.g. Project Alpha or your app/site name'
                             : 'e.g. Wrightsville Schools Portal'
                         }
                         value={projectTitle}
@@ -1866,7 +1902,11 @@ function ProjectCommitmentModalInner({
                         ) : (
                           <Loader2 size={16} className="anim-spin" />
                         )}
-                        <span>Binding blueprint modules ({projectTitle})</span>
+                        <span>
+                          {isAuditTrack
+                            ? 'Preparing written confidentiality record (NDA)'
+                            : `Binding blueprint modules (${projectTitle})`}
+                        </span>
                       </div>
                       <div
                         className={`scan-stage-row ${verificationStage >= 3 ? 'active' : 'pending'}`}
@@ -1922,7 +1962,11 @@ function ProjectCommitmentModalInner({
                           <span className="trophy-row-label">Setup Type</span>
                           <span className="trophy-row-value">
                             {ownershipMode === 'direct_code_handover'
-                              ? 'Send Me the Files to Run Myself'
+                              ? isAuditTrack
+                                ? 'Complete & Hand Over Code to Me'
+                                : 'Send Me the Files to Run Myself'
+                              : isAuditTrack
+                              ? 'Handle & Manage Everything for Me'
                               : 'Build & Manage Everything for Me'}
                           </span>
                         </div>
@@ -1960,7 +2004,9 @@ function ProjectCommitmentModalInner({
                           advanceToStep('notif_select');
                         }}
                       >
-                        <span>Confirm Ownership Details</span>
+                        <span>
+                          {isAuditTrack ? 'Confirm File Details' : 'Confirm Ownership Details'}
+                        </span>
                         <ArrowRight size={17} />
                       </button>
                       <button
@@ -1990,7 +2036,9 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'notif_select' && (
                   <div>
                     <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
-                      Where should your Senior Engineer send your sample preview link?
+                      {isAuditTrack
+                        ? 'Where should we send your written confidentiality agreement & updates?'
+                        : 'Where should your Senior Engineer send your sample preview link?'}
                     </h1>
 
                     <div className="choice-stack">
@@ -2013,7 +2061,9 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">WhatsApp</strong>
                             <span className="choice-desc">
-                              Direct sample preview link and quick updates from your Senior Engineer.
+                              {isAuditTrack
+                                ? 'Written confidentiality agreement (NDA) and direct contact from your Senior Engineer.'
+                                : 'Direct sample preview link and quick updates from your Senior Engineer.'}
                             </span>
                           </div>
                         </div>
@@ -2035,7 +2085,9 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">SMS Text</strong>
                             <span className="choice-desc">
-                              Standard text alert when your working link is ready.
+                              {isAuditTrack
+                                ? 'Quick text alert when your Senior Engineer is ready to review.'
+                                : 'Standard text alert when your working link is ready.'}
                             </span>
                           </div>
                         </div>
@@ -2057,7 +2109,9 @@ function ProjectCommitmentModalInner({
                           <div className="choice-text">
                             <strong className="choice-title">Email Address</strong>
                             <span className="choice-desc">
-                              Official build link and written agreement sent to your inbox.
+                              {isAuditTrack
+                                ? 'Written confidentiality agreement (NDA) and technical plan sent to your inbox.'
+                                : 'Official build link and written agreement sent to your inbox.'}
                             </span>
                           </div>
                         </div>
@@ -2234,11 +2288,16 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'launch_timeline' && (
                   <div>
                     <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
-                      When would you like to launch this?
+                      {isAuditTrack
+                        ? 'How soon do you want engineering work to start?'
+                        : 'When would you like to launch this?'}
                     </h1>
 
                     <div className="choice-stack">
-                      {LAUNCH_TIMELINE_OPTIONS.map((option, idx) => (
+                      {(isAuditTrack
+                        ? (['As soon as possible', 'Within 1 to 2 months', 'No fixed rush'] as const)
+                        : LAUNCH_TIMELINE_OPTIONS
+                      ).map((option, idx) => (
                         <button
                           key={option}
                           id={`timeline-option-${idx}`}
@@ -2270,14 +2329,20 @@ function ProjectCommitmentModalInner({
                 {currentStep === 'budget_select' && (
                   <div>
                     <h1 className={`modal-h1 ${isForward ? 'stage4-reveal-question' : ''}`}>
-                      What budget do you have in mind for this project?
+                      {isAuditTrack
+                        ? 'What is your estimated budget for this work?'
+                        : 'What budget do you have in mind for this project?'}
                     </h1>
                     <p
                       className={`stage4-expert-sub ${isForward ? 'stage4-reveal-item' : ''}`}
                       style={isForward ? ({ '--stagger-idx': 0 } as CSSProperties) : undefined}
                     >
                       <ShieldCheck size={15} />
-                      <span>A Senior Expert will review this.</span>
+                      <span>
+                        {isAuditTrack
+                          ? 'A Senior Engineer will review this — fixed cost confirmed after technical review.'
+                          : 'A Senior Expert will review this.'}
+                      </span>
                     </p>
 
                     <div className="choice-stack">
@@ -2390,9 +2455,9 @@ function ProjectCommitmentModalInner({
                               type="range"
                               className="audio-range"
                               min={0}
-                              max={audioDuration || 28}
+                              max={audioDuration || 65}
                               step={0.1}
-                              value={Math.min(audioCurrentTime, audioDuration || 28)}
+                              value={Math.min(audioCurrentTime, audioDuration || 65)}
                               onClick={(e) => e.stopPropagation()}
                               onPointerDown={(e) => {
                                 e.stopPropagation();
@@ -2487,7 +2552,7 @@ function ProjectCommitmentModalInner({
                         </div>
                         {launchTimeline && (
                           <div className="receipt-row">
-                            <span>Launch Timeline</span>
+                            <span>{isAuditTrack ? 'Start Timeline' : 'Launch Timeline'}</span>
                             <strong>{launchTimeline}</strong>
                           </div>
                         )}
@@ -2506,19 +2571,19 @@ function ProjectCommitmentModalInner({
                               <li>
                                 <CheckCircle2 size={14} />
                                 <span>
-                                  <strong>1-page written NDA</strong> before reviewing private code
+                                  <strong>Written confidentiality agreement (NDA)</strong> sent before private details
                                 </span>
                               </li>
                               <li>
                                 <CheckCircle2 size={14} />
                                 <span>
-                                  <strong>Senior Engineer</strong> codebase review &amp; written fix plan
+                                  <strong>Direct Senior Engineer</strong> technical review &amp; written plan
                                 </span>
                               </li>
                               <li>
                                 <CheckCircle2 size={14} />
                                 <span>
-                                  <strong>Fixed timeline &amp; cost</strong> · {config.cacNumber}
+                                  <strong>Fixed timeline &amp; cost</strong> before full work · {config.cacNumber}
                                 </span>
                               </li>
                             </>

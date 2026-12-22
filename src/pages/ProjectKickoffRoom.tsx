@@ -22,6 +22,7 @@ import { trackMetaPurchase } from '../lib/metaPixel';
 import {
   buildPaidWhatsAppUrl,
   generateReceiptPng,
+  isAuditNdaSession,
   triggerReceiptDownload,
 } from '../lib/receiptCard';
 import { InteractivePreviewCanvas } from '../components/InteractivePreviewCanvas';
@@ -253,6 +254,13 @@ export function ProjectKickoffRoom() {
     session.paymentAmount > 0 ? session.paymentAmount : session.amountNgn || config.commitmentFee;
   const formattedFee = formatMoney(displayAmount, displayCurrency);
   const projectTitle = session.projectTitle || session.extractedSpec.businessName || 'Your System';
+  const isAuditTrack = isAuditNdaSession(session);
+  const channelLabel =
+    session.notifMethod === 'email'
+      ? 'Email'
+      : session.notifMethod === 'sms'
+      ? 'SMS'
+      : 'WhatsApp';
   const waUrl = buildPaidWhatsAppUrl(session, config);
 
   function markReceiptRevealed(sessionId: string) {
@@ -447,6 +455,8 @@ export function ProjectKickoffRoom() {
                 <span>
                   {isProofUploaded
                     ? 'PENDING VERIFICATION · TRANSFER UNDER REVIEW'
+                    : isAuditTrack
+                    ? 'PAYMENT PENDING · ROOM LOCKED'
                     : 'PAYMENT PENDING · KICKOFF LOCKED'}
                 </span>
               </span>
@@ -472,7 +482,11 @@ export function ProjectKickoffRoom() {
               </h1>
               <p style={{ margin: 0, fontSize: 14, color: '#475569', lineHeight: 1.6 }}>
                 {isProofUploaded
-                  ? 'Our team is matching your transfer proof against our bank alert. Verification typically takes 30 minutes to 1 hour. Once confirmed, your Official Payment Receipt and Senior Engineer Kickoff Room will unlock here automatically.'
+                  ? isAuditTrack
+                    ? 'Our team is matching your transfer proof against our bank alert. Verification typically takes 30 minutes to 1 hour. Once confirmed, your Official Payment Receipt and Confidential Project Room will unlock here automatically.'
+                    : 'Our team is matching your transfer proof against our bank alert. Verification typically takes 30 minutes to 1 hour. Once confirmed, your Official Payment Receipt and Senior Engineer Kickoff Room will unlock here automatically.'
+                  : isAuditTrack
+                  ? 'Complete your setup deposit to unlock your Official Payment Receipt and Confidential Project Room.'
                   : 'Complete your setup deposit to unlock your Official Payment Receipt and Senior Engineer Kickoff Room.'}
               </p>
 
@@ -480,7 +494,7 @@ export function ProjectKickoffRoom() {
                 <div className="kickoff-pending-checklist" aria-label="Verification progress">
                   <div className="kickoff-pending-step">
                     <CheckCircle2 size={16} color="#059669" style={{ flexShrink: 0 }} />
-                    <span>Project brief &amp; scope saved</span>
+                    <span>{isAuditTrack ? 'Confidential project details saved' : 'Project brief & scope saved'}</span>
                   </div>
                   <div className="kickoff-pending-step">
                     <CheckCircle2 size={16} color="#059669" style={{ flexShrink: 0 }} />
@@ -581,7 +595,9 @@ export function ProjectKickoffRoom() {
               )}
               {session.launchTimeline && (
                 <div>
-                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Launch Timeline</span>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>
+                    {isAuditTrack ? 'Start Timeline' : 'Launch Timeline'}
+                  </span>
                   <strong style={{ color: '#052617' }}>{session.launchTimeline}</strong>
                 </div>
               )}
@@ -787,7 +803,9 @@ export function ProjectKickoffRoom() {
                 letterSpacing: '-0.02em',
               }}
             >
-              {projectTitle} · Engineering Kickoff Room
+              {isAuditTrack
+                ? `${projectTitle} · Confidential Project Room`
+                : `${projectTitle} · Engineering Kickoff Room`}
             </h1>
             <p style={{ margin: 0, fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
               100% of your <strong>{formattedFee}</strong> setup deposit is credited toward your main project fee.
@@ -952,7 +970,9 @@ export function ProjectKickoffRoom() {
               )}
               {session.launchTimeline && (
                 <div>
-                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>Launch Timeline</span>
+                  <span style={{ color: '#64748b', display: 'block', fontWeight: 600 }}>
+                    {isAuditTrack ? 'Start Timeline' : 'Launch Timeline'}
+                  </span>
                   <strong style={{ color: '#052617' }}>{session.launchTimeline}</strong>
                 </div>
               )}
@@ -1027,11 +1047,23 @@ export function ProjectKickoffRoom() {
             <strong style={{ color: '#052617', display: 'block', marginBottom: 2 }}>
               What happens in the next 24 hours:
             </strong>
-            Your Senior Engineer already has your complete requirements and interactive blueprint below, so you do not need to type any specification yourself. Your clickable sample preview link will be sent directly to{' '}
-            <strong className="mono" style={{ color: '#052617' }}>
-              {session.notifDisplay || session.notifContact}
-            </strong>
-            .
+            {isAuditTrack ? (
+              <>
+                Your Senior Engineer will send your written confidentiality agreement (NDA) and reach out directly via {channelLabel} (
+                <strong className="mono" style={{ color: '#052617' }}>
+                  {session.notifDisplay || session.notifContact}
+                </strong>
+                ) to review your project details and prepare your written technical plan &amp; fixed cost.
+              </>
+            ) : (
+              <>
+                Your Senior Engineer already has your complete requirements and interactive blueprint below, so you do not need to type any specification yourself. Your clickable sample preview link will be sent directly to{' '}
+                <strong className="mono" style={{ color: '#052617' }}>
+                  {session.notifDisplay || session.notifContact}
+                </strong>
+                .
+              </>
+            )}
           </div>
         </div>
 
@@ -1048,27 +1080,31 @@ export function ProjectKickoffRoom() {
             }}
           >
             <FileCheck2 size={14} style={{ marginRight: 6, verticalAlign: 'middle' }} />
-            Auto-Generated System Scope
+            {isAuditTrack ? 'Confidential Project Scope' : 'Auto-Generated System Scope'}
           </button>
-          <button
-            id="kickoff-tab-preview"
-            type="button"
-            className={`tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('preview');
-              recordTelemetryEvent(session.id, 'switched_kickoff_tab', 'engagement', 'kickoff_room', {
-                tab: 'preview',
-              });
-            }}
-          >
-            Interactive Blueprint
-          </button>
+          {!isAuditTrack && (
+            <button
+              id="kickoff-tab-preview"
+              type="button"
+              className={`tab-btn ${activeTab === 'preview' ? 'active' : ''}`}
+              onClick={() => {
+                setActiveTab('preview');
+                recordTelemetryEvent(session.id, 'switched_kickoff_tab', 'engagement', 'kickoff_room', {
+                  tab: 'preview',
+                });
+              }}
+            >
+              Interactive Blueprint
+            </button>
+          )}
         </div>
 
-        {activeTab === 'spec' && (
+        {(isAuditTrack || activeTab === 'spec') && (
           <div style={lightCardStyle}>
             <h2 style={{ marginTop: 0, fontSize: 18, color: '#052617' }}>
-              {projectTitle} · Structured Scope Summary
+              {isAuditTrack
+                ? `${projectTitle} · Confidential Project Scope`
+                : `${projectTitle} · Structured Scope Summary`}
             </h2>
             <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.6 }}>
               {session.extractedSpec.coreSummary}
@@ -1091,7 +1127,7 @@ export function ProjectKickoffRoom() {
             {session.extractedSpec.keyModules.length > 0 && (
               <div style={{ marginTop: 16 }}>
                 <strong style={{ fontSize: 13, display: 'block', marginBottom: 8, color: '#052617' }}>
-                  Included Core Modules:
+                  {isAuditTrack ? 'Technical Review & NDA Focus:' : 'Included Core Modules:'}
                 </strong>
                 <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.7, color: '#334155' }}>
                   {session.extractedSpec.keyModules.map((mod) => (
@@ -1118,13 +1154,15 @@ export function ProjectKickoffRoom() {
             >
               <ShieldCheck size={16} color="#059669" />
               <span>
-                {config.companyName} ({config.cacNumber}) · Official {formattedFee} Kickoff Credit Applied
+                {isAuditTrack
+                  ? `${config.companyName} (${config.cacNumber}) · Official ${formattedFee} Setup Deposit Credit Applied`
+                  : `${config.companyName} (${config.cacNumber}) · Official ${formattedFee} Kickoff Credit Applied`}
               </span>
             </div>
           </div>
         )}
 
-        {activeTab === 'preview' && (
+        {!isAuditTrack && activeTab === 'preview' && (
           <div
             style={{
               ...lightCardStyle,
@@ -1140,7 +1178,7 @@ export function ProjectKickoffRoom() {
                 animateWiring={false}
                 onInspectFeature={() => setActiveTab('spec')}
               />
-            ) : session.previewHtml ? (
+            ) : session.previewHtml && !session.previewHtml.includes('ALIAX_AUDIT_BRIEF') ? (
               <iframe
                 id="kickoff-saved-preview-iframe"
                 title="Saved Interactive Blueprint"

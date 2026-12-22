@@ -926,16 +926,17 @@ export function FunnelHomePage() {
       const targetId = await resolveActiveSessionId();
       if (!targetId) throw new Error('Session unavailable — please restart.');
       const curWarmup = warmupRef.current;
+      const baseParts = [curWarmup.stage, curWarmup.forWho, curWarmup.goal].filter(Boolean);
       const warmupContext =
         session.turnCount === 0
-          ? [
-              curWarmup.forWho,
-              curWarmup.stage,
-              curWarmup.goal,
-              curWarmup.ndaFirst ? 'Confidential NDA First (audit_nda)' : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')
+          ? curWarmup.track === 'audit_nda'
+            ? `${baseParts.join(' · ')} (audit_nda)`.trim()
+            : [
+                ...baseParts,
+                curWarmup.ndaFirst ? 'Confidential NDA First (audit_nda)' : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
           : '';
       let res;
       try {

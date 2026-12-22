@@ -165,7 +165,11 @@ async function callOpenRouterChat(
 
 function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectType: ProjectType): ExtractedSpec {
   const businessName = (next.businessName || prev.businessName || '').trim();
-  const projectTitle = (next.projectTitle || prev.projectTitle || businessName || '').trim();
+  const preserveEmptyAuditTitle =
+    next.scopingTrack === 'audit_nda' && next.projectTitle === '' && !businessName;
+  const projectTitle = preserveEmptyAuditTitle
+    ? ''
+    : (next.projectTitle || prev.projectTitle || businessName || '').trim();
   const keyModules = Array.isArray(next.keyModules) && next.keyModules.length > 0
     ? next.keyModules.filter((m) => typeof m === 'string' && m.trim()).slice(0, 8)
     : prev.keyModules;
@@ -176,7 +180,9 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
 
   return {
     businessName,
-    projectTitle: projectTitle || (projectType === 'website' ? 'Custom Website' : 'Custom Mobile App'),
+    projectTitle: preserveEmptyAuditTitle
+      ? ''
+      : projectTitle || (projectType === 'website' ? 'Custom Website' : 'Custom Mobile App'),
     industry: (next.industry || prev.industry || 'Custom Software').trim(),
     coreSummary: (next.coreSummary || prev.coreSummary || '').trim(),
     targetUsers: (next.targetUsers || prev.targetUsers || 'Users & Admin').trim(),
@@ -210,7 +216,7 @@ export function detectAuditNdaTrack(
   if (/fixing or upgrading an existing one|audit_nda|existing project\s*\/\s*nda/i.test(warmupContext || '')) {
     return true;
   }
-  return /\b(confidential|nda|non[- ]disclosure|already\s+(?:built|have\s+an?\s+(?:app|website|code|system))|built\s+to\s+\d+%|fix\s+(?:the\s+)?bugs?|existing\s+(?:app|website|codebase|code|system)|take\s?over)\b/i.test(
+  return /\b(nda|non[- ]disclosure|need\s+(?:an?\s+)?nda|it'?s\s+confidential|is\s+confidential|strictly\s+confidential|keep\s+(?:it|this)\s+confidential|confidential\s+(?:project|idea|document|agreement|app|system|details?|info|information|brief|review)|sign\s+(?:a\s+)?confidential(?:ity)?|confidentiality\s+agreement|already\s+(?:built|have\s+an?\s+(?:app|website|code|system))|built\s+to\s+\d+%|fix\s+(?:the\s+)?bugs?|existing\s+(?:app|website|codebase|code|system)|take\s?over)\b/i.test(
     userMessage || ''
   );
 }
@@ -375,9 +381,11 @@ Output ONLY minified JSON: {"r":["line1","optional Q"],"q":[],"ready":false,"ind
 Rules (strict):
 - Calm, executive, plain English. Never ask for a fake app name, never demand private secrets/IP before NDA, and never repeat yourself.
 - If they mention confidentiality or NDA, reassure them in 1 calm sentence that Aliax signs a 1-page written confidentiality agreement before reviewing private code or specs.
+- If their message is stalling or vague ("wait", "let me think", "ok", "idk"), keep ready=false, q=[], and ask concisely what needs fixing, adding, or protecting.
+- If ctx= already specifies their code/admin access ("Yes, I have the source code", "Live site or app only", or "Private — need NDA first") AND they gave a real high-level description, set ready=true immediately on Turn 1.
 - Turn 1 (when code access or priority is still unknown): acknowledge their high-level goal and ask ONE sharp question: "Do you have access to the existing source code or admin login, and what needs attention most right now?" with q=["I have the source code","Live site/app only","Need NDA before sharing"] and ready=false.
-- Turn 2 (or Turn 1 if they already stated both what needs fixing/adding AND code access or NDA need): set ready=true, q=[], r=["Your confidential engineering brief is recorded.","Review your NDA and audit summary below to begin."].
-- Fill ind (2-4 words, e.g. "Existing App Rescue"), plt (platforms label), s (1-2 sentence high-level summary preserving confidentiality), m (3-5 concrete audit/engineering items like ["Written NDA Protection","Codebase & Bug Audit","Feature Completion Plan"]).`;
+- Ready state (Turn 2, or Turn 1 when code access/NDA need is already known): set ready=true, q=[], r=["Your confidential project details are recorded.","Open your confidential project file below to proceed."].
+- Fill ind (2-4 words, e.g. "Existing App Rescue"), plt (platforms label), s (1-2 sentence high-level summary preserving confidentiality), m (3-5 concrete technical review items like ["Written NDA Protection","Codebase & Bug Audit","Feature Completion Plan"]).`;
 
 function recoverExactBrandCasing(
   rawAiName: string,
@@ -467,23 +475,66 @@ export async function runScopingTurn(params: {
       ? 'website'
       : 'website and mobile app';
 
+  if (alreadyReady && isAuditTrack) {
+    const readyReplies = [
+      'Note saved for your confidential project file.',
+      'Open your project file below to proceed.',
+    ];
+    return {
+      reply: readyReplies.join('\n\n'),
+      replies: readyReplies,
+      suggestedReplies: [],
+      readinessPercent: 100,
+      isReadyForPreview: true,
+      extractedSpec: {
+        ...prevSpec,
+        scopingTrack: 'audit_nda',
+        scopingPillars: {
+          idea: true,
+          actions: true,
+          access: true,
+          name: true,
+        },
+      },
+      usedFallback: false,
+      engineSource: 'fast_path',
+    };
+  }
+
   if (isAuditTrack && !alreadyReady) {
     const priorUserTurns = history.filter(
       (m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim())
     ).length;
-    const hasAccessOrNdaReply =
-      priorUserTurns >= 1 ||
-      /\b(source code|github|repo|admin login|live site|live app|need nda|before sharing|sign.*(?:nda|confidential))\b/i.test(
-        userMessage
+    const auditStalling = isStallingOrNonAnswer(userMessage, {
+      idea: false,
+      actions: false,
+      access: false,
+      name: false,
+    });
+    const warmupHasCodeAccess =
+      /\b(yes,\s*i have the source code|have the source code|live site or app only|private\s*[—–-]\s*need nda first|need nda first)\b/i.test(
+        warmupContext || ''
       );
+    const hasAccessOrNdaReply =
+      !auditStalling &&
+      (priorUserTurns >= 1 ||
+        warmupHasCodeAccess ||
+        /\b(source code|github|repo|admin login|live site|live app|need nda|before sharing|sign.*(?:nda|confidential))\b/i.test(
+          userMessage
+        ));
 
     const buildAuditFallback = (): ScopingTurnResult => {
       const mentionsNda = /\b(confidential|nda|non[- ]disclosure|secret)\b/i.test(userMessage);
-      const ready = hasAccessOrNdaReply;
-      const replies = ready
+      const ready = !auditStalling && hasAccessOrNdaReply;
+      const replies = auditStalling
         ? [
-            'Your confidential engineering brief is recorded.',
-            'Review your NDA and audit summary below to begin.',
+            'To prepare your confidential technical review, share briefly what needs fixing, adding, or protecting.',
+            'High-level details are fine — private specifics wait for our written NDA.',
+          ]
+        : ready
+        ? [
+            'Your confidential project details are recorded.',
+            'Open your confidential project file below to proceed.',
           ]
         : [
             mentionsNda
@@ -491,7 +542,9 @@ export async function runScopingTurn(params: {
               : `Your existing ${auditTypeLabel} takeover request is noted.`,
             'Do you have access to the existing source code or admin login, and what needs attention most right now?',
           ];
-      const summary = prevSpec.coreSummary
+      const summary = auditStalling
+        ? prevSpec.coreSummary
+        : prevSpec.coreSummary
         ? `${prevSpec.coreSummary} ${userMessage.trim()}`.slice(0, 260)
         : `Confidential review and engineering takeover for an existing ${auditTypeLabel}: ${userMessage.trim()}`.slice(
             0,
@@ -501,7 +554,7 @@ export async function runScopingTurn(params: {
         prevSpec,
         {
           businessName: '',
-          projectTitle: 'Confidential Engineering Audit',
+          projectTitle: '',
           industry: 'Existing System & NDA Audit',
           platforms:
             projectType === 'mobile_app'
@@ -516,7 +569,12 @@ export async function runScopingTurn(params: {
             'Feature Upgrade Plan',
             'Fixed Timeline & Quote',
           ],
-          scopingPillars: { idea: true, actions: true, access: ready, name: ready },
+          scopingPillars: {
+            idea: !auditStalling || Boolean(prevSpec.scopingPillars?.idea),
+            actions: !auditStalling || Boolean(prevSpec.scopingPillars?.actions),
+            access: ready,
+            name: ready,
+          },
           scopingSource: prevSpec.scopingSource,
           scopingTrack: 'audit_nda',
         },
@@ -525,10 +583,12 @@ export async function runScopingTurn(params: {
       return {
         reply: replies.join('\n\n'),
         replies,
-        suggestedReplies: ready
+        suggestedReplies: auditStalling
+          ? []
+          : ready
           ? []
           : ['I have the source code', 'Live site/app only', 'Need NDA before sharing'],
-        readinessPercent: ready ? 100 : 65,
+        readinessPercent: auditStalling ? (prevReadiness >= 65 ? 65 : 25) : ready ? 100 : 65,
         isReadyForPreview: ready,
         extractedSpec: auditSpec,
         usedFallback: true,
@@ -538,6 +598,31 @@ export async function runScopingTurn(params: {
 
     if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
       return buildAuditFallback();
+    }
+
+    if (auditStalling) {
+      const stallReplies = [
+        'To prepare your confidential technical review, share briefly what needs fixing, adding, or protecting.',
+        'High-level details are fine — private specifics wait for our written NDA.',
+      ];
+      return {
+        reply: stallReplies.join('\n\n'),
+        replies: stallReplies,
+        suggestedReplies: [],
+        readinessPercent: prevReadiness >= 65 ? 65 : 25,
+        isReadyForPreview: false,
+        extractedSpec: mergeSpec(
+          prevSpec,
+          {
+            businessName: '',
+            projectTitle: '',
+            scopingTrack: 'audit_nda',
+          },
+          projectType
+        ),
+        usedFallback: false,
+        engineSource: 'openrouter',
+      };
     }
 
     try {
@@ -577,7 +662,7 @@ export async function runScopingTurn(params: {
         m?: string[];
       }>(raw);
       if (!parsed) throw new Error('Invalid audit scoping JSON');
-      const ready = Boolean(parsed.ready) || priorUserTurns >= 1;
+      const ready = Boolean(parsed.ready) || priorUserTurns >= 1 || warmupHasCodeAccess;
       const aiReplies = Array.isArray(parsed.r)
         ? parsed.r
             .filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
@@ -586,8 +671,8 @@ export async function runScopingTurn(params: {
         : [];
       const finalReplies = ready
         ? [
-            'Your confidential engineering brief is recorded.',
-            'Review your NDA and audit summary below to begin.',
+            'Your confidential project details are recorded.',
+            'Open your confidential project file below to proceed.',
           ]
         : aiReplies.length > 0
         ? aiReplies
@@ -613,7 +698,7 @@ export async function runScopingTurn(params: {
         prevSpec,
         {
           businessName: '',
-          projectTitle: 'Confidential Engineering Audit',
+          projectTitle: '',
           industry: (parsed.ind || '').trim() || 'Existing System & NDA Audit',
           platforms:
             (parsed.plt || '').trim() ||
@@ -705,10 +790,16 @@ export async function runScopingTurn(params: {
 
   // Zero-cost fast-path ONLY for post-ready extra notes
   if (alreadyReady) {
-    const readyReplies = [
-      `Note saved for ${prevSpec.businessName || prevSpec.projectTitle || 'your project'}.`,
-      'Open your preview below to review the updated layout.',
-    ];
+    const readyReplies =
+      prevSpec.scopingTrack === 'audit_nda'
+        ? [
+            'Note saved for your confidential project file.',
+            'Open your project file below to proceed.',
+          ]
+        : [
+            `Note saved for ${prevSpec.businessName || prevSpec.projectTitle || 'your project'}.`,
+            'Open your preview below to review the updated layout.',
+          ];
     return {
       reply: readyReplies.join('\n\n'),
       replies: readyReplies,

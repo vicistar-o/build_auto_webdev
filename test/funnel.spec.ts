@@ -3585,5 +3585,155 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     };
     expect(freshData.session.extractedSpec.scopingTrack).toBe('audit_nda');
     expect(freshData.session.extractedSpec.businessName).toBe('');
+    expect(freshData.session.projectTitle).toBe('');
+  });
+
+  it('guards Track B against stalling, avoids bare "confidential" false positives, allows Turn 1 completion with Step 3 access ctx, and uses Confidential Setup narration', async () => {
+    // 1. Bare "confidential whistleblowing app" stays on Track A (new_build)
+    const wbRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-whistle' }),
+    });
+    const { session: wbSession } = (await wbRes.json()) as { session: { id: string } };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      return mockOpenRouterScopingJson({
+        r: ['An anonymous reporting app is clear.', 'Who will review submitted reports?'],
+        q: ['HR team', 'Admin desk'],
+        c: { idea: true, actions: true, access: false, name: false },
+        n: '',
+        ind: 'Anonymous Reporting',
+        plt: 'Android & iOS App',
+        s: 'Mobile app for confidential whistleblowing reports.',
+        m: ['Anonymous Reports', 'Admin Review Desk'],
+      });
+    });
+    const wbTurn = await callWorker(`/api/sessions/${wbSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'I want to build a confidential whistleblowing app for employees',
+      }),
+    });
+    expect(wbTurn.status).toBe(200);
+    const wbData = (await wbTurn.json()) as {
+      session: { extractedSpec: { scopingTrack?: string } };
+    };
+    expect(wbData.session.extractedSpec.scopingTrack).not.toBe('audit_nda');
+
+    // 2. Explicit NDA + Step 3 code access context finishes cleanly on Turn 1 with empty projectTitle
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      return mockOpenRouterScopingJson({
+        r: [
+          'Your confidential project details are recorded.',
+          'Open your confidential project file below to proceed.',
+        ],
+        q: [],
+        ready: true,
+        ind: 'Existing App Rescue',
+        plt: 'Android & iOS App',
+        s: 'Confidential existing app takeover needing bug fixes.',
+        m: ['Written NDA Protection', 'Codebase & Bug Audit', 'Feature Completion Plan'],
+      });
+    });
+    const aRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-trackb-polish' }),
+    });
+    const { session: aSession } = (await aRes.json()) as { session: { id: string } };
+
+    // Turn 1 stalling ("wait") must NOT mark Track B ready
+    const stall1 = await callWorker(`/api/sessions/${aSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'wait',
+        warmupContext:
+          "Fixing or upgrading an existing one · Fix bugs & finish what's left · Private — need NDA first (audit_nda)",
+      }),
+    });
+    expect(stall1.status).toBe(200);
+    const s1Data = (await stall1.json()) as {
+      session: { isReadyForPreview: boolean; projectTitle: string; extractedSpec: { scopingTrack?: string } };
+    };
+    expect(s1Data.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(s1Data.session.isReadyForPreview).toBe(false);
+    expect(s1Data.session.projectTitle).toBe('');
+
+    // Turn 2 stalling ("let me think") must STILL NOT force ready=true
+    const stall2 = await callWorker(`/api/sessions/${aSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'let me think' }),
+    });
+    expect(stall2.status).toBe(200);
+    const s2Data = (await stall2.json()) as {
+      session: { isReadyForPreview: boolean; projectTitle: string };
+    };
+    expect(s2Data.session.isReadyForPreview).toBe(false);
+    expect(s2Data.session.projectTitle).toBe('');
+
+    // Real Track B description with Step 3 access ctx marks ready immediately (empty projectTitle)
+    const fastRes = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'both', visitorId: 'vis-trackb-turn1-ready' }),
+    });
+    const { session: fastSession } = (await fastRes.json()) as { session: { id: string } };
+    const fastTurn = await callWorker(`/api/sessions/${fastSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'It is confidential, need NDA before sharing details on bug fixes',
+        warmupContext:
+          "Fixing or upgrading an existing one · Fix bugs & finish what's left · Private — need NDA first (audit_nda)",
+      }),
+    });
+    expect(fastTurn.status).toBe(200);
+    const fastData = (await fastTurn.json()) as {
+      session: {
+        isReadyForPreview: boolean;
+        readinessPercent: number;
+        projectTitle: string;
+        extractedSpec: { scopingTrack?: string };
+      };
+    };
+    expect(fastData.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(fastData.session.isReadyForPreview).toBe(true);
+    expect(fastData.session.readinessPercent).toBe(100);
+    expect(fastData.session.projectTitle).toBe('');
+
+    // Post-ready note via /messages returns Track B copy (no "updated layout")
+    const noteRes = await callWorker(`/api/sessions/${fastSession.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Built with Flutter and Firebase' }),
+    });
+    expect(noteRes.status).toBe(200);
+    const noteData = (await noteRes.json()) as {
+      messages: Array<{ role: string; content: string }>;
+      engineSource?: string;
+    };
+    const lastReplies = noteData.messages.slice(-2).map((m) => m.content).join(' ');
+    expect(noteData.engineSource).toBe('fast_path');
+    expect(lastReplies).toContain('Note saved for your confidential project file.');
+    expect(lastReplies).not.toMatch(/updated layout/i);
+
+    // Korapay /api/payments/init narration uses "Confidential Setup" (never "Stage-1 Setup")
+    const payRes = await callWorker('/api/payments/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: fastSession.id, channel: 'bank_transfer' }),
+    });
+    expect(payRes.status).toBe(200);
+    const payData = (await payRes.json()) as { narration: string };
+    expect(payData.narration).toContain('Confidential Setup');
+    expect(payData.narration).not.toContain('Stage-1 Setup');
   });
 });

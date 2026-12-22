@@ -62,10 +62,20 @@ function formatReceiptDate(session: ProjectSessionDTO): string {
   });
 }
 
+export function isAuditNdaSession(
+  session: Pick<ProjectSessionDTO, 'extractedSpec' | 'previewHtml'>
+): boolean {
+  return (
+    session.extractedSpec?.scopingTrack === 'audit_nda' ||
+    Boolean(session.previewHtml && session.previewHtml.includes('ALIAX_AUDIT_BRIEF'))
+  );
+}
+
 export function buildPaidWhatsAppReceiptText(
   session: ProjectSessionDTO,
   config: PublicPlatformConfig
 ): string {
+  const isAuditTrack = isAuditNdaSession(session);
   const { formatted } = resolveDisplayAmount(session, config);
   const projectTitle = resolveProjectTitle(session);
   const projectTypeLabel = formatProjectTypeLabel(session.projectType);
@@ -90,16 +100,18 @@ export function buildPaidWhatsAppReceiptText(
   ];
 
   if (session.launchTimeline?.trim()) {
-    lines.push(`Launch Timeline: ${session.launchTimeline.trim()}`);
+    lines.push(`${isAuditTrack ? 'Start Timeline' : 'Launch Timeline'}: ${session.launchTimeline.trim()}`);
   }
   if (session.budgetRange?.trim()) {
     lines.push(`Project Budget: ${session.budgetRange.trim()}`);
   }
 
   lines.push(
-    `Kickoff Room: ${kickoffUrl}`,
+    `${isAuditTrack ? 'Project Room' : 'Kickoff Room'}: ${kickoffUrl}`,
     '',
-    `Hello ${leadFirstName}, my setup deposit is confirmed and I am ready to review my clickable sample preview with my Senior Engineer.`
+    isAuditTrack
+      ? `Hello ${leadFirstName}, my setup deposit is confirmed and I am ready to receive my written confidentiality agreement (NDA) and review my project with my Senior Engineer.`
+      : `Hello ${leadFirstName}, my setup deposit is confirmed and I am ready to review my clickable sample preview with my Senior Engineer.`
   );
 
   return lines.join('\n');
@@ -308,13 +320,22 @@ export async function generateReceiptPng(
   ctx.lineWidth = 2;
   ctx.stroke();
 
+  const isAuditTrack = isAuditNdaSession(session);
   const rows: Array<{ label: string; value: string; highlight?: boolean }> = [
     { label: 'Registered Owner', value: session.ownerName?.trim() || 'Confirmed Client' },
     { label: 'Project Name', value: projectTitle },
     { label: 'Project Type', value: projectTypeLabel },
     { label: 'Delivery Line', value: session.notifDisplay || session.notifContact || 'Verified' },
-    { label: 'Launch Timeline', value: session.launchTimeline?.trim() || 'Standard Priority' },
-    { label: 'Project Budget', value: session.budgetRange?.trim() || 'To be confirmed after preview' },
+    {
+      label: isAuditTrack ? 'Start Timeline' : 'Launch Timeline',
+      value: session.launchTimeline?.trim() || 'Standard Priority',
+    },
+    {
+      label: 'Project Budget',
+      value:
+        session.budgetRange?.trim() ||
+        (isAuditTrack ? 'Confirmed after technical review' : 'To be confirmed after preview'),
+    },
     {
       label: 'Payment Status',
       value: isPaid ? 'Confirmed & Credited' : 'Transfer Proof Received',
@@ -363,7 +384,9 @@ export async function generateReceiptPng(
   ctx.fillStyle = '#052617';
   ctx.font = '800 17px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   ctx.fillText(
-    'Senior Engineer Assigned · Clickable Sample Preview · Signed 1-Page Agreement',
+    isAuditTrack
+      ? 'Senior Engineer Assigned · Written NDA & Technical Review · 1-Page Agreement'
+      : 'Senior Engineer Assigned · Clickable Sample Preview · Signed 1-Page Agreement',
     dossierX + dossierW / 2,
     footerY + 38
   );

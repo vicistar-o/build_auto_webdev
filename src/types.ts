@@ -317,6 +317,7 @@ export interface SavedPaidProject {
   budgetRange: string;
   launchTimeline: string;
   stage1Published: boolean;
+  scopingTrack?: ScopingTrack;
   paidAt: string | null;
   updatedAt: string;
 }

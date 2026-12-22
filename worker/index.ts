@@ -336,10 +336,20 @@ export default {
         ]);
         const nextTurnCount =
           history.filter((m) => m.role === 'user' && !OPENING_PRESETS.has(m.content.trim())).length + 1;
+        const isGenericPlaceholderTitle =
+          /^(?:custom (?:mobile app|business website|website)|website & mobile app platform|confidential engineering audit)$/i.test(
+            (session.project_title || '').trim()
+          );
         const resolvedTitle =
-          aiResult.extractedSpec.projectTitle ||
-          aiResult.extractedSpec.businessName ||
-          session.project_title;
+          aiResult.extractedSpec.scopingTrack === 'audit_nda' &&
+          !aiResult.extractedSpec.projectTitle &&
+          !aiResult.extractedSpec.businessName
+            ? isGenericPlaceholderTitle
+              ? ''
+              : session.project_title
+            : aiResult.extractedSpec.projectTitle ||
+              aiResult.extractedSpec.businessName ||
+              session.project_title;
         const nextSlug = aiResult.extractedSpec.businessName
           ? slugifyProject(aiResult.extractedSpec.businessName, session.reference_code)
           : session.slug;
@@ -829,9 +839,15 @@ export default {
           'Aliax Client',
           60
         );
+        const sessionSpec = parseExtractedSpec(session.extracted_spec_json);
+        const isAuditTrack =
+          sessionSpec.scopingTrack === 'audit_nda' ||
+          Boolean(session.preview_html && session.preview_html.includes('ALIAX_AUDIT_BRIEF'));
         const narration = sanitizeKorapayText(
-          `Aliax Services Stage-1 Setup ${session.reference_code}`,
-          'Aliax Services Stage-1 Setup',
+          isAuditTrack
+            ? `Aliax Services Confidential Setup ${session.reference_code}`
+            : `Aliax Services Stage-1 Setup ${session.reference_code}`,
+          isAuditTrack ? 'Aliax Services Confidential Setup' : 'Aliax Services Stage-1 Setup',
           80
         );
         const notificationUrl =

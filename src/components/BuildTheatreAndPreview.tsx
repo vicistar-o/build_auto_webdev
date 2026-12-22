@@ -289,7 +289,7 @@ export function BuildTheatreAndPreview({
 
             <div className="bpa-wiring-pill is-ready">
               <span className="bpa-wiring-dot" />
-              <span>NDA Brief Ready</span>
+              <span>NDA File Ready</span>
             </div>
           </div>
         </div>
@@ -330,7 +330,7 @@ export function BuildTheatreAndPreview({
                 <span>NDA · WRITTEN CONFIDENTIALITY PROTECTED</span>
               </div>
               <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.25 }}>
-                Confidential Engineering Audit Brief
+                Confidential Technical Review File
               </h1>
             </div>
 
@@ -370,7 +370,7 @@ export function BuildTheatreAndPreview({
               </div>
 
               <div className="brief-modules-box" style={{ margin: 0 }}>
-                <div className="brief-modules-label">AUDIT FOCUS</div>
+                <div className="brief-modules-label">TECHNICAL REVIEW FOCUS</div>
                 <div className="brief-modules-grid">
                   {auditItems.slice(0, 5).map((item) => (
                     <span key={item} className="brief-module-tag">
@@ -388,7 +388,7 @@ export function BuildTheatreAndPreview({
           <div className="bpa-sticky-inner">
             <div className="bpa-sticky-meta">
               <span className="bpa-sticky-meta-dot" />
-              <span>Written NDA &amp; Senior Engineer Code Review</span>
+              <span>Written NDA &amp; Senior Engineer Technical Review</span>
             </div>
             <button
               id="open-commitment-modal-btn"
@@ -401,12 +401,12 @@ export function BuildTheatreAndPreview({
                   'clicked_proceed_to_development',
                   'funnel',
                   'preview_ready',
-                  { feature: 'Proceed to Engineering Kickoff', source: 'audit_brief_dock' }
+                  { feature: 'Confidential Technical Review', source: 'audit_brief_dock' }
                 );
-                onEnterMainSystem('Proceed to Engineering Kickoff');
+                onEnterMainSystem('Confidential Technical Review');
               }}
             >
-              <span>Proceed to Engineering Kickoff</span>
+              <span>Proceed to Project Setup</span>
               <ArrowRight size={18} strokeWidth={2.4} />
             </button>
           </div>

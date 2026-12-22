@@ -24,29 +24,40 @@ interface WarmupOption {
   sub: string;
 }
 
-const WARMUP_STEP_1_OPTIONS: WarmupOption[] = [
-  { value: 'A Business or Service', sub: 'Shop, company, clinic, delivery' },
-  { value: 'A New Idea', sub: 'Something new to launch' },
-  { value: 'A School, Church, or Group', sub: 'Students, members, staff' },
-  { value: 'Personal or For a Client', sub: 'Portfolio, event, or someone else' },
-];
-
-const WARMUP_STEP_2_OPTIONS: WarmupOption[] = [
-  { value: 'Yes, starting fresh', sub: 'No site or app yet' },
-  { value: 'Rebuilding an old one', sub: 'Need a fresh modern version' },
+const WARMUP_STEP_1_STAGE_OPTIONS: WarmupOption[] = [
+  { value: 'Starting from scratch', sub: 'New idea, business, or brand' },
+  { value: 'Replacing an old site or app', sub: 'Want a fresh, better version' },
   {
     value: 'Fixing or upgrading an existing one',
-    sub: 'Already built — bug fixes, features, or NDA takeover',
+    sub: 'Already built — bug fixes, new features, or takeover',
   },
 ];
 
 const AUDIT_STAGE_VALUE = 'Fixing or upgrading an existing one';
 
-const WARMUP_STEP_3_OPTIONS: WarmupOption[] = [
+const WARMUP_STEP_2_TRACK_A_OPTIONS: WarmupOption[] = [
+  { value: 'Customers or Clients', sub: 'Buying products, food, or paid services' },
+  { value: 'Students, Members, or Staff', sub: 'School, church, estate, or team' },
+  { value: 'Public Users or Community', sub: 'New app platform, directory, or portfolio' },
+];
+
+const WARMUP_STEP_2_TRACK_B_OPTIONS: WarmupOption[] = [
+  { value: "Fix bugs & finish what's left", sub: 'Partially built or broken right now' },
+  { value: 'Add new features or upgrades', sub: 'Working now, needs expansion' },
+  { value: 'Take over & maintain it', sub: 'Need a reliable engineering team' },
+];
+
+const WARMUP_STEP_3_TRACK_A_OPTIONS: WarmupOption[] = [
   { value: 'Sell or Take Orders', sub: 'Products, food, delivery' },
   { value: 'Book Services or View Info', sub: 'Company site, appointments, portfolio' },
   { value: 'Log In, Learn, or Track', sub: 'School CBT, members, chat, accounts' },
   { value: 'Something Else', sub: "I'll explain in my own words" },
+];
+
+const WARMUP_STEP_3_TRACK_B_OPTIONS: WarmupOption[] = [
+  { value: 'Yes, I have the source code', sub: 'GitHub, ZIP, or developer files' },
+  { value: 'Live site or app only', sub: 'Admin login, no code files yet' },
+  { value: 'Private — need NDA first', sub: 'Will share after written agreement' },
 ];
 
 const WARMUP_TRANSITION_MS = 1900;
@@ -62,7 +73,7 @@ function getWarmupTailoredPrompt(
 } {
   if (isAuditTrack) {
     return {
-      heading: 'What needs fixing, finishing, or adding?',
+      heading: 'Briefly describe what needs attention.',
       placeholder: 'e.g. App is 80% built, need bug fixes and new features...',
     };
   }
@@ -80,12 +91,12 @@ function getWarmupTailoredPrompt(
   }
   if (goal === 'Log In, Learn, or Track') {
     const placeholder =
-      forWho === 'A Business or Service'
-        ? 'e.g. Customer accounts, order tracking, or staff dashboard...'
-        : forWho === 'A New Idea'
-        ? 'e.g. Member logins, live tracking, or community chat...'
-        : forWho === 'A School, Church, or Group'
+      forWho === 'Students, Members, or Staff'
         ? 'e.g. Offline WAEC/NECO CBT tests or parent portal...'
+        : forWho === 'Customers or Clients'
+        ? 'e.g. Customer accounts, order tracking, or client portal...'
+        : forWho === 'Public Users or Community'
+        ? 'e.g. Member logins, community chat, or live tracking...'
         : 'e.g. Member accounts, tracking dashboard, or private portal...';
     return {
       heading: 'What should people do inside it?',
@@ -297,8 +308,13 @@ export function ScopingArchitectChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id]);
 
+  const isAuditWarmup =
+    activeWarmup.track === 'audit_nda' || session.extractedSpec.scopingTrack === 'audit_nda';
+  const ndaFirst = Boolean(activeWarmup.ndaFirst);
+
   const canLiveUpdateBlueprint = Boolean(
-    session.hasPreview &&
+    !isAuditWarmup &&
+      session.hasPreview &&
       config.aiUpdatesAvailable !== false &&
       session.previewGenerationCount < 2
   );
@@ -484,7 +500,7 @@ export function ScopingArchitectChat({
       if (activeWarmup.step === 'typing') {
         onWarmupChange({
           ...activeWarmup,
-          step: activeWarmup.track === 'audit_nda' ? 2 : 3,
+          step: 3,
         });
         return true;
       }
@@ -518,7 +534,7 @@ export function ScopingArchitectChat({
       if (activeWarmup.step === 3) return 40;
       return 45;
     }
-    if (session.turnCount === 0 || (session.readinessPercent ?? 25) <= 25) return 45;
+    if (session.turnCount === 0) return 45;
     return Math.min(96, Math.max(25, Math.round(session.readinessPercent || 25)));
   }, [
     session.isReadyForPreview,
@@ -549,9 +565,6 @@ export function ScopingArchitectChat({
     return Math.max(pillarCount, substantivePairs);
   }, [qaPairs, session.extractedSpec.scopingPillars]);
 
-  const isAuditWarmup =
-    activeWarmup.track === 'audit_nda' || session.extractedSpec.scopingTrack === 'audit_nda';
-  const ndaFirst = Boolean(activeWarmup.ndaFirst);
   const showNdaToggle =
     isTurnZero &&
     !isInWarmupFlow &&
@@ -581,7 +594,9 @@ export function ScopingArchitectChat({
 
   const displayedHeadingSource = showAddDetail
     ? session.hasPreview
-      ? canLiveUpdateBlueprint
+      ? isAuditWarmup
+        ? 'Add a note for your Senior Engineer'
+        : canLiveUpdateBlueprint
         ? 'What would you like to change or add?'
         : 'Add a note for our Senior Expert'
       : 'What extra detail would you like us to include?'
@@ -599,7 +614,7 @@ export function ScopingArchitectChat({
   const isNameQuestion =
     !isTurnZero &&
     !showAddDetail &&
-    /\bname\b/i.test(activeQuestion);
+    /what name|name should appear|project name/i.test(activeQuestion);
 
   const hasInput = inputText.trim().length > 0;
   const hasChoiceCards = !showAddDetail && !isNameQuestion && quickChips.length >= 2;
@@ -634,45 +649,52 @@ export function ScopingArchitectChat({
     triggerHaptic('medium');
     const sid = session.id && !session.id.startsWith('pending_') ? session.id : null;
     if (step === 1) {
-      recordTelemetryEvent(sid, 'selected_warmup_for', 'funnel', 'scoping', { value });
-      setWarmupTransition({ title: 'Setting up your brief...', echo: value });
-      warmupTimerRef.current = window.setTimeout(() => {
-        warmupTimerRef.current = null;
-        setWarmupTransition(null);
-        onWarmupChange({ ...activeWarmup, forWho: value, step: 2 });
-      }, WARMUP_TRANSITION_MS);
-    } else if (step === 2) {
-      recordTelemetryEvent(sid, 'selected_warmup_stage', 'funnel', 'scoping', { value });
       const isAuditPick = value === AUDIT_STAGE_VALUE;
+      const switchingTrack = isAuditPick !== (activeWarmup.track === 'audit_nda');
+      recordTelemetryEvent(sid, 'selected_warmup_stage', 'funnel', 'scoping', {
+        value,
+        ...(isAuditPick ? { track: 'audit_nda' } : {}),
+      });
       setWarmupTransition({
-        title: isAuditPick
-          ? 'Preparing confidential NDA review...'
-          : 'Checking project structure...',
+        title: isAuditPick ? 'Setting up confidential review...' : 'Setting up your brief...',
         echo: value,
       });
       warmupTimerRef.current = window.setTimeout(() => {
         warmupTimerRef.current = null;
         setWarmupTransition(null);
-        if (isAuditPick) {
-          onWarmupChange({
-            ...activeWarmup,
-            stage: value,
-            goal: 'Existing Project / NDA',
-            track: 'audit_nda',
-            step: 'typing',
-          });
-        } else {
-          onWarmupChange({
-            ...activeWarmup,
-            stage: value,
-            track: 'new_build',
-            step: 3,
-          });
-        }
+        onWarmupChange({
+          ...activeWarmup,
+          stage: value,
+          track: isAuditPick ? 'audit_nda' : 'new_build',
+          ...(switchingTrack ? { forWho: '', goal: '', ndaFirst: false } : {}),
+          step: 2,
+        });
+      }, WARMUP_TRANSITION_MS);
+    } else if (step === 2) {
+      const onAuditTrack = activeWarmup.track === 'audit_nda';
+      recordTelemetryEvent(sid, 'selected_warmup_for', 'funnel', 'scoping', {
+        value,
+        ...(onAuditTrack ? { track: 'audit_nda' } : {}),
+      });
+      setWarmupTransition({
+        title: onAuditTrack ? 'Preparing confidential NDA review...' : 'Checking project structure...',
+        echo: value,
+      });
+      warmupTimerRef.current = window.setTimeout(() => {
+        warmupTimerRef.current = null;
+        setWarmupTransition(null);
+        onWarmupChange({ ...activeWarmup, forWho: value, step: 3 });
       }, WARMUP_TRANSITION_MS);
     } else {
-      recordTelemetryEvent(sid, 'selected_warmup_goal', 'funnel', 'scoping', { value });
-      setWarmupTransition({ title: 'Preparing your custom question...', echo: value });
+      const onAuditTrack = activeWarmup.track === 'audit_nda';
+      recordTelemetryEvent(sid, 'selected_warmup_goal', 'funnel', 'scoping', {
+        value,
+        ...(onAuditTrack ? { track: 'audit_nda' } : {}),
+      });
+      setWarmupTransition({
+        title: onAuditTrack ? 'Preparing confidential NDA review...' : 'Preparing your custom question...',
+        echo: value,
+      });
       warmupTimerRef.current = window.setTimeout(() => {
         warmupTimerRef.current = null;
         setWarmupTransition(null);
@@ -809,15 +831,25 @@ export function ScopingArchitectChat({
             <div className="brief-banner-left">
               <span className="brief-banner-kicker">
                 {showAddDetail && session.hasPreview
-                  ? canLiveUpdateBlueprint
+                  ? isAuditWarmup
+                    ? 'NOTE FOR SENIOR ENGINEER'
+                    : canLiveUpdateBlueprint
                     ? 'UPDATE BLUEPRINT'
                     : 'NOTE FOR SENIOR EXPERT'
                   : session.isReadyForPreview
-                  ? 'PROJECT BRIEF · COMPLETE'
+                  ? isAuditWarmup
+                    ? 'CONFIDENTIAL PROJECT FILE · READY'
+                    : 'PROJECT BRIEF · COMPLETE'
                   : warmupTransition
-                  ? 'SETTING UP BRIEF'
+                  ? isAuditWarmup
+                    ? 'SETTING UP REVIEW'
+                    : 'SETTING UP BRIEF'
                   : sending
-                  ? 'UPDATING BRIEF'
+                  ? isAuditWarmup
+                    ? 'UPDATING REVIEW'
+                    : 'UPDATING BRIEF'
+                  : isAuditWarmup
+                  ? 'CONFIDENTIAL REVIEW · IN PROGRESS'
                   : 'PROJECT BRIEF · IN PROGRESS'}
               </span>
               <div className="brief-banner-title">{projectDisplayName}</div>
@@ -918,22 +950,35 @@ export function ScopingArchitectChat({
                 <div className="brief-question-block">
                   <h1 className="brief-question-title">
                     {activeWarmup.step === 1
-                      ? 'What is this for?'
+                      ? 'Where is this project right now?'
                       : activeWarmup.step === 2
-                      ? 'Are you starting from scratch?'
+                      ? isAuditWarmup
+                        ? 'What do you need help with most?'
+                        : 'Who will mainly use it?'
+                      : isAuditWarmup
+                      ? 'Do you have access to the code or admin?'
                       : 'What will people mainly do on it?'}
                   </h1>
                   <p className="brief-expectation-line">
-                    Step {activeWarmup.step} of 3 &middot; Free live preview
+                    Step {activeWarmup.step} of 3 &middot;{' '}
+                    {activeWarmup.step === 1
+                      ? 'Takes 2 minutes'
+                      : isAuditWarmup
+                      ? 'Confidential review'
+                      : 'Free live preview'}
                   </p>
                 </div>
 
                 <div className="brief-choices-stack brief-stagger-1" role="group">
                   {(activeWarmup.step === 1
-                    ? WARMUP_STEP_1_OPTIONS
+                    ? WARMUP_STEP_1_STAGE_OPTIONS
                     : activeWarmup.step === 2
-                    ? WARMUP_STEP_2_OPTIONS
-                    : WARMUP_STEP_3_OPTIONS
+                    ? isAuditWarmup
+                      ? WARMUP_STEP_2_TRACK_B_OPTIONS
+                      : WARMUP_STEP_2_TRACK_A_OPTIONS
+                    : isAuditWarmup
+                    ? WARMUP_STEP_3_TRACK_B_OPTIONS
+                    : WARMUP_STEP_3_TRACK_A_OPTIONS
                   ).map((opt) => (
                     <button
                       key={opt.value}
@@ -962,14 +1007,24 @@ export function ScopingArchitectChat({
               <div key="ready-state" className="brief-ready-panel brief-card-enter">
                 <div className="brief-ready-badge">
                   <CheckCircle2 size={15} strokeWidth={2.4} />
-                  <span>{session.hasPreview ? 'Blueprint saved' : 'Brief complete'}</span>
+                  <span>
+                    {isAuditWarmup
+                      ? session.hasPreview
+                        ? 'Confidential file saved'
+                        : 'Details complete'
+                      : session.hasPreview
+                      ? 'Blueprint saved'
+                      : 'Brief complete'}
+                  </span>
                 </div>
 
                 {expertNoteSaved && session.hasPreview && (
                   <div className="brief-noted-box">
                     <CheckCircle2 size={16} strokeWidth={2.4} className="brief-noted-icon" />
                     <p className="brief-noted-text">
-                      Saved — a Senior Expert will review your extra note alongside your blueprint.
+                      {isAuditWarmup
+                        ? 'Saved — your Senior Engineer will review this note alongside your confidential project file.'
+                        : 'Saved — a Senior Expert will review your extra note alongside your blueprint.'}
                     </p>
                   </div>
                 )}
@@ -986,7 +1041,7 @@ export function ScopingArchitectChat({
                 {keyModules.length > 0 && (
                   <div className="brief-modules-box brief-stagger-2">
                     <div className="brief-modules-label">
-                      {isAuditWarmup ? 'AUDIT & TAKEOVER SCOPE' : 'PLANNED MODULES'}
+                      {isAuditWarmup ? 'TECHNICAL REVIEW FOCUS' : 'PLANNED MODULES'}
                     </div>
                     <div className="brief-modules-grid">
                       {keyModules.slice(0, 6).map((mod) => (
@@ -1014,8 +1069,8 @@ export function ScopingArchitectChat({
                   <span>
                     {isAuditWarmup
                       ? session.hasPreview
-                        ? 'Return to Audit Brief'
-                        : 'Open Confidential Audit Brief'
+                        ? 'Return to Project File'
+                        : 'Open Confidential Project File'
                       : session.hasPreview
                       ? 'Return to Blueprint'
                       : 'Open System Blueprint'}
@@ -1032,7 +1087,9 @@ export function ScopingArchitectChat({
                   }}
                 >
                   {session.hasPreview
-                    ? canLiveUpdateBlueprint
+                    ? isAuditWarmup
+                      ? 'Add another note for your Senior Engineer'
+                      : canLiveUpdateBlueprint
                       ? 'Change color, sections, or add a feature'
                       : 'Add a note for the Senior Expert'
                     : 'Add another detail first'}
@@ -1061,7 +1118,9 @@ export function ScopingArchitectChat({
                     <>
                       <p className="brief-question-helper brief-stagger-1">
                         {isAuditWarmup
-                          ? 'High-level details are fine \u2014 we sign a written confidentiality agreement before reviewing private code or specs.'
+                          ? 'High-level details are fine \u2014 we send a written confidentiality agreement before reviewing private code or details.'
+                          : showNdaToggle && ndaFirst
+                          ? 'High-level details are fine \u2014 private details wait for your written confidentiality agreement.'
                           : activeWarmup.goal
                           ? 'Plain words are fine \u2014 we\u2019ll build your preview from this.'
                           : session.projectType === 'website'
@@ -1071,7 +1130,7 @@ export function ScopingArchitectChat({
                           : 'Plain words are fine \u2014 e.g. \u2018a store for shoes in Lagos\u2019 or \u2018an app where students find roommates\u2019.'}
                       </p>
                       <p className="brief-expectation-line brief-stagger-1">
-                        {isAuditWarmup
+                        {isAuditWarmup || (showNdaToggle && ndaFirst)
                           ? 'NDA protected \u00b7 Confidential review'
                           : activeWarmup.goal
                           ? 'Almost there \u00b7 Free live preview'
@@ -1081,7 +1140,9 @@ export function ScopingArchitectChat({
                   )}
                   {showAddDetail && session.hasPreview && (
                     <p className="brief-question-helper brief-stagger-1">
-                      {canLiveUpdateBlueprint
+                      {isAuditWarmup
+                        ? 'Write any extra note or question below. Your Senior Engineer will include it in your confidential technical review.'
+                        : canLiveUpdateBlueprint
                         ? 'Want a different color, a new section, or an extra feature? Write it below and we will update your blueprint.'
                         : 'Write any color, layout, or feature note below. A Senior Expert will include it in your build.'}
                     </p>
@@ -1167,7 +1228,9 @@ export function ScopingArchitectChat({
                               ? 'NAME ON YOUR WEBSITE'
                               : 'NAME ON YOUR APP & SITE'
                             : isTurnZero
-                            ? 'YOUR IDEA'
+                            ? isAuditWarmup
+                              ? 'PROJECT DETAILS'
+                              : 'YOUR IDEA'
                             : 'YOUR ANSWER'}
                         </span>
                         {(hasInput || isTurnZero || isNameQuestion) && (
@@ -1209,7 +1272,9 @@ export function ScopingArchitectChat({
                           rows={isTurnZero ? 3 : 2}
                           placeholder={
                             showAddDetail && session.hasPreview
-                              ? 'e.g. Change color to green, remove red, or add a new feature...'
+                              ? isAuditWarmup
+                                ? 'e.g. Built with Flutter & Firebase, main priority is login bug fixes...'
+                                : 'e.g. Change color to green, remove red, or add a new feature...'
                               : showNdaToggle && ndaFirst
                               ? 'e.g. Social media app, fintech platform, or logistics tool...'
                               : isTurnZero && activeWarmup.goal
@@ -1307,7 +1372,9 @@ export function ScopingArchitectChat({
                       >
                         <span>
                           {showAddDetail && session.hasPreview
-                            ? canLiveUpdateBlueprint
+                            ? isAuditWarmup
+                              ? 'Save Note for Senior Engineer'
+                              : canLiveUpdateBlueprint
                               ? 'Update Blueprint'
                               : 'Save Note for Senior Expert'
                             : 'Continue'}
@@ -1337,7 +1404,11 @@ export function ScopingArchitectChat({
                             }
                           }}
                         >
-                          {session.hasPreview ? 'Return to Current Blueprint' : 'Back to preview launch'}
+                          {session.hasPreview
+                            ? isAuditWarmup
+                              ? 'Return to Project File'
+                              : 'Return to Current Blueprint'
+                            : 'Back to preview launch'}
                         </button>
                       )}
                     </div>

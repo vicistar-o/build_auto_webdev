@@ -222,6 +222,9 @@ export function PresetEntryStage({
     !/^Custom (Mobile App|Business Website)|^Website & Mobile App Platform$/i.test(activeSession.projectTitle)
       ? activeSession.projectTitle.trim()
       : '');
+  const isActiveAudit =
+    activeSession?.extractedSpec?.scopingTrack === 'audit_nda' ||
+    Boolean(activeSession?.previewHtml?.includes('ALIAX_AUDIT_BRIEF'));
   const existingTypeLabel = activeSession ? getFriendlyProjectType(activeSession.projectType) : '';
   const requestedTypeLabel = pendingSwitchType ? getFriendlyProjectType(pendingSwitchType) : '';
   const isSameProjectType = Boolean(activeSession && pendingSwitchType === activeSession.projectType);
@@ -298,7 +301,9 @@ export function PresetEntryStage({
                       ? 'Transfer under review · Usually confirmed within 30–60 mins'
                       : primaryPaid.stage1Published
                         ? 'Sample preview ready to view'
-                        : 'Senior Engineer assigned · Sample preview in progress'}
+                        : primaryPaid.scopingTrack === 'audit_nda'
+                          ? 'Senior Engineer assigned · Written NDA & technical review in progress'
+                          : 'Senior Engineer assigned · Sample preview in progress'}
                   </div>
                 </div>
                 <span className="entry-paid-amount-pill">
@@ -661,7 +666,7 @@ export function PresetEntryStage({
 
               <p className="entry-switch-desc">
                 {isSameProjectType
-                  ? `You already started this ${existingTypeLabel} project${activeSession.hasPreview ? ' and your blueprint is ready' : ''}. Would you like to continue where you stopped, or clear it and start a fresh ${requestedTypeLabel}?`
+                  ? `You already started this ${existingTypeLabel} project${activeSession.hasPreview ? (isActiveAudit ? ' and your confidential file is ready' : ' and your blueprint is ready') : ''}. Would you like to continue where you stopped, or clear it and start a fresh ${requestedTypeLabel}?`
                   : `You were working on ${existingProjectName ? `${existingProjectName} (${existingTypeLabel})` : `a ${existingTypeLabel}`}. Would you like to continue it, or clear it permanently and start fresh with a ${requestedTypeLabel}?`}
               </p>
 
