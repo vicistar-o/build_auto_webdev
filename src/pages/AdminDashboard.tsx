@@ -17,10 +17,14 @@ import type { AdminFlag, FunnelDropoffStep, ProjectSessionDTO } from '../types';
 import {
   approveAdminPayment,
   clearAllAdminData,
+  clearSavedAdminPasscode,
   deleteAdminSession,
   fetchAdminOverview,
   fetchAdminSessionDetail,
   generateAdminStage1,
+  isAdminAuthError,
+  readSavedAdminPasscode,
+  saveAdminPasscode,
   updateAdminConfig,
   updateAdminSessionManage,
   updateAdminStage1Publish,
@@ -46,8 +50,6 @@ import { AdminSettingsView } from '../components/admin/AdminSettingsView';
 import { AdminSessionSheet } from '../components/admin/AdminSessionSheet';
 import '../styles/admin.css';
 
-const PASSCODE_STORAGE_KEY = 'aliax_admin_passcode';
-
 const PAGE_TITLES: Record<AdminTab, { title: string; sub: string }> = {
   overview: { title: 'Overview', sub: 'Live funnel health, proofs & hot leads' },
   users: { title: 'Users', sub: 'Search, filter & inspect every session' },
@@ -56,9 +58,9 @@ const PAGE_TITLES: Record<AdminTab, { title: string; sub: string }> = {
 };
 
 export function AdminDashboard() {
-  const [passcode, setPasscode] = useState(
-    () => (typeof window !== 'undefined' ? window.sessionStorage.getItem(PASSCODE_STORAGE_KEY) || '' : '')
-  );
+  const [passcode, setPasscode] = useState('');
+  const [authChecking, setAuthChecking] = useState(() => Boolean(readSavedAdminPasscode()));
+  const [loggingIn, setLoggingIn] = useState(false);
   const [passInput, setPassInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -109,6 +111,32 @@ export function AdminDashboard() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [uploadingAudio, setUploadingAudio] = useState(false);
 
+  const resetAdminSession = useCallback((errorMsg = '') => {
+    clearSavedAdminPasscode();
+    setPasscode('');
+    setPassInput('');
+    setAuthError(errorMsg);
+    setMetrics(null);
+    setFunnelDropoff([]);
+    setSessions([]);
+    setInquiries([]);
+    setSelectedId(null);
+    setDetail(null);
+    setConfirmDeleteId(null);
+    setAdminNoticeMsg('');
+    setAdminNoticeIsError(false);
+    setActiveTab('overview');
+  }, []);
+
+  const handleAdminAuthError = useCallback(
+    (err: unknown): boolean => {
+      if (!isAdminAuthError(err)) return false;
+      resetAdminSession(err instanceof Error ? err.message : 'Invalid admin passcode');
+      return true;
+    },
+    [resetAdminSession]
+  );
+
   const applyOverviewData = useCallback(
     (data: Awaited<ReturnType<typeof fetchAdminOverview>>, code: string) => {
       setMetrics(data.metrics);
@@ -120,7 +148,7 @@ export function AdminDashboard() {
         openRouter: data.hasOpenRouterKey,
         korapaySecret: data.hasKorapaySecretKey,
       });
-      window.sessionStorage.setItem(PASSCODE_STORAGE_KEY, code);
+      saveAdminPasscode(code);
     },
     []
   );
@@ -133,45 +161,66 @@ export function AdminDashboard() {
         const data = await fetchAdminOverview(code);
         applyOverviewData(data, code);
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Login failed');
-        window.sessionStorage.removeItem(PASSCODE_STORAGE_KEY);
-        setPasscode('');
+        if (handleAdminAuthError(err)) return;
+        setAdminNoticeIsError(true);
+        setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to refresh dashboard');
       } finally {
         setLoading(false);
       }
     },
-    [applyOverviewData]
+    [applyOverviewData, handleAdminAuthError]
   );
 
   useEffect(() => {
-    if (!passcode) return;
+    const savedPasscode = readSavedAdminPasscode();
+    if (!savedPasscode) return;
     let active = true;
-    fetchAdminOverview(passcode)
+    fetchAdminOverview(savedPasscode)
       .then((data) => {
         if (!active) return;
-        applyOverviewData(data, passcode);
+        applyOverviewData(data, savedPasscode);
+        setPasscode(savedPasscode);
       })
       .catch((err) => {
         if (!active) return;
-        setAuthError(err instanceof Error ? err.message : 'Login failed');
-        window.sessionStorage.removeItem(PASSCODE_STORAGE_KEY);
+        if (isAdminAuthError(err)) {
+          clearSavedAdminPasscode();
+        }
         setPasscode('');
+        setAuthError('');
+      })
+      .finally(() => {
+        if (active) {
+          setAuthChecking(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [passcode, applyOverviewData]);
+  }, [applyOverviewData]);
+
+  const handleLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const candidate = passInput.trim();
+    if (!candidate || loggingIn) return;
+    setLoggingIn(true);
+    setAuthError('');
+    try {
+      const data = await fetchAdminOverview(candidate);
+      applyOverviewData(data, candidate);
+      setPasscode(candidate);
+      setPassInput('');
+    } catch (err) {
+      clearSavedAdminPasscode();
+      setPasscode('');
+      setAuthError(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
 
   const handleLogout = () => {
-    window.sessionStorage.removeItem(PASSCODE_STORAGE_KEY);
-    setPasscode('');
-    setPassInput('');
-    setAuthError('');
-    setSelectedId(null);
-    setDetail(null);
-    setConfirmDeleteId(null);
-    setAdminNoticeMsg('');
-    setActiveTab('overview');
+    resetAdminSession('');
   };
 
   const openDetail = useCallback(
@@ -212,6 +261,7 @@ export function AdminDashboard() {
         setAdminNotesDraft(res.session.adminNotes || '');
       } catch (err) {
         if (reqId !== detailRequestIdRef.current) return;
+        if (handleAdminAuthError(err)) return;
         setDetailError(err instanceof Error ? err.message : 'Failed to load dossier');
       } finally {
         if (reqId === detailRequestIdRef.current) {
@@ -219,7 +269,7 @@ export function AdminDashboard() {
         }
       }
     },
-    [passcode, sessions]
+    [passcode, sessions, handleAdminAuthError]
   );
 
   const handleCloseSheet = useCallback(() => {
@@ -241,6 +291,7 @@ export function AdminDashboard() {
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
       setManageStatusMsg(flag ? `Flagged as ${formatFlagLabel(flag)}` : 'Flag cleared');
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setManageStatusIsError(true);
       setManageStatusMsg(err instanceof Error ? err.message : 'Failed to update flag');
     } finally {
@@ -261,6 +312,7 @@ export function AdminDashboard() {
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
       setManageStatusMsg('Admin notes saved.');
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setManageStatusIsError(true);
       setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save notes');
     } finally {
@@ -285,6 +337,7 @@ export function AdminDashboard() {
         `Deleted #${res.deletedReferenceCode} (${res.deletedCounts.messages} messages, ${res.deletedCounts.telemetry} events${res.deletedCounts.proofDeleted ? ', receipt proof' : ''}).`
       );
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setAdminNoticeIsError(true);
       setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to delete session');
     } finally {
@@ -314,6 +367,7 @@ export function AdminDashboard() {
         `Cleared all user data: ${c.sessions} sessions, ${c.messages} messages, ${c.telemetry} events, ${c.payments} payments, ${c.exits} inquiries, ${c.r2Proofs} receipt proofs. Settings & audio kept.`
       );
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setAdminNoticeIsError(true);
       setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to clear user data');
     } finally {
@@ -332,6 +386,7 @@ export function AdminDashboard() {
         await openDetail(sessionId, 'dossier');
       }
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setAdminNoticeIsError(true);
       setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to approve payment');
     }
@@ -360,6 +415,7 @@ export function AdminDashboard() {
       );
       await loadOverview(passcode);
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setStage1StatusMsg(err instanceof Error ? err.message : 'Generation failed');
     } finally {
       setGeneratingStage1(false);
@@ -378,6 +434,7 @@ export function AdminDashboard() {
       );
       await loadOverview(passcode);
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setStage1StatusMsg(err instanceof Error ? err.message : 'Failed to update publish status');
     }
   };
@@ -413,6 +470,7 @@ export function AdminDashboard() {
       setSettingsMsg('Platform settings saved to Cloudflare D1.');
       await loadOverview(passcode);
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setSettingsMsg(err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSavingSettings(false);
@@ -430,6 +488,7 @@ export function AdminDashboard() {
       setSettingsMsg(`Custom woman voice uploaded to R2 (${res.audioUrl}).`);
       setAudioFile(null);
     } catch (err) {
+      if (handleAdminAuthError(err)) return;
       setSettingsMsg(err instanceof Error ? err.message : 'Audio upload failed');
     } finally {
       setUploadingAudio(false);
@@ -550,6 +609,21 @@ export function AdminDashboard() {
   };
 
   // ---------- Auth Gate ----------
+  if (authChecking) {
+    return (
+      <div className="adm-auth-wrap">
+        <div className="adm-auth-card">
+          <div className="adm-auth-mark">AX</div>
+          <h1 className="adm-auth-title">Aliax Admin</h1>
+          <div className="adm-loading" role="status" aria-live="polite" style={{ padding: '16px 0' }}>
+            <span className="adm-spin" aria-hidden="true" />
+            <span>Restoring admin session…</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!passcode) {
     return (
       <div className="adm-auth-wrap">
@@ -560,12 +634,7 @@ export function AdminDashboard() {
             Enter your admin passcode to monitor users, proofs, leads, Stage-1 prototypes, and settings.
           </p>
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (passInput.trim()) {
-                setPasscode(passInput.trim());
-              }
-            }}
+            onSubmit={(e) => void handleLoginSubmit(e)}
             style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <label htmlFor="admin-passcode-input" className="adm-sr-only">
@@ -578,6 +647,7 @@ export function AdminDashboard() {
               placeholder="Enter admin passcode"
               autoComplete="current-password"
               value={passInput}
+              disabled={loggingIn}
               onChange={(e) => setPassInput(e.target.value)}
             />
             {authError && (
@@ -585,9 +655,23 @@ export function AdminDashboard() {
                 {authError}
               </div>
             )}
-            <button id="admin-login-btn" type="submit" className="adm-auth-btn">
-              <Lock size={16} />
-              <span>Unlock Command Center</span>
+            <button
+              id="admin-login-btn"
+              type="submit"
+              className="adm-auth-btn"
+              disabled={loggingIn || !passInput.trim()}
+            >
+              {loggingIn ? (
+                <>
+                  <Loader2 size={16} style={{ animation: 'admSpin 0.8s linear infinite' }} />
+                  <span>Verifying Passcode…</span>
+                </>
+              ) : (
+                <>
+                  <Lock size={16} />
+                  <span>Unlock Command Center</span>
+                </>
+              )}
             </button>
           </form>
         </div>

@@ -29,6 +29,7 @@ const STORAGE_STEP4_PROGRESS_KEY = 'aliax_funnel_step4_progress';
 const STORAGE_ACTIVE_MODAL_KEY = 'aliax_funnel_active_modal';
 export const STORAGE_LOCAL_FUNNEL_STATE_KEY = 'aliax_funnel_local_state';
 export const STORAGE_PAID_PROJECTS_KEY = 'aliax_funnel_paid_projects';
+export const STORAGE_ADMIN_PASSCODE_KEY = 'aliax_admin_passcode';
 
 export interface LocalFunnelSnapshot {
   session: ProjectSessionDTO;
@@ -233,6 +234,47 @@ export function clearLocalFunnelState(): void {
   writeLocalFunnelState(null);
 }
 
+export function readSavedAdminPasscode(): string {
+  try {
+    if (typeof window === 'undefined') return '';
+    const saved = window.localStorage.getItem(STORAGE_ADMIN_PASSCODE_KEY);
+    return saved ? saved.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAdminPasscode(passcode: string): void {
+  const trimmed = passcode.trim();
+  if (!trimmed) {
+    clearSavedAdminPasscode();
+    return;
+  }
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(STORAGE_ADMIN_PASSCODE_KEY, trimmed);
+  } catch {
+    // Ignore storage quota / privacy blocks
+  }
+}
+
+export function clearSavedAdminPasscode(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(STORAGE_ADMIN_PASSCODE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy blocks
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(STORAGE_ADMIN_PASSCODE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy blocks
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -246,6 +288,12 @@ export function isSessionNotFoundError(err: unknown): boolean {
   if (err instanceof ApiError && err.status === 404) return true;
   const msg = err instanceof Error ? err.message : '';
   return /\b(?:project\s+)?session\s+not\s+found\b/i.test(msg);
+}
+
+export function isAdminAuthError(err: unknown): boolean {
+  if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return true;
+  const msg = err instanceof Error ? err.message : '';
+  return /\b(?:invalid\s+admin\s+passcode|unauthorized)\b/i.test(msg);
 }
 
 async function apiFetch<T>(url: string, init?: Parameters<typeof fetch>[1]): Promise<T> {
