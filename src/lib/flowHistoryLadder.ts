@@ -118,7 +118,6 @@ export function shouldResumeCommitmentModal(
     Boolean(
       session.ownershipMode ||
         session.ownerName?.trim() ||
-        session.notifContact?.trim() ||
         session.launchTimeline?.trim() ||
         session.budgetRange?.trim()
     );

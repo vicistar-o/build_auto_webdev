@@ -446,6 +446,14 @@ export function parseExtractedSpec(raw: string): ExtractedSpec {
           : parsed.scopingTrack === 'new_build'
           ? 'new_build'
           : undefined,
+      paymentPref:
+        parsed.paymentPref === 'online_paystack' ||
+        parsed.paymentPref === 'bank_transfer' ||
+        parsed.paymentPref === 'no_payment' ||
+        parsed.paymentPref === 'pins_only'
+          ? parsed.paymentPref
+          : undefined,
+      pickNameForMe: typeof parsed.pickNameForMe === 'boolean' ? parsed.pickNameForMe : undefined,
     };
   } catch {
     return fallback;

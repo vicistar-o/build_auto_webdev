@@ -3548,7 +3548,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(t2.session.isReadyForPreview).toBe(true);
     expect(fetchCount).toBe(2);
 
-    // Generate preview on Track B skips wireframe OpenRouter call completely ($0 cost!)
+    // Generate preview on Track B runs 1 fast AI executive summary call (no wireframe blueprint)
     const prevRes = await callWorker(`/api/sessions/${session.id}/generate-preview`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3561,7 +3561,7 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     expect(prevData.session.hasPreview).toBe(true);
     expect(prevData.session.previewBlueprint).toBeNull();
     expect(prevData.session.extractedSpec.scopingTrack).toBe('audit_nda');
-    expect(fetchCount).toBe(2); // Zero extra OpenRouter calls!
+    expect(fetchCount).toBe(3); // 1 executive summary call, zero wireframe calls!
 
     // Optional Track A NDA-first toggle routes a fresh-idea Turn 1 cleanly onto Track B too
     const freshNdaRes = await callWorker('/api/sessions', {
@@ -3735,5 +3735,211 @@ describe('Aliax Funnel Worker + D1/R2 End-to-End API', () => {
     const payData = (await payRes.json()) as { narration: string };
     expect(payData.narration).toContain('Confidential Setup');
     expect(payData.narration).not.toContain('Stage-1 Setup');
+  });
+
+  it('supports deterministic submit-brief for Track A (1-call name invention + explicit paymentPref) and Track B (1-call summary + 503 fallback) plus early preview unlock', async () => {
+    // 1. Track A: submit-brief with pickNameForMe + Free / No payment needed
+    const createA = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'website', visitorId: 'vis-brief-a' }),
+    });
+    const { session: sA } = (await createA.json()) as { session: { id: string } };
+
+    let aiCallsA = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (!url.startsWith('https://openrouter.ai/')) throw new Error(`Unexpected fetch: ${url}`);
+      aiCallsA += 1;
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        messages?: Array<{ role: string; content: string }>;
+      };
+      const userPrompt = body.messages?.[body.messages.length - 1]?.content || '';
+      expect(userPrompt).toContain('brand=|');
+      expect(userPrompt).toContain('payment=no_payment');
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  bn: 'Campus Roots',
+                  pal: 'forest_emerald',
+                  tag: 'Student community directory',
+                  sub: 'STUDENT HUB',
+                  hero: 'Find Verified Campus Clubs Fast',
+                  tags: ['Clubs', 'Events', 'Open'],
+                  pil: [
+                    { t: 'Easy Discovery', s: 'Browse active clubs' },
+                    { t: 'Live Events', s: 'See weekly meetups' },
+                    { t: 'Member Roster', s: 'Join with campus ID' },
+                  ],
+                  sec: 'Directory',
+                  tabs: ['Clubs', 'Events', 'Notices'],
+                  cta: 'Join Club',
+                  tiles: [
+                    { t: 'Tech Society', s: 'Coding workshops weekly', p: 'Open', b: 'OPEN', i: 'users', a: 'Open' },
+                    { t: 'Drama Troupe', s: 'Stage rehearsals Friday', p: 'Live', b: 'LIVE', i: 'calendar', a: 'View' },
+                    { t: 'Debate Club', s: 'Campus rounds monthly', p: 'Daily', b: 'JOIN', i: 'book', a: 'Join' },
+                    { t: 'Study Circle', s: 'Peer exam revision', p: 'Free', b: 'FREE', i: 'check', a: 'Open' },
+                  ],
+                  mh: 'Club Feed',
+                  rows: [
+                    { l: 'Tech Meetup', v: 'Today' },
+                    { l: 'Drama Audition', v: 'Tomorrow' },
+                    { l: 'Debate Round', v: 'Fri' },
+                    { l: 'Study Hall', v: 'Open' },
+                  ],
+                  sc: [
+                    { t: 'MEMBER APPROVAL', d: 'Admins approve campus club signups quickly.', items: ['Approve', 'Hold'] },
+                    { t: 'CLUB NOTICES', d: 'Keep member alerts and event records synced.', items: ['Event History', 'Notice Board'] },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const briefA = await callWorker(`/api/sessions/${sA.id}/submit-brief`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        intent: 'Build something new',
+        ideaText: 'Free campus club directory for students',
+        paymentOrGoal: 'Free / No payment needed',
+        pickNameForMe: true,
+        scopingTrack: 'standard',
+      }),
+    });
+    expect(briefA.status).toBe(200);
+    const briefAData = (await briefA.json()) as {
+      session: { isReadyForPreview: boolean; extractedSpec: { paymentPref?: string; pickNameForMe?: boolean } };
+    };
+    expect(briefAData.session.isReadyForPreview).toBe(true);
+    expect(briefAData.session.extractedSpec.paymentPref).toBe('no_payment');
+    expect(briefAData.session.extractedSpec.pickNameForMe).toBe(true);
+    expect(aiCallsA).toBe(0); // Zero AI calls during structured brief!
+
+    const prevA = await callWorker(`/api/sessions/${sA.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prevA.status).toBe(200);
+    const prevAData = (await prevA.json()) as {
+      session: {
+        projectTitle: string;
+        slug: string;
+        extractedSpec: { businessName: string };
+        previewBlueprint: { brandName: string };
+      };
+    };
+    expect(aiCallsA).toBe(1); // Strictly 1 AI call total!
+    expect(prevAData.session.extractedSpec.businessName).toBe('Campus Roots');
+    expect(prevAData.session.projectTitle).toBe('Campus Roots');
+    expect(prevAData.session.previewBlueprint.brandName).toBe('Campus Roots');
+    expect(prevAData.session.slug).toContain('campus-roots');
+    expect(JSON.stringify(prevAData.session.previewBlueprint)).not.toMatch(/Paystack|₦/i);
+
+    // Early WhatsApp unlock at preview_ready sets contactCaptured without moving funnel_step into Stage 4
+    const unlockA = await callWorker(`/api/sessions/${sA.id}/funnel`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        notifMethod: 'whatsapp',
+        notifContact: '08031234567',
+        notifDisplay: '+234 803 123 4567',
+        contactCaptured: true,
+        funnelStep: 'preview_ready',
+      }),
+    });
+    expect(unlockA.status).toBe(200);
+    const unlockData = (await unlockA.json()) as {
+      session: { contactCaptured: boolean; funnelStep: string; notifContact: string };
+    };
+    expect(unlockData.session.contactCaptured).toBe(true);
+    expect(unlockData.session.funnelStep).toBe('preview_ready');
+    expect(unlockData.session.notifContact).toBe('2348031234567');
+
+    // 2. Track B: 1-call executive summary succeeds cleanly, then 503 falls back cleanly
+    vi.restoreAllMocks();
+    const createB = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'both', visitorId: 'vis-brief-b' }),
+    });
+    const { session: sB } = (await createB.json()) as { session: { id: string } };
+    await callWorker(`/api/sessions/${sB.id}/submit-brief`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        intent: 'Fix or upgrade an existing one',
+        ideaText: 'app is 80% bult, fix login bugs and finish checkout',
+        paymentOrGoal: "Fix bugs & finish what's left",
+        scopingTrack: 'audit_nda',
+      }),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      mockOpenRouterScopingJson({
+        ind: 'Existing Platform Rescue',
+        plt: 'Web & Mobile App',
+        s: 'Confidential technical review covering login diagnostics and checkout completion under written NDA.',
+        m: ['Written NDA Protection', 'Login Bug Diagnostics', 'Checkout Completion Plan', 'Fixed Timeline & Cost'],
+      })
+    );
+    const prevB = await callWorker(`/api/sessions/${sB.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prevB.status).toBe(200);
+    const prevBData = (await prevB.json()) as {
+      usedFallback: boolean;
+      session: { projectTitle: string; extractedSpec: { coreSummary: string; keyModules: string[]; businessName: string } };
+    };
+    expect(prevBData.usedFallback).toBe(false);
+    expect(prevBData.session.projectTitle).toBe('');
+    expect(prevBData.session.extractedSpec.businessName).toBe('');
+    expect(prevBData.session.extractedSpec.coreSummary).toContain('login diagnostics');
+    expect(prevBData.session.extractedSpec.keyModules).toContain('Login Bug Diagnostics');
+
+    // Track B 503 fallback test
+    vi.restoreAllMocks();
+    const createBFail = await callWorker('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'mobile_app', visitorId: 'vis-brief-b-503' }),
+    });
+    const { session: sBF } = (await createBFail.json()) as { session: { id: string } };
+    await callWorker(`/api/sessions/${sBF.id}/submit-brief`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        intent: 'Build something new',
+        ideaText: 'Confidential fintech tool',
+        paymentOrGoal: 'Confidential New Project (NDA)',
+        scopingTrack: 'audit_nda',
+      }),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ error: { message: 'Service Unavailable 503' } }), { status: 503 })
+    );
+    const prevBFail = await callWorker(`/api/sessions/${sBF.id}/generate-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRegenerate: false }),
+    });
+    expect(prevBFail.status).toBe(200);
+    const prevBFailData = (await prevBFail.json()) as {
+      usedFallback: boolean;
+      session: { projectTitle: string; extractedSpec: { scopingTrack?: string; keyModules: string[] } };
+    };
+    expect(prevBFailData.usedFallback).toBe(true);
+    expect(prevBFailData.session.projectTitle).toBe('');
+    expect(prevBFailData.session.extractedSpec.scopingTrack).toBe('audit_nda');
+    expect(prevBFailData.session.extractedSpec.keyModules.length).toBeGreaterThanOrEqual(3);
   });
 });

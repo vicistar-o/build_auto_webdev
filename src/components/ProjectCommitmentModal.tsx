@@ -300,8 +300,10 @@ function ProjectCommitmentModalInner({
 
   const [notifMethod, setNotifMethod] = useState<NotifMethod>(session.notifMethod || 'whatsapp');
   const [notifContact, setNotifContact] = useState(session.notifContact || '');
+  const [editingContactFromConfirm, setEditingContactFromConfirm] = useState(false);
   const [launchTimeline, setLaunchTimeline] = useState(session.launchTimeline || '');
   const [budgetRange, setBudgetRange] = useState(session.budgetRange || '');
+  const hasEarlyContact = Boolean(session.contactCaptured && notifContact.trim());
 
   // Beat 6 Voice Note Gate
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -542,11 +544,17 @@ function ProjectCommitmentModalInner({
         case 'budget_select':
           return 'launch_timeline';
         case 'launch_timeline':
-          return hasContact ? 'notif_confirm' : 'notif_input';
+          return hasEarlyContact
+            ? hasWorkspace
+              ? 'workspace_confirm'
+              : 'workspace_entry'
+            : hasContact
+            ? 'notif_confirm'
+            : 'notif_input';
         case 'notif_confirm':
           return 'notif_input';
         case 'notif_input':
-          return 'notif_select';
+          return editingContactFromConfirm && hasWorkspace ? 'workspace_confirm' : 'notif_select';
         case 'notif_select':
           return hasWorkspace ? 'workspace_confirm' : 'workspace_entry';
         case 'workspace_confirm':
@@ -559,7 +567,7 @@ function ProjectCommitmentModalInner({
           return 'exit';
       }
     },
-    [ownerName, notifContact]
+    [ownerName, notifContact, hasEarlyContact, editingContactFromConfirm]
   );
 
   const handleForceClose = useCallback(() => {
@@ -1974,6 +1982,29 @@ function ProjectCommitmentModalInner({
                           <span className="trophy-row-label">Reference</span>
                           <span className="trophy-row-value mono">#{session.referenceCode}</span>
                         </div>
+                        {hasEarlyContact && (
+                          <div className="trophy-row">
+                            <span className="trophy-row-label">Delivery Line</span>
+                            <span className="trophy-row-value mono">
+                              {notifMethod === 'email'
+                                ? notifContact
+                                : formatPhoneDisplay(notifContact, visitorCountry)}
+                              <button
+                                type="button"
+                                className="stage4-inline-edit-link"
+                                onClick={() => {
+                                  setEditingContactFromConfirm(true);
+                                  setNavDirection('forward');
+                                  currentStepRef.current = 'notif_input';
+                                  setCurrentStep('notif_input');
+                                  onStepChange?.('notif_input', maxVisitedStepRef.current);
+                                }}
+                              >
+                                Change
+                              </button>
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1997,6 +2028,15 @@ function ProjectCommitmentModalInner({
                             'funnel',
                             'workspace_confirm'
                           );
+                          if (hasEarlyContact) {
+                            setEditingContactFromConfirm(false);
+                            syncFunnelInBackground(session.id, {
+                              funnelStep: 'launch_timeline',
+                              maxVisitedStep: 'launch_timeline',
+                            });
+                            advanceToStep('launch_timeline');
+                            return;
+                          }
                           syncFunnelInBackground(session.id, {
                             funnelStep: 'notif_select',
                             maxVisitedStep: 'notif_select',
@@ -2187,6 +2227,12 @@ function ProjectCommitmentModalInner({
                           value={notifContact}
                           onChange={(e) => setNotifContact(e.target.value)}
                         />
+                      )}
+                      {notifMethod !== 'email' && (
+                        <p className="stage4-phone-privacy-note">
+                          <Lock size={11} strokeWidth={2.4} />
+                          <span>Private &mdash; only your Senior Engineer uses this line</span>
+                        </p>
                       )}
                     </div>
 

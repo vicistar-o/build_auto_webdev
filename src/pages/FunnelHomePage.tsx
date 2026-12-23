@@ -3,20 +3,23 @@ import { useNavigate } from 'react-router-dom';
 import type {
   CommitmentStep,
   ExitView,
+  GuidedBriefDraft,
   ProjectSessionDTO,
   ProjectType,
   PublicPlatformConfig,
   SavedPaidProject,
   SavedStep4Progress,
   ScopingMessageDTO,
-  WarmupAnswers,
 } from '../types';
 
-const DEFAULT_WARMUP: WarmupAnswers = {
+const DEFAULT_BRIEF_DRAFT: GuidedBriefDraft = {
   step: 1,
-  forWho: '',
-  stage: '',
-  goal: '',
+  intent: '',
+  ideaText: '',
+  paymentOrGoal: '',
+  brandName: '',
+  scopingTrack: 'new_build',
+  isExistingProject: false,
 };
 import {
   clearLocalFunnelState,
@@ -35,6 +38,7 @@ import {
   saveCurrentSessionId,
   savePaidProject,
   sendScopingMessage,
+  submitStructuredBrief,
   writeActiveModalSnapshot,
   writeLocalFunnelState,
 } from '../lib/api';
@@ -53,7 +57,7 @@ import {
 } from '../lib/metaPixel';
 import { getLocalizedStage4Pricing } from '../lib/stage4Pricing';
 import { PresetEntryStage } from '../components/PresetEntryStage';
-import { ScopingArchitectChat } from '../components/ScopingArchitectChat';
+import { ScopingArchitectChat, type StructuredBriefPayload } from '../components/ScopingArchitectChat';
 import { BuildTheatreAndPreview } from '../components/BuildTheatreAndPreview';
 import { ProjectCommitmentModal } from '../components/ProjectCommitmentModal';
 
@@ -88,7 +92,7 @@ interface InitialFunnelBoot {
   modalOpen: boolean;
   modalInitialStep: CommitmentStep;
   modalMaxStep: CommitmentStep | null;
-  warmup: WarmupAnswers;
+  briefDraft: GuidedBriefDraft;
   triggeredFeature: string;
   animateBlueprintWiring: boolean;
 }
@@ -105,7 +109,7 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
     modalOpen: false,
     modalInitialStep: 'ownership_setup',
     modalMaxStep: null,
-    warmup: { ...DEFAULT_WARMUP },
+    briefDraft: { ...DEFAULT_BRIEF_DRAFT },
     triggeredFeature: 'Main Working System',
     animateBlueprintWiring: true,
   };
@@ -181,7 +185,9 @@ function computeInitialFunnelBoot(): InitialFunnelBoot {
       modalOpen: shouldResumeModalAtPeak,
       modalInitialStep: initialStep,
       modalMaxStep: maxStep,
-      warmup: localState.warmup ? { ...DEFAULT_WARMUP, ...localState.warmup } : { ...DEFAULT_WARMUP },
+      briefDraft: localState.briefDraft
+        ? { ...DEFAULT_BRIEF_DRAFT, ...localState.briefDraft }
+        : { ...DEFAULT_BRIEF_DRAFT },
       triggeredFeature:
         localState.triggeredFeature ||
         localState.session.triggeredFeature ||
@@ -312,7 +318,7 @@ export function FunnelHomePage() {
     initialBoot.modalInitialStep
   );
   const [modalMaxStep, setModalMaxStep] = useState<CommitmentStep | null>(initialBoot.modalMaxStep);
-  const [warmup, setWarmup] = useState<WarmupAnswers>(initialBoot.warmup);
+  const [briefDraft, setBriefDraft] = useState<GuidedBriefDraft>(initialBoot.briefDraft);
   const [modalInitialExitView, setModalInitialExitView] = useState<ExitView>('none');
   const [triggeredFeature, setTriggeredFeature] = useState(initialBoot.triggeredFeature);
 
@@ -328,7 +334,7 @@ export function FunnelHomePage() {
   const sessionRef = useRef<ProjectSessionDTO | null>(session);
   const messagesRef = useRef<ScopingMessageDTO[]>(messages);
   const modalMaxStepRef = useRef<CommitmentStep | null>(modalMaxStep);
-  const warmupRef = useRef<WarmupAnswers>(warmup);
+  const briefDraftRef = useRef<GuidedBriefDraft>(briefDraft);
   const triggeredFeatureRef = useRef<string>(triggeredFeature);
   const modalBackHandlerRef = useRef<(() => void) | null>(null);
   const scopingBackHandlerRef = useRef<(() => boolean) | null>(null);
@@ -388,7 +394,7 @@ export function FunnelHomePage() {
     sessionRef.current = session;
     messagesRef.current = messages;
     modalMaxStepRef.current = modalMaxStep;
-    warmupRef.current = warmup;
+    briefDraftRef.current = briefDraft;
     triggeredFeatureRef.current = triggeredFeature;
     if (session && !session.id.startsWith('pending_')) {
       setTelemetrySessionId(session.id);
@@ -409,7 +415,7 @@ export function FunnelHomePage() {
         );
       }
     }
-  }, [stage, modalOpen, session, messages, modalMaxStep, warmup, triggeredFeature, config?.commitmentFee]);
+  }, [stage, modalOpen, session, messages, modalMaxStep, briefDraft, triggeredFeature, config?.commitmentFee]);
 
   const shouldArmBackGuard = stage !== 'entry' || modalOpen;
 
@@ -477,11 +483,11 @@ export function FunnelHomePage() {
       modalOpen,
       currentStep: modalCurrentStep,
       maxVisitedStep: modalOpen || modalMaxStep ? modalMaxStep : null,
-      warmup,
+      briefDraft,
       triggeredFeature,
       updatedAt: Date.now(),
     });
-  }, [session, messages, stage, modalOpen, modalCurrentStep, modalMaxStep, warmup, triggeredFeature]);
+  }, [session, messages, stage, modalOpen, modalCurrentStep, modalMaxStep, briefDraft, triggeredFeature]);
 
   // Single Unified Hardware Back (popstate) Handler
   useEffect(() => {
@@ -750,9 +756,9 @@ export function FunnelHomePage() {
     setModalCurrentStep('ownership_setup');
     setModalMaxStep(null);
     modalMaxStepRef.current = null;
-    const freshWarmup: WarmupAnswers = { ...DEFAULT_WARMUP };
-    setWarmup(freshWarmup);
-    warmupRef.current = freshWarmup;
+    const freshDraft: GuidedBriefDraft = { ...DEFAULT_BRIEF_DRAFT };
+    setBriefDraft(freshDraft);
+    briefDraftRef.current = freshDraft;
     stageRef.current = 'scoping';
     setStage('scoping');
     armHistoryGuard(false);
@@ -925,25 +931,11 @@ export function FunnelHomePage() {
     try {
       const targetId = await resolveActiveSessionId();
       if (!targetId) throw new Error('Session unavailable — please restart.');
-      const curWarmup = warmupRef.current;
-      const baseParts = [curWarmup.stage, curWarmup.forWho, curWarmup.goal].filter(Boolean);
-      const warmupContext =
-        session.turnCount === 0
-          ? curWarmup.track === 'audit_nda'
-            ? `${baseParts.join(' · ')} (audit_nda)`.trim()
-            : [
-                ...baseParts,
-                curWarmup.ndaFirst ? 'Confidential NDA First (audit_nda)' : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-          : '';
       let res;
       try {
-        res = await sendScopingMessage(targetId, content, warmupContext || undefined);
+        res = await sendScopingMessage(targetId, content);
       } catch (sendErr) {
         if (!isSessionNotFoundError(sendErr)) throw sendErr;
-        // Old session was deleted on the server: silently create a fresh session and replay the user's message
         const created = await createScopingSession(session.projectType);
         if (activeFlowTokenRef.current !== flowToken) return;
         saveCurrentSessionId(created.session.id);
@@ -956,7 +948,7 @@ export function FunnelHomePage() {
         modalMaxStepRef.current = null;
         setSession(created.session);
         setMessages(created.messages);
-        res = await sendScopingMessage(created.session.id, content, warmupContext || undefined);
+        res = await sendScopingMessage(created.session.id, content);
       }
       if (activeFlowTokenRef.current !== flowToken) return;
 
@@ -1119,6 +1111,68 @@ export function FunnelHomePage() {
     }
   };
 
+  const handleCompleteBrief = async (payload: StructuredBriefPayload) => {
+    if (!session) return;
+    userInteractionVersionRef.current += 1;
+    setErrorBanner('');
+    setCameBackFromBlueprint(false);
+    const flowToken = activeFlowTokenRef.current;
+    setSendingMessage(true);
+
+    try {
+      const targetId = await resolveActiveSessionId();
+      if (!targetId) throw new Error('Session unavailable — please restart.');
+
+      let res;
+      let nextTargetId = targetId;
+      try {
+        res = await submitStructuredBrief(targetId, payload);
+      } catch (submitErr) {
+        if (!isSessionNotFoundError(submitErr)) throw submitErr;
+        const created = await createScopingSession(session.projectType);
+        if (activeFlowTokenRef.current !== flowToken) return;
+        nextTargetId = created.session.id;
+        saveCurrentSessionId(nextTargetId);
+        setTelemetrySessionId(nextTargetId);
+        setConfig(created.config);
+        writeActiveModalSnapshot(null);
+        clearStep4Progress();
+        setModalOpen(false);
+        setModalMaxStep(null);
+        modalMaxStepRef.current = null;
+        setSession(created.session);
+        setMessages(created.messages);
+        res = await submitStructuredBrief(nextTargetId, payload);
+      }
+
+      if (activeFlowTokenRef.current !== flowToken) return;
+      setSession(res.session);
+      setMessages(res.messages);
+      setSendingMessage(false);
+      await runPreviewGeneration(false, nextTargetId);
+    } catch (err) {
+      if (activeFlowTokenRef.current === flowToken) {
+        setSendingMessage(false);
+        if (isSessionNotFoundError(err)) {
+          saveCurrentSessionId(null);
+          clearStep4Progress();
+          writeActiveModalSnapshot(null);
+          clearLocalFunnelState();
+          setTelemetrySessionId(null);
+          setModalOpen(false);
+          setModalMaxStep(null);
+          modalMaxStepRef.current = null;
+          setSession(null);
+          setMessages([]);
+          setStage('entry');
+          setErrorBanner('Your previous session expired. Tap below to start a fresh one.');
+        } else {
+          setErrorBanner(err instanceof Error ? err.message : 'Unable to save brief — please retry.');
+        }
+      }
+    }
+  };
+
   const handleUpdateBlueprintWithMessage = async (changeNote: string) => {
     if (!session) return;
     userInteractionVersionRef.current += 1;
@@ -1239,9 +1293,9 @@ export function FunnelHomePage() {
     scopingBackHandlerRef.current = fn;
   }, []);
 
-  const handleWarmupChange = useCallback((next: WarmupAnswers) => {
-    warmupRef.current = next;
-    setWarmup(next);
+  const handleBriefDraftChange = useCallback((next: GuidedBriefDraft) => {
+    briefDraftRef.current = next;
+    setBriefDraft(next);
   }, []);
 
   const handleUiBackFromScoping = () => {
@@ -1340,14 +1394,14 @@ export function FunnelHomePage() {
         <ScopingArchitectChat
           session={session}
           config={config}
-          messages={messages}
           sending={sendingMessage}
           returnedFromBlueprint={cameBackFromBlueprint}
           failedDraft={failedDraft}
           onConsumeFailedDraft={() => setFailedDraft(null)}
-          warmup={warmup}
-          onWarmupChange={handleWarmupChange}
+          briefDraft={briefDraft}
+          onBriefDraftChange={handleBriefDraftChange}
           registerBackHandler={registerScopingBackHandler}
+          onCompleteBrief={handleCompleteBrief}
           onSendMessage={handleSendMessage}
           onUpdateBlueprint={handleUpdateBlueprintWithMessage}
           onGeneratePreview={() => void runPreviewGeneration(false)}
@@ -1358,8 +1412,21 @@ export function FunnelHomePage() {
       {(stage === 'building_preview' || stage === 'preview_ready') && session && (
         <BuildTheatreAndPreview
           session={session}
+          config={config}
           isBuilding={buildingPreview}
           animateWiring={animateBlueprintWiring}
+          onSessionUpdated={(updated) =>
+            setSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    ...updated,
+                    previewHtml: updated.previewHtml ?? prev.previewHtml,
+                    previewBlueprint: updated.previewBlueprint ?? prev.previewBlueprint,
+                  }
+                : updated
+            )
+          }
           onEnterMainSystem={handleEnterMainSystem}
           onBackToChat={handleUiBackFromBlueprint}
         />

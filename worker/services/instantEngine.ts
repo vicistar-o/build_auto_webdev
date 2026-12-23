@@ -1238,7 +1238,7 @@ export function extractClientSignals(
   }
   const city = extractNigerianCity(cityMessages, prevSpec.coreSummary);
   const devicePref = extractDevicePreference(allMessages);
-  const paymentPref = extractPaymentPreference(allMessages);
+  const paymentPref: PaymentPref = prevSpec.paymentPref || extractPaymentPreference(allMessages);
   const detectedFeatures = extractFeatureKeywords(domainSourceText);
 
   let brandName =

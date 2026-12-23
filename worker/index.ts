@@ -23,6 +23,7 @@ import {
 } from './services/korapay';
 import { sendTelegramAlert } from './services/notifications';
 import {
+  generateConfidentialAuditSummary,
   generateFrontPreview,
   generateStage1WorkingPrototype,
   runScopingTurn,
@@ -414,6 +415,172 @@ export default {
         });
       }
 
+      // 5b. Submit deterministic 4-step guided brief (zero multi-turn AI loops)
+      const briefMatch = path.match(/^\/api\/sessions\/([^/]+)\/submit-brief$/);
+      if (briefMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(briefMatch[1]);
+        const session = await findSessionByIdOrSlug(env.DB, sessionId);
+        if (!session) return errorResponse('Session not found', 404);
+
+        const body = await readJsonBody<{
+          intent?: string;
+          ideaText?: string;
+          paymentOrGoal?: string;
+          brandName?: string;
+          pickNameForMe?: boolean;
+          scopingTrack?: 'standard' | 'audit_nda';
+        }>(request);
+
+        const ideaText = (body.ideaText || '').trim();
+        if (!ideaText) return errorResponse('ideaText is required');
+        if (ideaText.length > 2000) return errorResponse('ideaText too long (max 2000 characters)');
+
+        const intent = (body.intent || '').trim().slice(0, 120);
+        const paymentOrGoal = (body.paymentOrGoal || '').trim().slice(0, 160);
+        const track: 'new_build' | 'audit_nda' =
+          body.scopingTrack === 'audit_nda' ? 'audit_nda' : 'new_build';
+
+        let paymentPref: 'online_paystack' | 'bank_transfer' | 'no_payment' | 'pins_only' | undefined;
+        if (track === 'new_build' && paymentOrGoal) {
+          if (/pay online/i.test(paymentOrGoal)) {
+            paymentPref = 'online_paystack';
+          } else if (/bank transfer|pay on delivery/i.test(paymentOrGoal)) {
+            paymentPref = 'bank_transfer';
+          } else if (/free|no payment/i.test(paymentOrGoal)) {
+            paymentPref = 'no_payment';
+          } else if (/member accounts|access pins/i.test(paymentOrGoal)) {
+            paymentPref = 'pins_only';
+          }
+        }
+
+        const pickNameForMe = Boolean(track === 'new_build' && body.pickNameForMe);
+        const cleanBrand =
+          track === 'audit_nda' || pickNameForMe
+            ? ''
+            : (body.brandName || '').trim().slice(0, 60);
+
+        const prevSpec = parseExtractedSpec(session.extracted_spec_json);
+        const nextSpec = {
+          ...prevSpec,
+          businessName: cleanBrand,
+          projectTitle: cleanBrand,
+          coreSummary: ideaText.slice(0, 400),
+          industry:
+            track === 'audit_nda'
+              ? prevSpec.industry || 'Existing System & NDA Review'
+              : prevSpec.industry || 'Custom Software',
+          platforms:
+            session.project_type === 'mobile_app'
+              ? 'Android & iOS App'
+              : session.project_type === 'website'
+              ? 'Web Platform'
+              : 'Website, Android & iOS',
+          scopingTrack: track,
+          paymentPref,
+          pickNameForMe: Boolean(track === 'new_build' && (pickNameForMe || !cleanBrand)),
+          scopingPillars: { idea: true, actions: true, access: true, name: true },
+          scopingSource: 'ai' as const,
+        };
+
+        const sectorHint = [
+          intent,
+          paymentOrGoal,
+          track === 'audit_nda' ? '(audit_nda)' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 240);
+
+        const resolvedTitle = track === 'audit_nda' ? '' : cleanBrand || session.project_title;
+        const nextSlug = cleanBrand
+          ? slugifyProject(cleanBrand, session.reference_code)
+          : session.slug;
+
+        const transcriptInserts = [
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'assistant', ?, '[]')`
+          ).bind(session.id, 'What are you looking to do?'),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'user', ?, '[]')`
+          ).bind(session.id, intent || (track === 'audit_nda' ? 'Confidential / Existing Project' : 'Build something new')),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'assistant', ?, '[]')`
+          ).bind(
+            session.id,
+            track === 'audit_nda'
+              ? 'What needs fixing, finishing, or adding?'
+              : 'Tell us what you want to build'
+          ),
+          env.DB.prepare(
+            `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+             VALUES (?, 'user', ?, '[]')`
+          ).bind(session.id, ideaText),
+        ];
+
+        if (paymentOrGoal) {
+          transcriptInserts.push(
+            env.DB.prepare(
+              `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+               VALUES (?, 'assistant', ?, '[]')`
+            ).bind(
+              session.id,
+              track === 'audit_nda'
+                ? 'What do you need help with most?'
+                : 'Will people pay on this project?'
+            ),
+            env.DB.prepare(
+              `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+               VALUES (?, 'user', ?, '[]')`
+            ).bind(session.id, paymentOrGoal)
+          );
+        }
+
+        if (track === 'new_build') {
+          transcriptInserts.push(
+            env.DB.prepare(
+              `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+               VALUES (?, 'assistant', ?, '[]')`
+            ).bind(session.id, 'What name should appear on your preview?'),
+            env.DB.prepare(
+              `INSERT INTO scoping_messages (session_id, role, content, suggested_replies_json)
+               VALUES (?, 'user', ?, '[]')`
+            ).bind(session.id, cleanBrand || 'Pick a working name for me')
+          );
+        }
+
+        await env.DB.batch([
+          ...transcriptInserts,
+          env.DB.prepare(
+            `UPDATE project_sessions
+             SET turn_count = 1,
+                 readiness_percent = 100,
+                 is_ready_for_preview = 1,
+                 extracted_spec_json = ?,
+                 project_title = ?,
+                 slug = ?,
+                 sector_hint = ?,
+                 updated_at = datetime('now')
+             WHERE id = ?`
+          ).bind(JSON.stringify(nextSpec), resolvedTitle, nextSlug, sectorHint, session.id),
+        ]);
+
+        const updatedSession = await findSessionByIdOrSlug(env.DB, session.id);
+        const updatedMessages = await getSessionMessages(env.DB, session.id);
+        return jsonResponse({
+          session: updatedSession ? serializeSessionForClient(updatedSession) : null,
+          messages: updatedMessages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            suggestedReplies: safeJsonArray(m.suggested_replies_json),
+            createdAt: m.created_at,
+          })),
+        });
+      }
+
       // 6. Generate custom Front Product Hub Preview (max 2 generations per session)
       const previewMatch = path.match(/^\/api\/sessions\/([^/]+)\/generate-preview$/);
       if (previewMatch && method === 'POST') {
@@ -458,23 +625,32 @@ export default {
         const history = await getSessionMessages(env.DB, session.id);
         const spec = parseExtractedSpec(session.extracted_spec_json);
 
-        // Track B (Existing Codebase / Confidential NDA): zero wireframe AI call — render Audit Brief immediately
+        // Track B (Existing Codebase / Confidential NDA): 1 fast AI executive summary call (deterministic fallback on failure)
         if (spec.scopingTrack === 'audit_nda') {
+          const summaryRes = await generateConfidentialAuditSummary({
+            apiKey: env.OPENROUTER_API_KEY,
+            config,
+            projectType: session.project_type,
+            history,
+            spec,
+            visitorCountry: session.visitor_country || 'NG',
+          });
           await env.DB.prepare(
             `UPDATE project_sessions
-             SET preview_html = ?,
+             SET extracted_spec_json = ?,
+                 preview_html = ?,
                  preview_generation_count = CASE WHEN preview_generation_count = 0 THEN 1 ELSE preview_generation_count END,
                  funnel_step = 'preview_ready',
                  updated_at = datetime('now')
              WHERE id = ?`
           )
-            .bind('<!-- ALIAX_AUDIT_BRIEF -->', session.id)
+            .bind(JSON.stringify(summaryRes.spec), '<!-- ALIAX_AUDIT_BRIEF -->', session.id)
             .run();
 
           const updated = await findSessionByIdOrSlug(env.DB, session.id);
           return jsonResponse({
             session: updated ? serializeSessionForClient(updated) : null,
-            usedFallback: false,
+            usedFallback: summaryRes.usedFallback,
           });
         }
 
@@ -488,15 +664,42 @@ export default {
           visitorCountry: session.visitor_country || 'NG',
         });
 
+        const shouldSaveInventedName = Boolean(
+          generated.inventedBrandName && !spec.businessName?.trim()
+        );
+        const nextSpec = shouldSaveInventedName
+          ? {
+              ...spec,
+              businessName: generated.inventedBrandName!,
+              projectTitle: generated.inventedBrandName!,
+              pickNameForMe: false,
+            }
+          : spec;
+        const nextProjectTitle = shouldSaveInventedName
+          ? generated.inventedBrandName!
+          : session.project_title;
+        const nextSlug = shouldSaveInventedName
+          ? slugifyProject(generated.inventedBrandName!, session.reference_code)
+          : session.slug;
+
         await env.DB.prepare(
           `UPDATE project_sessions
-           SET preview_html = ?,
+           SET extracted_spec_json = ?,
+               project_title = ?,
+               slug = ?,
+               preview_html = ?,
                preview_generation_count = preview_generation_count + 1,
                funnel_step = 'preview_ready',
                updated_at = datetime('now')
            WHERE id = ?`
         )
-          .bind(generated.html, session.id)
+          .bind(
+            JSON.stringify(nextSpec),
+            nextProjectTitle,
+            nextSlug,
+            generated.html,
+            session.id
+          )
           .run();
 
         const updated = await findSessionByIdOrSlug(env.DB, session.id);
@@ -633,6 +836,8 @@ export default {
           const leadAlertTitle =
             updatedSpec.scopingTrack === 'audit_nda'
               ? 'New Lead Contact Captured [NDA / EXISTING PROJECT]'
+              : body.funnelStep === 'preview_ready'
+              ? 'New Lead Contact Captured (Preview Unlock)'
               : 'New Lead Contact Captured (Step 3)';
           ctx.waitUntil(
             sendTelegramAlert(config, env, leadAlertTitle, [

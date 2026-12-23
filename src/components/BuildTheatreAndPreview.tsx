@@ -1,20 +1,48 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Layers, ShieldCheck, X } from 'lucide-react';
-import type { ProjectSessionDTO } from '../types';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Layers,
+  Lock,
+  MessageSquare,
+  ShieldCheck,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
+import { patchFunnelState } from '../lib/api';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
 import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 import { triggerHaptic } from '../lib/haptics';
+import {
+  formatPhoneDisplay,
+  getDefaultDialCode,
+  isNigerianPhoneComplete,
+  isValidInternationalOrNgPhone,
+  sanitizeNigerianPhoneInput,
+} from '../lib/phoneUtils';
+import { trackMetaAddToCart, trackMetaLead } from '../lib/metaPixel';
+import { getLocalizedStage4Pricing } from '../lib/stage4Pricing';
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
+  config: PublicPlatformConfig;
   isBuilding: boolean;
   animateWiring?: boolean;
+  onSessionUpdated?: (updated: ProjectSessionDTO) => void;
   onEnterMainSystem: (featureLabel: string) => void;
   onBackToChat: () => void;
 }
 
-function BuildLoadingTheatre({ projectName }: { projectName: string }) {
+function BuildLoadingTheatre({
+  projectName,
+  isAuditTrack,
+}: {
+  projectName: string;
+  isAuditTrack: boolean;
+}) {
   const [buildStep, setBuildStep] = useState(0);
   const [draftPercent, setDraftPercent] = useState(15);
 
@@ -32,10 +60,10 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
     let rafId = 0;
     const tick = (now: number) => {
       const elapsed = (now - start) / 1000;
-      const progress = 1 - Math.exp(-elapsed * 0.58);
-      const next = Math.min(96, Math.round(15 + (96 - 15) * progress));
+      const progress = 1 - Math.exp(-elapsed * 0.62);
+      const next = Math.min(95, Math.round(15 + (95 - 15) * progress));
       setDraftPercent(next);
-      if (next < 96) {
+      if (next < 95) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -43,11 +71,17 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  const steps = [
-    `Mapping ${projectName} screens`,
-    'Structuring mobile & admin controls',
-    'Wiring your system blueprint',
-  ];
+  const steps = isAuditTrack
+    ? [
+        'Preparing written NDA protection',
+        'Structuring technical review focus',
+        'Drafting your confidential project file',
+      ]
+    : [
+        `Mapping ${projectName} screens`,
+        'Structuring mobile & admin controls',
+        'Wiring your system blueprint',
+      ];
 
   return (
     <section className="bpa-theatre-screen anim-stage-enter" aria-live="polite">
@@ -56,16 +90,19 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
           <EngineeringMotionMark size={44} />
           <div className="bpa-theatre-heading-col">
             <span className="bpa-theatre-kicker">ALIAX ENGINEERING DESK</span>
-            <h2 className="bpa-theatre-title">Drafting {projectName}</h2>
+            <h2 className="bpa-theatre-title">
+              {isAuditTrack ? 'Drafting Confidential File' : `Drafting ${projectName}`}
+            </h2>
           </div>
         </div>
 
-        {/* Live SVG CAD Schematic Drawing Preview */}
         <div className="bpa-cad-sketch-box">
           <div className="bpa-cad-sketch-head">
             <div className="bpa-cad-sketch-title">
               <span className="brief-spec-pulse-dot" />
-              <span>SYSTEM BLUEPRINT · WIRING LAYOUT</span>
+              <span>
+                {isAuditTrack ? 'CONFIDENTIAL REVIEW · STRUCTURING' : 'SYSTEM BLUEPRINT · WIRING LAYOUT'}
+              </span>
             </div>
             <span className="bpa-cad-percent" aria-live="off">
               {draftPercent}%
@@ -73,7 +110,6 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
           </div>
 
           <svg className="bpa-cad-svg" viewBox="0 0 360 156" fill="none" aria-hidden="true">
-            {/* Desktop Frame Outline */}
             <rect
               x="8"
               y="10"
@@ -88,8 +124,6 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
             <circle cx="19" cy="19" r="2.6" fill="#00c46a" className="bpa-cad-node-pulse" />
             <circle cx="28" cy="19" r="2.6" fill="#cbd5e1" />
             <circle cx="37" cy="19" r="2.6" fill="#cbd5e1" />
-
-            {/* Sidebar & Hero inside Desktop */}
             <rect
               x="16"
               y="36"
@@ -115,47 +149,21 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
             <rect x="58" y="78" width="56" height="28" rx="4" stroke="#94a3b8" strokeWidth="1.1" className="bpa-cad-draw-3" />
             <rect x="122" y="78" width="56" height="28" rx="4" stroke="#94a3b8" strokeWidth="1.1" className="bpa-cad-draw-3" />
             <rect x="58" y="114" width="120" height="22" rx="4" fill="#052617" fillOpacity="0.1" stroke="#052617" strokeWidth="1.1" className="bpa-cad-draw-3" />
-
-            {/* Connector 1 */}
-            <line
-              x1="188"
-              y1="78"
-              x2="206"
-              y2="78"
-              stroke="#00c46a"
-              strokeWidth="1.6"
-              strokeDasharray="3 3"
-              className="bpa-cad-wire-flow"
-            />
+            <line x1="188" y1="78" x2="206" y2="78" stroke="#00c46a" strokeWidth="1.6" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
             <circle cx="188" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
             <circle cx="206" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
-
-            {/* Mobile Phone Frame */}
-            <rect
-              x="208"
-              y="18"
-              width="60"
-              height="120"
-              rx="10"
-              stroke="#052617"
-              strokeWidth="1.5"
-              className="bpa-cad-draw-2"
-            />
+            <rect x="208" y="18" width="60" height="120" rx="10" stroke="#052617" strokeWidth="1.5" className="bpa-cad-draw-2" />
             <rect x="228" y="24" width="20" height="3" rx="1.5" fill="#052617" />
             <rect x="216" y="36" width="44" height="18" rx="3" fill="#e7f5ee" stroke="#00c46a" strokeWidth="1" className="bpa-cad-node-pulse" />
             <rect x="216" y="60" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
             <rect x="216" y="80" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
             <rect x="216" y="100" width="44" height="14" rx="3" stroke="#cbd5e1" strokeWidth="1" className="bpa-cad-draw-3" />
-
-            {/* Connectors to Backend Modules */}
             <line x1="270" y1="42" x2="290" y2="42" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
             <line x1="270" y1="78" x2="290" y2="78" stroke="#00c46a" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
             <line x1="270" y1="114" x2="290" y2="114" stroke="#052617" strokeWidth="1.3" strokeDasharray="3 3" className="bpa-cad-wire-flow" />
             <circle cx="290" cy="42" r="2.2" fill="#052617" className="bpa-cad-node-pulse" />
             <circle cx="290" cy="78" r="2.4" fill="#00c46a" className="bpa-cad-node-pulse" />
             <circle cx="290" cy="114" r="2.2" fill="#052617" className="bpa-cad-node-pulse" />
-
-            {/* 3 System Module Cards */}
             <rect x="292" y="24" width="60" height="32" rx="5" stroke="#052617" strokeWidth="1.2" className="bpa-cad-draw-3" />
             <rect x="292" y="62" width="60" height="32" rx="5" stroke="#00c46a" strokeWidth="1.2" className="bpa-cad-draw-3" />
             <rect x="292" y="100" width="60" height="32" rx="5" stroke="#052617" strokeWidth="1.2" className="bpa-cad-draw-3" />
@@ -188,15 +196,32 @@ function BuildLoadingTheatre({ projectName }: { projectName: string }) {
 
 export function BuildTheatreAndPreview({
   session,
+  config,
   isBuilding,
   animateWiring = true,
+  onSessionUpdated,
   onEnterMainSystem,
   onBackToChat,
 }: BuildTheatreAndPreviewProps) {
   const [wiringDone, setWiringDone] = useState(!animateWiring);
   const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
 
-  const isAuditTrack = session.extractedSpec?.scopingTrack === 'audit_nda';
+  // Early 95%-Ready Phone-Only Unlock State (WhatsApp default | Phone/SMS)
+  const [unlockChannel, setUnlockChannel] = useState<'whatsapp' | 'sms'>('whatsapp');
+  const [unlockPhone, setUnlockPhone] = useState(session.notifContact || '');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+
+  const isAuditTrack =
+    session.extractedSpec?.scopingTrack === 'audit_nda' ||
+    Boolean(session.previewHtml?.includes('ALIAX_AUDIT_BRIEF'));
+  const isLockedBehindContact = !session.contactCaptured;
+
+  const visitorCountry = (session.visitorCountry || 'NG').trim().toUpperCase() || 'NG';
+  const isNgMarket = visitorCountry === 'NG';
+  const defaultDialCode = getDefaultDialCode(visitorCountry);
+  const pricing = getLocalizedStage4Pricing(visitorCountry, config.commitmentFee || 5000);
+  const phoneValid = isValidInternationalOrNgPhone(unlockPhone, visitorCountry);
 
   useScrollDepthTracker(session.id, isBuilding ? '' : 'preview_ready');
 
@@ -211,12 +236,12 @@ export function BuildTheatreAndPreview({
         projectType: session.projectType,
         hasBlueprint: Boolean(session.previewBlueprint),
         scopingTrack: isAuditTrack ? 'audit_nda' : 'new_build',
+        lockedBehindContact: isLockedBehindContact,
       }
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id, isBuilding, isAuditTrack]);
 
-  // Keep postMessage bridge active only if viewing legacy raw-HTML preview
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; feature?: string } | null;
@@ -243,11 +268,215 @@ export function BuildTheatreAndPreview({
   );
 
   const projectName =
-    session.extractedSpec.businessName || session.projectTitle || 'Your Project';
+    session.previewBlueprint?.brandName ||
+    session.extractedSpec.businessName ||
+    session.projectTitle ||
+    'Your Project';
+
+  const handleUnlockSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (unlockBusy) return;
+    if (!phoneValid) {
+      setUnlockError(
+        isNgMarket
+          ? 'Enter a valid 11-digit Nigerian number (e.g. 0803 860 1217).'
+          : `Enter a valid phone number starting with ${defaultDialCode}.`
+      );
+      return;
+    }
+
+    setUnlockBusy(true);
+    setUnlockError('');
+    triggerHaptic('heavy');
+    const cleanPhone = unlockPhone.trim();
+    const display = formatPhoneDisplay(cleanPhone, visitorCountry);
+
+    try {
+      const res = await patchFunnelState(session.id, {
+        notifMethod: unlockChannel,
+        notifContact: cleanPhone,
+        notifDisplay: display,
+        contactCaptured: true,
+        funnelStep: 'preview_ready',
+      });
+      recordTelemetryEvent(session.id, 'unlocked_preview_with_contact', 'conversion', 'preview_ready', {
+        channel: unlockChannel,
+        track: isAuditTrack ? 'audit_nda' : 'new_build',
+      });
+      trackMetaLead(
+        session.id,
+        session.projectType,
+        projectName,
+        pricing.commitmentAmount,
+        pricing.currency
+      );
+      trackMetaAddToCart(
+        session.id,
+        session.projectType,
+        pricing.commitmentAmount,
+        pricing.currency,
+        projectName
+      );
+      if (res?.session) {
+        onSessionUpdated?.(res.session);
+      } else {
+        onSessionUpdated?.({
+          ...session,
+          notifMethod: unlockChannel,
+          notifContact: cleanPhone,
+          notifDisplay: display,
+          contactCaptured: true,
+        });
+      }
+      triggerHaptic('celebration');
+    } catch (err) {
+      setUnlockError(
+        err instanceof Error ? err.message : 'Could not save your number — please try again.'
+      );
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
 
   if (isBuilding) {
-    return <BuildLoadingTheatre key={projectName} projectName={projectName} />;
+    return <BuildLoadingTheatre key={projectName} projectName={projectName} isAuditTrack={isAuditTrack} />;
   }
+
+  const unlockOverlay = isLockedBehindContact ? (
+    <div className="bpa-unlock-overlay" role="dialog" aria-modal="true" aria-labelledby="bpa-unlock-title">
+      <div className="bpa-unlock-card anim-stage-enter">
+        <div className="bpa-unlock-badge">
+          {isAuditTrack ? (
+            <>
+              <ShieldCheck size={14} strokeWidth={2.5} />
+              <span>Confidential File Ready &middot; NDA Protected</span>
+            </>
+          ) : (
+            <>
+              <CheckCircle2 size={14} strokeWidth={2.5} />
+              <span>{projectName} Preview Ready</span>
+            </>
+          )}
+        </div>
+
+        <h1 id="bpa-unlock-title" className="bpa-unlock-title">
+          {isAuditTrack
+            ? 'Enter your WhatsApp number to open your confidential file'
+            : 'Enter your WhatsApp number to unlock & save your preview'}
+        </h1>
+        <p className="bpa-unlock-sub">
+          {isAuditTrack
+            ? 'Opens immediately here — and reserves where we send your written confidentiality agreement (NDA).'
+            : "Opens immediately on this screen — plus saves your private link so you don't lose it."}
+        </p>
+
+        <div className="bpa-unlock-channel-tabs" role="tablist" aria-label="Phone contact method">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={unlockChannel === 'whatsapp'}
+            className={`bpa-unlock-tab ${unlockChannel === 'whatsapp' ? 'is-active' : ''}`}
+            onClick={() => {
+              setUnlockChannel('whatsapp');
+              setUnlockError('');
+            }}
+          >
+            <MessageSquare size={14} strokeWidth={2.3} />
+            <span>WhatsApp</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={unlockChannel === 'sms'}
+            className={`bpa-unlock-tab ${unlockChannel === 'sms' ? 'is-active' : ''}`}
+            onClick={() => {
+              setUnlockChannel('sms');
+              setUnlockError('');
+            }}
+          >
+            <Smartphone size={14} strokeWidth={2.3} />
+            <span>Phone / SMS</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleUnlockSubmit} className="bpa-unlock-form">
+          <label htmlFor="preview-unlock-phone" className="sr-only">
+            {unlockChannel === 'whatsapp' ? 'WhatsApp number' : 'Phone number'}
+          </label>
+          {isNgMarket && !unlockPhone.trim().startsWith('+') ? (
+            <div className="phone-input-wrap">
+              <span className="phone-prefix">+234</span>
+              <input
+                id="preview-unlock-phone"
+                type="tel"
+                inputMode="tel"
+                className="phone-input"
+                placeholder="0803 860 1217"
+                value={unlockPhone}
+                disabled={unlockBusy}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw.trim().startsWith('+')) {
+                    setUnlockPhone(raw);
+                  } else {
+                    const sanitized = sanitizeNigerianPhoneInput(raw);
+                    setUnlockPhone(sanitized);
+                    if (isNigerianPhoneComplete(sanitized)) {
+                      triggerHaptic('accountFilled');
+                    }
+                  }
+                  if (unlockError) setUnlockError('');
+                }}
+              />
+            </div>
+          ) : (
+            <input
+              id="preview-unlock-phone"
+              type="tel"
+              inputMode="tel"
+              className="modal-input mono"
+              placeholder={`${defaultDialCode} 7911 123456`}
+              value={unlockPhone}
+              disabled={unlockBusy}
+              onChange={(e) => {
+                setUnlockPhone(e.target.value);
+                if (unlockError) setUnlockError('');
+              }}
+            />
+          )}
+
+          <p className="bpa-unlock-privacy-note">
+            <Lock size={12} strokeWidth={2.4} />
+            <span>
+              No spam calls. Strictly private &middot; {config.companyName} (CAC {config.cacNumber})
+            </span>
+          </p>
+
+          {unlockError && (
+            <p className="bpa-unlock-error" role="alert">
+              {unlockError}
+            </p>
+          )}
+
+          <button
+            id="unlock-preview-submit-btn"
+            type="submit"
+            className={`bpa-proceed-cta anim-sheen bpa-unlock-cta ${phoneValid ? 'is-ready' : ''}`}
+            disabled={unlockBusy}
+          >
+            <span>
+              {unlockBusy
+                ? 'Unlocking...'
+                : isAuditTrack
+                ? 'Open Confidential Project File'
+                : 'Unlock & Open My Free Preview'}
+            </span>
+            <ArrowRight size={17} strokeWidth={2.5} />
+          </button>
+        </form>
+      </div>
+    </div>
+  ) : null;
 
   if (isAuditTrack) {
     const auditSummary =
@@ -258,32 +487,22 @@ export function BuildTheatreAndPreview({
         ? session.extractedSpec.keyModules
         : [
             'Written NDA Protection',
-            'Codebase & Bug Audit',
-            'Feature Upgrade Plan',
-            'Fixed Timeline & Quote',
+            'Codebase & Bug Diagnostics',
+            'Feature Completion Roadmap',
+            'Fixed Timeline & Cost Plan',
           ];
+
     return (
       <section className="bpa-stage-shell">
         <div className="bpa-topbar-wrap">
           <div className="bpa-topbar-pill">
-            <button
-              type="button"
-              className="bpa-back-btn"
-              onClick={onBackToChat}
-              aria-label="Back"
-            >
+            <button type="button" className="bpa-back-btn" onClick={onBackToChat} aria-label="Back">
               <ArrowLeft size={15} strokeWidth={2.4} />
               <span>Back</span>
             </button>
 
             <div className="bpa-topbar-center">
-              <img
-                src="/aliax-logo.svg"
-                alt="Aliax"
-                width={20}
-                height={20}
-                className="bpa-topbar-logo"
-              />
+              <img src="/aliax-logo.svg" alt="Aliax" width={20} height={20} className="bpa-topbar-logo" />
               <span className="bpa-topbar-wordmark">aliax</span>
             </div>
 
@@ -294,7 +513,11 @@ export function BuildTheatreAndPreview({
           </div>
         </div>
 
-        <div className="bpa-canvas-container" style={{ maxWidth: 560, paddingBottom: 112 }}>
+        <div
+          className={`bpa-canvas-container ${isLockedBehindContact ? 'bpa-blurred-preview-underlay' : ''}`}
+          style={{ maxWidth: 560, paddingBottom: 112 }}
+          aria-hidden={isLockedBehindContact || undefined}
+        >
           <div
             className="brief-card anim-stage-enter"
             style={{
@@ -327,7 +550,7 @@ export function BuildTheatreAndPreview({
                 }}
               >
                 <ShieldCheck size={14} strokeWidth={2.4} />
-                <span>NDA · WRITTEN CONFIDENTIALITY PROTECTED</span>
+                <span>NDA &middot; WRITTEN CONFIDENTIALITY PROTECTED</span>
               </div>
               <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.25 }}>
                 Confidential Technical Review File
@@ -344,7 +567,7 @@ export function BuildTheatreAndPreview({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
                   {[
                     '1-Page Written Confidentiality / NDA Agreement before reviewing private code or specs',
-                    'Senior Engineer review of your existing system, bugs, or upgrade goals',
+                    'Senior Engineer review of your project goals, bugs, or technical scope',
                     'Clear written technical plan, timeline, and fixed cost before any large engineering fee',
                   ].map((line) => (
                     <div
@@ -384,60 +607,52 @@ export function BuildTheatreAndPreview({
           </div>
         </div>
 
-        <div className="bpa-sticky-dock is-ready">
-          <div className="bpa-sticky-inner">
-            <div className="bpa-sticky-meta">
-              <span className="bpa-sticky-meta-dot" />
-              <span>Written NDA &amp; Senior Engineer Technical Review</span>
+        {unlockOverlay}
+
+        {!isLockedBehindContact && (
+          <div className="bpa-sticky-dock is-ready">
+            <div className="bpa-sticky-inner">
+              <div className="bpa-sticky-meta">
+                <span className="bpa-sticky-meta-dot" />
+                <span>Written NDA &amp; Senior Engineer Technical Review</span>
+              </div>
+              <button
+                id="open-commitment-modal-btn"
+                type="button"
+                className="bpa-proceed-cta anim-sheen"
+                onClick={() => {
+                  triggerHaptic('heavy');
+                  recordTelemetryEvent(
+                    session.id,
+                    'clicked_proceed_to_development',
+                    'funnel',
+                    'preview_ready',
+                    { feature: 'Confidential Technical Review', source: 'audit_brief_dock' }
+                  );
+                  onEnterMainSystem('Confidential Technical Review');
+                }}
+              >
+                <span>Proceed to Project Setup</span>
+                <ArrowRight size={18} strokeWidth={2.4} />
+              </button>
             </div>
-            <button
-              id="open-commitment-modal-btn"
-              type="button"
-              className="bpa-proceed-cta anim-sheen"
-              onClick={() => {
-                triggerHaptic('heavy');
-                recordTelemetryEvent(
-                  session.id,
-                  'clicked_proceed_to_development',
-                  'funnel',
-                  'preview_ready',
-                  { feature: 'Confidential Technical Review', source: 'audit_brief_dock' }
-                );
-                onEnterMainSystem('Confidential Technical Review');
-              }}
-            >
-              <span>Proceed to Project Setup</span>
-              <ArrowRight size={18} strokeWidth={2.4} />
-            </button>
           </div>
-        </div>
+        )}
       </section>
     );
   }
 
   return (
     <section className="bpa-stage-shell">
-      {/* Clean Floating Light Pill Top Bar */}
       <div className="bpa-topbar-wrap">
         <div className="bpa-topbar-pill">
-          <button
-            type="button"
-            className="bpa-back-btn"
-            onClick={onBackToChat}
-            aria-label="Back"
-          >
+          <button type="button" className="bpa-back-btn" onClick={onBackToChat} aria-label="Back">
             <ArrowLeft size={15} strokeWidth={2.4} />
             <span>Back</span>
           </button>
 
           <div className="bpa-topbar-center">
-            <img
-              src="/aliax-logo.svg"
-              alt="Aliax"
-              width={20}
-              height={20}
-              className="bpa-topbar-logo"
-            />
+            <img src="/aliax-logo.svg" alt="Aliax" width={20} height={20} className="bpa-topbar-logo" />
             <span className="bpa-topbar-wordmark">aliax</span>
           </div>
 
@@ -448,13 +663,15 @@ export function BuildTheatreAndPreview({
         </div>
       </div>
 
-      {/* Main Blueprint Graph-Paper Viewport */}
-      <div className="bpa-canvas-container">
+      <div
+        className={`bpa-canvas-container ${isLockedBehindContact ? 'bpa-blurred-preview-underlay' : ''}`}
+        aria-hidden={isLockedBehindContact || undefined}
+      >
         {session.previewBlueprint ? (
           <InteractivePreviewCanvas
             key={`${session.id}-${session.previewGenerationCount}`}
             blueprint={session.previewBlueprint}
-            animateWiring={animateWiring}
+            animateWiring={isLockedBehindContact ? false : animateWiring}
             onInspectFeature={handleInspectFeature}
             onWiringComplete={handleWiringComplete}
           />
@@ -469,8 +686,9 @@ export function BuildTheatreAndPreview({
         ) : null}
       </div>
 
-      {/* Non-Jarring Feature Inspection Sheet (appears cleanly when user clicks an action inside blueprint) */}
-      {inspectedFeature && (
+      {unlockOverlay}
+
+      {!isLockedBehindContact && inspectedFeature && (
         <div className="bpa-inspect-toast-wrap" role="dialog" aria-label="Blueprint feature note">
           <div className="bpa-inspect-sheet anim-stage-enter">
             <div className="bpa-inspect-head">
@@ -526,34 +744,35 @@ export function BuildTheatreAndPreview({
         </div>
       )}
 
-      {/* Calm Frosted-Light Sticky Development Bar */}
-      <div className={`bpa-sticky-dock ${wiringDone ? 'is-ready' : ''}`}>
-        <div className="bpa-sticky-inner">
-          <div className="bpa-sticky-meta">
-            <span className="bpa-sticky-meta-dot" />
-            <span>Senior Engineer Review &amp; Sample Preview</span>
+      {!isLockedBehindContact && (
+        <div className={`bpa-sticky-dock ${wiringDone ? 'is-ready' : ''}`}>
+          <div className="bpa-sticky-inner">
+            <div className="bpa-sticky-meta">
+              <span className="bpa-sticky-meta-dot" />
+              <span>Senior Engineer Review &amp; Sample Preview</span>
+            </div>
+            <button
+              id="open-commitment-modal-btn"
+              type="button"
+              className="bpa-proceed-cta anim-sheen"
+              onClick={() => {
+                triggerHaptic('heavy');
+                recordTelemetryEvent(
+                  session.id,
+                  'clicked_proceed_to_development',
+                  'funnel',
+                  'preview_ready',
+                  { feature: 'Proceed to Development', source: 'sticky_dock' }
+                );
+                onEnterMainSystem('Proceed to Development');
+              }}
+            >
+              <span>Proceed to Development</span>
+              <ArrowRight size={18} strokeWidth={2.4} />
+            </button>
           </div>
-          <button
-            id="open-commitment-modal-btn"
-            type="button"
-            className="bpa-proceed-cta anim-sheen"
-            onClick={() => {
-              triggerHaptic('heavy');
-              recordTelemetryEvent(
-                session.id,
-                'clicked_proceed_to_development',
-                'funnel',
-                'preview_ready',
-                { feature: 'Proceed to Development', source: 'sticky_dock' }
-              );
-              onEnterMainSystem('Proceed to Development');
-            }}
-          >
-            <span>Proceed to Development</span>
-            <ArrowRight size={18} strokeWidth={2.4} />
-          </button>
         </div>
-      </div>
+      )}
     </section>
   );
 }

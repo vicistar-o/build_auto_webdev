@@ -1,7 +1,18 @@
 export type ProjectType = 'mobile_app' | 'website' | 'both';
 
 export type WarmupStep = 1 | 2 | 3 | 'typing';
+export type BriefStep = 1 | 2 | 3 | 4;
 export type ScopingTrack = 'new_build' | 'audit_nda';
+
+export interface GuidedBriefDraft {
+  step: BriefStep;
+  intent: string;
+  ideaText: string;
+  paymentOrGoal: string;
+  brandName: string;
+  scopingTrack: ScopingTrack;
+  isExistingProject: boolean;
+}
 
 export interface WarmupAnswers {
   step: WarmupStep;
@@ -89,6 +100,8 @@ export interface ExtractedSpec {
   scopingPillars?: ScopingPillars;
   scopingSource?: 'ai';
   scopingTrack?: ScopingTrack;
+  paymentPref?: 'online_paystack' | 'bank_transfer' | 'no_payment' | 'pins_only';
+  pickNameForMe?: boolean;
 }
 
 export type BlueprintArchetype =

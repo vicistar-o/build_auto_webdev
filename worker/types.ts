@@ -88,6 +88,8 @@ export interface ExtractedSpec {
   /** 'ai' when live AI saved the pillar labels; offline fallback only trusts labels with this marker */
   scopingSource?: 'ai';
   scopingTrack?: 'new_build' | 'audit_nda';
+  paymentPref?: 'online_paystack' | 'bank_transfer' | 'no_payment' | 'pins_only';
+  pickNameForMe?: boolean;
 }
 
 export type BlueprintArchetype =

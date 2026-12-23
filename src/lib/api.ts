@@ -3,6 +3,7 @@ import type {
   CommitmentStep,
   ExitView,
   FunnelDropoffStep,
+  GuidedBriefDraft,
   NotifMethod,
   OwnershipMode,
   ProjectSessionDTO,
@@ -39,6 +40,7 @@ export interface LocalFunnelSnapshot {
   currentStep: CommitmentStep;
   maxVisitedStep?: CommitmentStep | null;
   warmup?: WarmupAnswers | null;
+  briefDraft?: GuidedBriefDraft | null;
   triggeredFeature: string;
   updatedAt: number;
 }
@@ -362,6 +364,39 @@ export async function sendScopingMessage(
     return await apiFetch(endpoint, init);
   } catch (err) {
     // Retry once silently on transient network drop (e.g. mobile tower switch / Failed to fetch)
+    const msg = err instanceof Error ? err.message : '';
+    const isNetworkError =
+      err instanceof TypeError || /failed to fetch|networkerror|load failed|aborted/i.test(msg);
+    if (!isNetworkError) throw err;
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+    return apiFetch(endpoint, init);
+  }
+}
+
+export async function submitStructuredBrief(
+  sessionId: string,
+  payload: {
+    intent: string;
+    ideaText: string;
+    paymentOrGoal: string;
+    brandName?: string;
+    pickNameForMe?: boolean;
+    scopingTrack: 'standard' | 'audit_nda';
+  }
+): Promise<{
+  session: ProjectSessionDTO;
+  messages: ScopingMessageDTO[];
+}> {
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/submit-brief`;
+  const init = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  };
+
+  try {
+    return await apiFetch(endpoint, init);
+  } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     const isNetworkError =
       err instanceof TypeError || /failed to fetch|networkerror|load failed|aborted/i.test(msg);

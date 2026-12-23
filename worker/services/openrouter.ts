@@ -204,6 +204,8 @@ function mergeSpec(prev: ExtractedSpec, next: Partial<ExtractedSpec>, projectTyp
     scopingPillars: next.scopingPillars ?? prev.scopingPillars,
     scopingSource: next.scopingSource ?? prev.scopingSource,
     scopingTrack: next.scopingTrack ?? prev.scopingTrack,
+    paymentPref: next.paymentPref ?? prev.paymentPref,
+    pickNameForMe: next.pickNameForMe ?? prev.pickNameForMe,
   };
 }
 
@@ -1666,11 +1668,19 @@ Rules:
 - If payment=no_payment: NEVER use currency symbols (₦/£/$), Paystack, Stripe, transfer, or payment anywhere; use "Open", "Daily", "Live", "Free".
 - If payment=bank_transfer: NEVER mention Paystack or Stripe.
 - Allowed icon "i": phone,bag,tv,shoe,book,calc,flask,chart,calendar,wallet,shield,truck,home,heart,users,file,cart,grid,check,bolt,building,globe.
+- If brand= is empty, also return "bn":"<crisp domain-specific 2-word brand name>" (never generic like Apex Hub, Think Hub, Nova App, or Custom App).
 Exact JSON keys:
-{"pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","tag":"4-7w plain tagline","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"pil":[{"t":"2-3w","s":"3-5w"}],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1-2w verb e.g. Open|Book|Verify|Track|Apply"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}],"sc":[{"t":"UPPERCASE 2-4W","d":"6-10w","items":["Approve","Hold"]}]}
+{"bn":"optional 2-word name when brand= is empty","pal":"navy_gold|orange_charcoal|forest_emerald|royal_amber|crimson_slate","tag":"4-7w plain tagline","sub":"UPPERCASE 3-4W","hero":"6-9w bold plain headline","tags":["t1","t2","t3"],"pil":[{"t":"2-3w","s":"3-5w"}],"sec":"2-3w label","tabs":["t1","t2","t3"],"cta":"2-3w button","tiles":[{"t":"2-3w item","s":"3-5w detail","p":"price or stat","b":"1-2W","i":"icon","a":"1-2w verb e.g. Open|Book|Verify|Track|Apply"}],"mh":"2-4w mobile headline","rows":[{"l":"2-3w label","v":"2-3w value"}],"sc":[{"t":"UPPERCASE 2-4W","d":"6-10w","items":["Approve","Hold"]}]}
 If client_change is provided, apply every requested change while keeping the rest accurate. Exact counts: 3 tags, 3 pil, 3 tabs, 4 tiles, 4 rows, 2 sc (sc[0] approval/access gate with 2 button labels e.g. ["Approve","Hold"]; sc[1] records/alerts with 2-3 labels e.g. ["Entry History","WhatsApp Alert"]).`;
 
+const AUDIT_SUMMARY_SYSTEM = `You are a Principal Engineer at Aliax Services preparing a Confidential Technical Review File under written NDA.
+Output ONLY minified JSON: {"ind":"2-4w category","plt":"platforms label","s":"polished 1-2 sentence executive technical summary preserving confidentiality","m":["3-5 tailored technical review focus items"]}
+Rules:
+- Plain executive English, calm and grounded. Never invent a fake brand name, never mention prices, never repeat raw typos verbatim.
+- Tailor "m" to the client's exact request (e.g. "Written NDA Protection", "Codebase & Bug Diagnostics", "Feature Completion Roadmap", "Fixed Timeline & Cost Plan").`;
+
 interface LeanBlueprintOverlay {
+  bn?: string;
   pal?: string;
   tag?: string;
   sub?: string;
@@ -1946,6 +1956,130 @@ function applyLeanBlueprintOverlay(
   };
 }
 
+export async function generateConfidentialAuditSummary(params: {
+  apiKey?: string;
+  config: PlatformConfigRow;
+  projectType: ProjectType;
+  history: ScopingMessageRow[];
+  spec: ExtractedSpec;
+  visitorCountry?: string;
+}): Promise<{ spec: ExtractedSpec; usedFallback: boolean }> {
+  const { apiKey, config, projectType, history, spec, visitorCountry = 'NG' } = params;
+  const typeLabel =
+    projectType === 'mobile_app'
+      ? 'mobile app'
+      : projectType === 'website'
+      ? 'website'
+      : 'website and mobile app';
+  const defaultPlatforms =
+    projectType === 'mobile_app'
+      ? 'Android & iOS App'
+      : projectType === 'website'
+      ? 'Web Platform'
+      : 'Website, Android & iOS';
+  const userNotes = history
+    .filter((m) => m.role === 'user' && !OPENING_PRESET_MESSAGES.has(m.content.trim()))
+    .map((m) => m.content.trim())
+    .filter(Boolean)
+    .join(' | ')
+    .slice(0, 600);
+  const rawDetails = (spec.coreSummary || userNotes || '').trim();
+  const isNewConfidential = /confidential new project|starting fresh|build something new|rebuild/i.test(
+    `${userNotes} ${spec.industry || ''}`
+  ) && !/already built|fix bugs|take over|upgrade/i.test(rawDetails);
+
+  const fallbackSpec: ExtractedSpec = mergeSpec(
+    spec,
+    {
+      businessName: '',
+      projectTitle: '',
+      industry: isNewConfidential ? 'Confidential New Build' : 'Existing System & NDA Review',
+      platforms: spec.platforms && spec.platforms !== 'Mobile & Web' ? spec.platforms : defaultPlatforms,
+      coreSummary: isNewConfidential
+        ? `Confidential scoping and technical review for a new ${typeLabel} under written NDA protection before private specifications are shared.`
+        : `Confidential technical review for an existing ${typeLabel}, covering bug diagnostics, upgrade planning, and a fixed implementation roadmap under written NDA.`,
+      keyModules: isNewConfidential
+        ? [
+            'Written NDA Protection',
+            'Confidential Scope Review',
+            'Architecture & Build Plan',
+            'Fixed Timeline & Cost Plan',
+          ]
+        : [
+            'Written NDA Protection',
+            'Codebase & Bug Diagnostics',
+            'Feature Completion Roadmap',
+            'Fixed Timeline & Cost Plan',
+          ],
+      scopingTrack: 'audit_nda',
+      scopingPillars: { idea: true, actions: true, access: true, name: true },
+    },
+    projectType
+  );
+
+  if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
+    return { spec: fallbackSpec, usedFallback: true };
+  }
+
+  const model = config.scoping_model || 'openai/gpt-oss-20b';
+  const reasoning = resolveReasoningForModel(model, 'low');
+  const prompt = `type=${typeLabel}|geo=${visitorCountry}\nrequest: ${rawDetails || 'Confidential technical review'}\ncontext: ${userNotes.slice(0, 320)}`;
+
+  try {
+    const raw = await callOpenRouterChat(
+      apiKey,
+      model,
+      reasoning,
+      [
+        { role: 'system', content: AUDIT_SUMMARY_SYSTEM },
+        { role: 'user', content: prompt },
+      ],
+      800,
+      true,
+      12000
+    );
+    const parsed = safeJsonParseObject<{
+      ind?: string;
+      plt?: string;
+      s?: string;
+      m?: string[];
+    }>(raw);
+    if (!parsed || (!parsed.s && !Array.isArray(parsed.m))) {
+      return { spec: fallbackSpec, usedFallback: true };
+    }
+    const cleanItems = Array.isArray(parsed.m)
+      ? parsed.m
+          .map((item) => stripTagsClean(item))
+          .filter((item) => item && item.length >= 3)
+          .slice(0, 5)
+      : [];
+    const nextSpec = mergeSpec(
+      spec,
+      {
+        businessName: '',
+        projectTitle: '',
+        industry: stripTagsClean(parsed.ind, fallbackSpec.industry),
+        platforms: stripTagsClean(parsed.plt, fallbackSpec.platforms),
+        coreSummary: stripTagsClean(parsed.s, fallbackSpec.coreSummary),
+        keyModules: cleanItems.length >= 2 ? cleanItems : fallbackSpec.keyModules,
+        scopingSource: 'ai',
+        scopingTrack: 'audit_nda',
+        scopingPillars: { idea: true, actions: true, access: true, name: true },
+      },
+      projectType
+    );
+    return { spec: nextSpec, usedFallback: false };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'generateConfidentialAuditSummary fell back deterministically',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return { spec: fallbackSpec, usedFallback: true };
+  }
+}
+
 export async function generateFrontPreview(params: {
   apiKey?: string;
   config: PlatformConfigRow;
@@ -1954,12 +2088,23 @@ export async function generateFrontPreview(params: {
   spec: ExtractedSpec;
   existingBlueprint?: PreviewBlueprint | null;
   visitorCountry?: string;
-}): Promise<{ html: string; blueprint: PreviewBlueprint; usedFallback: boolean }> {
+}): Promise<{
+  html: string;
+  blueprint: PreviewBlueprint;
+  usedFallback: boolean;
+  inventedBrandName?: string;
+}> {
   const { apiKey, config, projectType, history, spec, existingBlueprint = null, visitorCountry = 'NG' } = params;
   const baseBlueprint = buildInstantBlueprint({ spec, projectType, history, visitorCountry });
+  const needsInventedName = Boolean(spec.pickNameForMe || !spec.businessName?.trim());
 
   if (config.ai_mode === 'instant_only' || !apiKey || !apiKey.trim()) {
-    return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
+    return {
+      html: JSON.stringify(baseBlueprint),
+      blueprint: baseBlueprint,
+      usedFallback: true,
+      inventedBrandName: needsInventedName ? baseBlueprint.brandName : undefined,
+    };
   }
 
   const signals = extractClientSignals(history, '', spec, projectType);
@@ -1992,7 +2137,7 @@ export async function generateFrontPreview(params: {
       ? `\nmodules: ${spec.keyModules.slice(0, 5).join(', ')}`
       : '';
 
-  const compactUserPrompt = `type=${projectType}|brand=${baseBlueprint.brandName}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|city=${signals.city || market.label}|payment=${signals.paymentPref}
+  const compactUserPrompt = `type=${projectType}|brand=${needsInventedName ? '' : baseBlueprint.brandName}|geo=${visitorCountry}|mkt=${market.code}|cur=${market.currencySymbol}|city=${signals.city || market.label}|payment=${signals.paymentPref}
 idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${updateLines}`;
 
   const model = config.preview_model || 'openai/gpt-oss-20b';
@@ -2032,7 +2177,12 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
 
     const parsed = safeJsonParseObject<LeanBlueprintOverlay & Partial<PreviewBlueprint>>(raw);
     if (!parsed) {
-      return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
+      return {
+        html: JSON.stringify(baseBlueprint),
+        blueprint: baseBlueprint,
+        usedFallback: true,
+        inventedBrandName: needsInventedName ? baseBlueprint.brandName : undefined,
+      };
     }
 
     // Support both our new ultra-lean 9-field overlay AND legacy full PreviewBlueprint JSON
@@ -2048,10 +2198,38 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
           explicitPalette
         );
 
+    let inventedBrandName: string | undefined;
+    if (needsInventedName) {
+      const candidateBn = typeof parsed.bn === 'string' ? stripTagsClean(parsed.bn) : '';
+      const words = candidateBn.split(/\s+/).filter(Boolean);
+      const isSafeBn =
+        candidateBn.length >= 2 &&
+        candidateBn.length <= 42 &&
+        words.length <= 4 &&
+        !GENERIC_PLACEHOLDER_NAME_RE.test(candidateBn);
+      const chosenBn = isSafeBn ? candidateBn : blueprint.brandName;
+      inventedBrandName = chosenBn;
+      blueprint.brandName = chosenBn;
+      if (blueprint.architecture) {
+        blueprint.architecture.blueprintTag = `${chosenBn.toUpperCase()} · SYSTEM BLUEPRINT`;
+        const slugHost = chosenBn
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '')
+          .slice(0, 20);
+        blueprint.architecture.domainOrWindowTitle =
+          blueprint.architecture.archetype === 'mobile_app_suite'
+            ? /\bapp$/i.test(chosenBn)
+              ? chosenBn
+              : `${chosenBn} App`
+            : `${slugHost || 'preview'}.com`;
+      }
+    }
+
     return {
       html: JSON.stringify(blueprint),
       blueprint,
       usedFallback: false,
+      inventedBrandName,
     };
   } catch (err) {
     console.error(
@@ -2060,7 +2238,12 @@ idea: ${conciseIdea || spec.industry || baseBlueprint.tagline}${moduleHint}${upd
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    return { html: JSON.stringify(baseBlueprint), blueprint: baseBlueprint, usedFallback: true };
+    return {
+      html: JSON.stringify(baseBlueprint),
+      blueprint: baseBlueprint,
+      usedFallback: true,
+      inventedBrandName: needsInventedName ? baseBlueprint.brandName : undefined,
+    };
   }
 }
 

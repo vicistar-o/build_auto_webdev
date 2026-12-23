@@ -43,4 +43,17 @@ describe('Stage-4 commitment modal auto-resume guard (P0 regression)', () => {
     };
     expect(shouldResumeCommitmentModal(stage4Session, false, null)).toBe('workspace_entry');
   });
+
+  it('never auto-opens Stage 4 when WhatsApp contact was captured early at preview_ready unlock', () => {
+    const previewUnlockedSession = {
+      funnelStep: 'preview_ready',
+      maxVisitedStep: 'preview_ready',
+      ownershipMode: null,
+      ownerName: '',
+      notifContact: '+2348031234567',
+      launchTimeline: '',
+      budgetRange: '',
+    };
+    expect(shouldResumeCommitmentModal(previewUnlockedSession, false, null)).toBeNull();
+  });
 });
