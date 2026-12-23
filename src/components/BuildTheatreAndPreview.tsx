@@ -1,22 +1,41 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Layers,
+  Lock,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import type { ProjectSessionDTO } from '../types';
+import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
+import { patchFunnelState } from '../lib/api';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
 import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 import { triggerHaptic } from '../lib/haptics';
+import {
+  formatPhoneDisplay,
+  getDefaultDialCode,
+  isNigerianPhoneComplete,
+  isValidInternationalOrNgPhone,
+  sanitizeNigerianPhoneInput,
+} from '../lib/phoneUtils';
+import { trackMetaAddToCart, trackMetaLead } from '../lib/metaPixel';
+import { getLocalizedStage4Pricing } from '../lib/stage4Pricing';
+
+function getTypeShortLabel(projectType: ProjectSessionDTO['projectType']): string {
+  if (projectType === 'mobile_app') return 'MOBILE APP';
+  if (projectType === 'website') return 'WEBSITE';
+  return 'WEB + APP';
+}
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
+  config: PublicPlatformConfig;
   isBuilding: boolean;
   animateWiring?: boolean;
+  onSessionUpdated?: (updated: ProjectSessionDTO) => void;
   onEnterMainSystem: (featureLabel: string) => void;
   onBackToChat: () => void;
 }
@@ -181,17 +200,29 @@ function BuildLoadingTheatre({
 
 export function BuildTheatreAndPreview({
   session,
+  config,
   isBuilding,
   animateWiring = true,
+  onSessionUpdated,
   onEnterMainSystem,
   onBackToChat,
 }: BuildTheatreAndPreviewProps) {
   const [wiringDone, setWiringDone] = useState(!animateWiring);
   const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
+  const [unlockPhone, setUnlockPhone] = useState(session.notifContact || '');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
 
   const isAuditTrack =
     session.extractedSpec?.scopingTrack === 'audit_nda' ||
     Boolean(session.previewHtml?.includes('ALIAX_AUDIT_BRIEF'));
+  const isLockedBehindContact = !session.contactCaptured;
+
+  const visitorCountry = (session.visitorCountry || 'NG').trim().toUpperCase() || 'NG';
+  const isNgMarket = visitorCountry === 'NG';
+  const defaultDialCode = getDefaultDialCode(visitorCountry);
+  const pricing = getLocalizedStage4Pricing(visitorCountry, config.commitmentFee || 5000);
+  const phoneValid = isValidInternationalOrNgPhone(unlockPhone, visitorCountry);
 
   useScrollDepthTracker(session.id, isBuilding ? '' : 'preview_ready');
 
@@ -206,6 +237,7 @@ export function BuildTheatreAndPreview({
         projectType: session.projectType,
         hasBlueprint: Boolean(session.previewBlueprint),
         scopingTrack: isAuditTrack ? 'audit_nda' : 'new_build',
+        lockedBehindContact: isLockedBehindContact,
       }
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -242,8 +274,239 @@ export function BuildTheatreAndPreview({
     session.projectTitle ||
     'Your Project';
 
+  const handleUnlockSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (unlockBusy) return;
+    if (!phoneValid) {
+      setUnlockError(
+        isNgMarket
+          ? 'Enter a valid 11-digit Nigerian number (e.g. 0803 860 1217).'
+          : `Enter a valid phone number starting with ${defaultDialCode}.`
+      );
+      return;
+    }
+
+    setUnlockBusy(true);
+    setUnlockError('');
+    triggerHaptic('heavy');
+    const cleanPhone = unlockPhone.trim();
+    const display = formatPhoneDisplay(cleanPhone, visitorCountry);
+
+    try {
+      const res = await patchFunnelState(session.id, {
+        notifMethod: 'whatsapp',
+        notifContact: cleanPhone,
+        notifDisplay: display,
+        contactCaptured: true,
+        funnelStep: 'preview_ready',
+      });
+      recordTelemetryEvent(
+        session.id,
+        'unlocked_preview_with_contact',
+        'conversion',
+        'preview_ready',
+        {
+          channel: 'whatsapp',
+          track: isAuditTrack ? 'audit_nda' : 'new_build',
+        }
+      );
+      trackMetaLead(
+        session.id,
+        session.projectType,
+        projectName,
+        pricing.commitmentAmount,
+        pricing.currency
+      );
+      trackMetaAddToCart(
+        session.id,
+        session.projectType,
+        pricing.commitmentAmount,
+        pricing.currency,
+        projectName
+      );
+      if (res?.session) {
+        onSessionUpdated?.(res.session);
+      } else {
+        onSessionUpdated?.({
+          ...session,
+          notifMethod: 'whatsapp',
+          notifContact: cleanPhone,
+          notifDisplay: display,
+          contactCaptured: true,
+        });
+      }
+      triggerHaptic('celebration');
+    } catch (err) {
+      setUnlockError(
+        err instanceof Error ? err.message : 'Could not save your number — please try again.'
+      );
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
   if (isBuilding) {
     return <BuildLoadingTheatre key={projectName} projectName={projectName} isAuditTrack={isAuditTrack} />;
+  }
+
+  if (isLockedBehindContact) {
+    const hasPhoneInput = unlockPhone.trim().length > 0;
+    return (
+      <main className="brief-screen anim-stage-enter">
+        <header className="brief-topbar-pill">
+          <div className="brief-header-left">
+            <button
+              type="button"
+              className="brief-back-btn"
+              aria-label="Back"
+              onClick={onBackToChat}
+            >
+              <ArrowLeft size={16} strokeWidth={2.4} />
+            </button>
+            <img
+              src="/aliax-logo.svg"
+              alt="Aliax logo"
+              width={26}
+              height={26}
+              className="brief-logo-img"
+            />
+            <span className="brief-wordmark">aliax</span>
+          </div>
+
+          <span className="brief-type-pill">
+            <span className="entry-status-dot" />
+            <span>{getTypeShortLabel(session.projectType)}</span>
+          </span>
+        </header>
+
+        <section className="brief-stage-wrap">
+          <div className="brief-card">
+            <div className="brief-card-banner">
+              <div className="brief-banner-left">
+                <span className="brief-banner-kicker">
+                  {isAuditTrack ? 'CONFIDENTIAL FILE READY' : 'PREVIEW READY'}
+                </span>
+                <div className="brief-banner-title">
+                  {isAuditTrack ? 'NDA Protected' : projectName}
+                </div>
+              </div>
+              <span className="brief-progress-badge">95%</span>
+            </div>
+
+            <div
+              className="brief-progress-track"
+              role="progressbar"
+              aria-valuenow={95}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Project preview readiness"
+            >
+              <div className="brief-progress-fill" style={{ width: '95%' }} />
+            </div>
+
+            <div className="brief-card-body">
+              <form className="brief-form brief-card-enter" onSubmit={handleUnlockSubmit}>
+                <div className="brief-question-block">
+                  <h1 className="brief-question-title">
+                    {isAuditTrack
+                      ? 'Where should we send your NDA & file?'
+                      : 'Where should we save your preview link?'}
+                  </h1>
+                  <p className="brief-question-helper">
+                    Opens right here as soon as you continue.
+                  </p>
+                </div>
+
+                <div className={`brief-composer-frame ${hasPhoneInput ? 'has-value' : ''}`}>
+                  <div className="brief-composer-header">
+                    <label htmlFor="preview-unlock-phone" className="brief-composer-label">
+                      WHATSAPP / PHONE NUMBER
+                    </label>
+                    <span className={`brief-composer-status ${phoneValid ? 'is-active' : ''}`}>
+                      <span className="brief-composer-dot" />
+                      <span>{phoneValid ? 'Ready' : 'Required'}</span>
+                    </span>
+                  </div>
+
+                  {isNgMarket && !unlockPhone.trim().startsWith('+') ? (
+                    <div className="brief-phone-row">
+                      <span className="brief-phone-prefix">+234</span>
+                      <input
+                        id="preview-unlock-phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        className="brief-phone-input"
+                        placeholder="0803 860 1217"
+                        value={unlockPhone}
+                        disabled={unlockBusy}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw.trim().startsWith('+')) {
+                            setUnlockPhone(raw);
+                          } else {
+                            const sanitized = sanitizeNigerianPhoneInput(raw);
+                            setUnlockPhone(sanitized);
+                            if (isNigerianPhoneComplete(sanitized)) {
+                              triggerHaptic('accountFilled');
+                            }
+                          }
+                          if (unlockError) setUnlockError('');
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      id="preview-unlock-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      className="brief-single-input"
+                      placeholder={`${defaultDialCode} 7911 123456`}
+                      value={unlockPhone}
+                      disabled={unlockBusy}
+                      onChange={(e) => {
+                        setUnlockPhone(e.target.value);
+                        if (unlockError) setUnlockError('');
+                      }}
+                    />
+                  )}
+                </div>
+
+                {unlockError && (
+                  <p className="brief-inline-error" role="alert">
+                    {unlockError}
+                  </p>
+                )}
+
+                <div className="brief-actions-col">
+                  <button
+                    id="unlock-preview-submit-btn"
+                    type="submit"
+                    className={`brief-submit-btn ${phoneValid ? 'is-ready anim-sheen' : ''}`}
+                    disabled={unlockBusy}
+                  >
+                    <span>
+                      {unlockBusy
+                        ? 'Opening...'
+                        : isAuditTrack
+                        ? 'Open Confidential File'
+                        : 'Open My Free Preview'}
+                    </span>
+                    <ArrowRight size={18} strokeWidth={2.4} />
+                  </button>
+
+                  <p className="brief-lock-subnote">
+                    <Lock size={12} strokeWidth={2.4} />
+                    <span>Private &middot; No spam calls &middot; CAC {config.cacNumber}</span>
+                  </p>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
   }
 
   if (isAuditTrack) {

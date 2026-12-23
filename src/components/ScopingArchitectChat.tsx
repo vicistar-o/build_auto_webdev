@@ -774,12 +774,22 @@ export function ScopingArchitectChat({
                       {isAuditTrack ? (
                         <>
                           <ShieldCheck size={13} strokeWidth={2.4} />
-                          <span>NDA mode active · Switch back to standard free preview</span>
+                          <span>
+                            NDA mode active ·{' '}
+                            <span className="brief-nda-quiet-action">
+                              Switch back to standard free preview
+                            </span>
+                          </span>
                         </>
                       ) : (
                         <>
                           <Lock size={12} strokeWidth={2.4} />
-                          <span>Private · Need a written confidentiality agreement (NDA) first?</span>
+                          <span>
+                            Private ·{' '}
+                            <span className="brief-nda-quiet-action">
+                              Need a written confidentiality agreement (NDA) first?
+                            </span>
+                          </span>
                         </>
                       )}
                     </button>

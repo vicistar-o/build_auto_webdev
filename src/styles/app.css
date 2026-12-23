@@ -4863,10 +4863,62 @@ html[data-korapay-open='true'] .commitment-portal {
   font-weight: 700;
 }
 
-.brief-nda-quiet-link span {
+.brief-nda-quiet-action {
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1.5px;
+}
+
+.brief-phone-row {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+}
+
+.brief-phone-prefix {
+  flex: 0 0 auto;
+  padding: 0 12px 0 14px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: #052617;
+  border-right: 1px solid #e2e8f0;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+}
+
+.brief-phone-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  color: #052617;
+  letter-spacing: 0.02em;
+}
+
+.brief-phone-input::placeholder {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.brief-lock-subnote {
+  margin: 4px 0 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+  text-align: center;
+  line-height: 1.35;
 }
 
 .stage4-phone-privacy-note {
@@ -4877,4 +4929,16 @@ html[data-korapay-open='true'] .commitment-portal {
   font-size: 11.5px;
   font-weight: 600;
   color: #475569;
+}
+
+.stage4-inline-edit-link {
+  border: none;
+  background: transparent;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0;
+  margin-left: 8px;
+  text-decoration: underline;
+  cursor: pointer;
 }
