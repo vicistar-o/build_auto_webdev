@@ -1412,21 +1412,8 @@ export function FunnelHomePage() {
       {(stage === 'building_preview' || stage === 'preview_ready') && session && (
         <BuildTheatreAndPreview
           session={session}
-          config={config}
           isBuilding={buildingPreview}
           animateWiring={animateBlueprintWiring}
-          onSessionUpdated={(updated) =>
-            setSession((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    ...updated,
-                    previewHtml: updated.previewHtml ?? prev.previewHtml,
-                    previewBlueprint: updated.previewBlueprint ?? prev.previewBlueprint,
-                  }
-                : updated
-            )
-          }
           onEnterMainSystem={handleEnterMainSystem}
           onBackToChat={handleUiBackFromBlueprint}
         />

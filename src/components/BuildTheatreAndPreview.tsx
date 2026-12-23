@@ -1,37 +1,22 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Layers,
-  Lock,
-  MessageSquare,
   ShieldCheck,
-  Smartphone,
   X,
 } from 'lucide-react';
-import type { ProjectSessionDTO, PublicPlatformConfig } from '../types';
-import { patchFunnelState } from '../lib/api';
+import type { ProjectSessionDTO } from '../types';
 import { EngineeringMotionMark } from './BlueprintWireframeIcons';
 import { InteractivePreviewCanvas } from './InteractivePreviewCanvas';
 import { recordTelemetryEvent, useScrollDepthTracker } from '../lib/telemetry';
 import { triggerHaptic } from '../lib/haptics';
-import {
-  formatPhoneDisplay,
-  getDefaultDialCode,
-  isNigerianPhoneComplete,
-  isValidInternationalOrNgPhone,
-  sanitizeNigerianPhoneInput,
-} from '../lib/phoneUtils';
-import { trackMetaAddToCart, trackMetaLead } from '../lib/metaPixel';
-import { getLocalizedStage4Pricing } from '../lib/stage4Pricing';
 
 interface BuildTheatreAndPreviewProps {
   session: ProjectSessionDTO;
-  config: PublicPlatformConfig;
   isBuilding: boolean;
   animateWiring?: boolean;
-  onSessionUpdated?: (updated: ProjectSessionDTO) => void;
   onEnterMainSystem: (featureLabel: string) => void;
   onBackToChat: () => void;
 }
@@ -196,32 +181,17 @@ function BuildLoadingTheatre({
 
 export function BuildTheatreAndPreview({
   session,
-  config,
   isBuilding,
   animateWiring = true,
-  onSessionUpdated,
   onEnterMainSystem,
   onBackToChat,
 }: BuildTheatreAndPreviewProps) {
   const [wiringDone, setWiringDone] = useState(!animateWiring);
   const [inspectedFeature, setInspectedFeature] = useState<string | null>(null);
 
-  // Early 95%-Ready Phone-Only Unlock State (WhatsApp default | Phone/SMS)
-  const [unlockChannel, setUnlockChannel] = useState<'whatsapp' | 'sms'>('whatsapp');
-  const [unlockPhone, setUnlockPhone] = useState(session.notifContact || '');
-  const [unlockBusy, setUnlockBusy] = useState(false);
-  const [unlockError, setUnlockError] = useState('');
-
   const isAuditTrack =
     session.extractedSpec?.scopingTrack === 'audit_nda' ||
     Boolean(session.previewHtml?.includes('ALIAX_AUDIT_BRIEF'));
-  const isLockedBehindContact = !session.contactCaptured;
-
-  const visitorCountry = (session.visitorCountry || 'NG').trim().toUpperCase() || 'NG';
-  const isNgMarket = visitorCountry === 'NG';
-  const defaultDialCode = getDefaultDialCode(visitorCountry);
-  const pricing = getLocalizedStage4Pricing(visitorCountry, config.commitmentFee || 5000);
-  const phoneValid = isValidInternationalOrNgPhone(unlockPhone, visitorCountry);
 
   useScrollDepthTracker(session.id, isBuilding ? '' : 'preview_ready');
 
@@ -236,7 +206,6 @@ export function BuildTheatreAndPreview({
         projectType: session.projectType,
         hasBlueprint: Boolean(session.previewBlueprint),
         scopingTrack: isAuditTrack ? 'audit_nda' : 'new_build',
-        lockedBehindContact: isLockedBehindContact,
       }
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -273,210 +242,9 @@ export function BuildTheatreAndPreview({
     session.projectTitle ||
     'Your Project';
 
-  const handleUnlockSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (unlockBusy) return;
-    if (!phoneValid) {
-      setUnlockError(
-        isNgMarket
-          ? 'Enter a valid 11-digit Nigerian number (e.g. 0803 860 1217).'
-          : `Enter a valid phone number starting with ${defaultDialCode}.`
-      );
-      return;
-    }
-
-    setUnlockBusy(true);
-    setUnlockError('');
-    triggerHaptic('heavy');
-    const cleanPhone = unlockPhone.trim();
-    const display = formatPhoneDisplay(cleanPhone, visitorCountry);
-
-    try {
-      const res = await patchFunnelState(session.id, {
-        notifMethod: unlockChannel,
-        notifContact: cleanPhone,
-        notifDisplay: display,
-        contactCaptured: true,
-        funnelStep: 'preview_ready',
-      });
-      recordTelemetryEvent(session.id, 'unlocked_preview_with_contact', 'conversion', 'preview_ready', {
-        channel: unlockChannel,
-        track: isAuditTrack ? 'audit_nda' : 'new_build',
-      });
-      trackMetaLead(
-        session.id,
-        session.projectType,
-        projectName,
-        pricing.commitmentAmount,
-        pricing.currency
-      );
-      trackMetaAddToCart(
-        session.id,
-        session.projectType,
-        pricing.commitmentAmount,
-        pricing.currency,
-        projectName
-      );
-      if (res?.session) {
-        onSessionUpdated?.(res.session);
-      } else {
-        onSessionUpdated?.({
-          ...session,
-          notifMethod: unlockChannel,
-          notifContact: cleanPhone,
-          notifDisplay: display,
-          contactCaptured: true,
-        });
-      }
-      triggerHaptic('celebration');
-    } catch (err) {
-      setUnlockError(
-        err instanceof Error ? err.message : 'Could not save your number — please try again.'
-      );
-    } finally {
-      setUnlockBusy(false);
-    }
-  };
-
   if (isBuilding) {
     return <BuildLoadingTheatre key={projectName} projectName={projectName} isAuditTrack={isAuditTrack} />;
   }
-
-  const unlockOverlay = isLockedBehindContact ? (
-    <div className="bpa-unlock-overlay" role="dialog" aria-modal="true" aria-labelledby="bpa-unlock-title">
-      <div className="bpa-unlock-card anim-stage-enter">
-        <div className="bpa-unlock-badge">
-          {isAuditTrack ? (
-            <>
-              <ShieldCheck size={14} strokeWidth={2.5} />
-              <span>Confidential File Ready &middot; NDA Protected</span>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 size={14} strokeWidth={2.5} />
-              <span>{projectName} Preview Ready</span>
-            </>
-          )}
-        </div>
-
-        <h1 id="bpa-unlock-title" className="bpa-unlock-title">
-          {isAuditTrack
-            ? 'Enter your WhatsApp number to open your confidential file'
-            : 'Enter your WhatsApp number to unlock & save your preview'}
-        </h1>
-        <p className="bpa-unlock-sub">
-          {isAuditTrack
-            ? 'Opens immediately here — and reserves where we send your written confidentiality agreement (NDA).'
-            : "Opens immediately on this screen — plus saves your private link so you don't lose it."}
-        </p>
-
-        <div className="bpa-unlock-channel-tabs" role="tablist" aria-label="Phone contact method">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={unlockChannel === 'whatsapp'}
-            className={`bpa-unlock-tab ${unlockChannel === 'whatsapp' ? 'is-active' : ''}`}
-            onClick={() => {
-              setUnlockChannel('whatsapp');
-              setUnlockError('');
-            }}
-          >
-            <MessageSquare size={14} strokeWidth={2.3} />
-            <span>WhatsApp</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={unlockChannel === 'sms'}
-            className={`bpa-unlock-tab ${unlockChannel === 'sms' ? 'is-active' : ''}`}
-            onClick={() => {
-              setUnlockChannel('sms');
-              setUnlockError('');
-            }}
-          >
-            <Smartphone size={14} strokeWidth={2.3} />
-            <span>Phone / SMS</span>
-          </button>
-        </div>
-
-        <form onSubmit={handleUnlockSubmit} className="bpa-unlock-form">
-          <label htmlFor="preview-unlock-phone" className="sr-only">
-            {unlockChannel === 'whatsapp' ? 'WhatsApp number' : 'Phone number'}
-          </label>
-          {isNgMarket && !unlockPhone.trim().startsWith('+') ? (
-            <div className="phone-input-wrap">
-              <span className="phone-prefix">+234</span>
-              <input
-                id="preview-unlock-phone"
-                type="tel"
-                inputMode="tel"
-                className="phone-input"
-                placeholder="0803 860 1217"
-                value={unlockPhone}
-                disabled={unlockBusy}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw.trim().startsWith('+')) {
-                    setUnlockPhone(raw);
-                  } else {
-                    const sanitized = sanitizeNigerianPhoneInput(raw);
-                    setUnlockPhone(sanitized);
-                    if (isNigerianPhoneComplete(sanitized)) {
-                      triggerHaptic('accountFilled');
-                    }
-                  }
-                  if (unlockError) setUnlockError('');
-                }}
-              />
-            </div>
-          ) : (
-            <input
-              id="preview-unlock-phone"
-              type="tel"
-              inputMode="tel"
-              className="modal-input mono"
-              placeholder={`${defaultDialCode} 7911 123456`}
-              value={unlockPhone}
-              disabled={unlockBusy}
-              onChange={(e) => {
-                setUnlockPhone(e.target.value);
-                if (unlockError) setUnlockError('');
-              }}
-            />
-          )}
-
-          <p className="bpa-unlock-privacy-note">
-            <Lock size={12} strokeWidth={2.4} />
-            <span>
-              No spam calls. Strictly private &middot; {config.companyName} (CAC {config.cacNumber})
-            </span>
-          </p>
-
-          {unlockError && (
-            <p className="bpa-unlock-error" role="alert">
-              {unlockError}
-            </p>
-          )}
-
-          <button
-            id="unlock-preview-submit-btn"
-            type="submit"
-            className={`bpa-proceed-cta anim-sheen bpa-unlock-cta ${phoneValid ? 'is-ready' : ''}`}
-            disabled={unlockBusy}
-          >
-            <span>
-              {unlockBusy
-                ? 'Unlocking...'
-                : isAuditTrack
-                ? 'Open Confidential Project File'
-                : 'Unlock & Open My Free Preview'}
-            </span>
-            <ArrowRight size={17} strokeWidth={2.5} />
-          </button>
-        </form>
-      </div>
-    </div>
-  ) : null;
 
   if (isAuditTrack) {
     const auditSummary =
@@ -514,9 +282,8 @@ export function BuildTheatreAndPreview({
         </div>
 
         <div
-          className={`bpa-canvas-container ${isLockedBehindContact ? 'bpa-blurred-preview-underlay' : ''}`}
+          className="bpa-canvas-container"
           style={{ maxWidth: 560, paddingBottom: 112 }}
-          aria-hidden={isLockedBehindContact || undefined}
         >
           <div
             className="brief-card anim-stage-enter"
@@ -607,37 +374,33 @@ export function BuildTheatreAndPreview({
           </div>
         </div>
 
-        {unlockOverlay}
-
-        {!isLockedBehindContact && (
-          <div className="bpa-sticky-dock is-ready">
-            <div className="bpa-sticky-inner">
-              <div className="bpa-sticky-meta">
-                <span className="bpa-sticky-meta-dot" />
-                <span>Written NDA &amp; Senior Engineer Technical Review</span>
-              </div>
-              <button
-                id="open-commitment-modal-btn"
-                type="button"
-                className="bpa-proceed-cta anim-sheen"
-                onClick={() => {
-                  triggerHaptic('heavy');
-                  recordTelemetryEvent(
-                    session.id,
-                    'clicked_proceed_to_development',
-                    'funnel',
-                    'preview_ready',
-                    { feature: 'Confidential Technical Review', source: 'audit_brief_dock' }
-                  );
-                  onEnterMainSystem('Confidential Technical Review');
-                }}
-              >
-                <span>Proceed to Project Setup</span>
-                <ArrowRight size={18} strokeWidth={2.4} />
-              </button>
+        <div className="bpa-sticky-dock is-ready">
+          <div className="bpa-sticky-inner">
+            <div className="bpa-sticky-meta">
+              <span className="bpa-sticky-meta-dot" />
+              <span>Written NDA &amp; Senior Engineer Technical Review</span>
             </div>
+            <button
+              id="open-commitment-modal-btn"
+              type="button"
+              className="bpa-proceed-cta anim-sheen"
+              onClick={() => {
+                triggerHaptic('heavy');
+                recordTelemetryEvent(
+                  session.id,
+                  'clicked_proceed_to_development',
+                  'funnel',
+                  'preview_ready',
+                  { feature: 'Confidential Technical Review', source: 'audit_brief_dock' }
+                );
+                onEnterMainSystem('Confidential Technical Review');
+              }}
+            >
+              <span>Proceed to Project Setup</span>
+              <ArrowRight size={18} strokeWidth={2.4} />
+            </button>
           </div>
-        )}
+        </div>
       </section>
     );
   }
@@ -663,15 +426,12 @@ export function BuildTheatreAndPreview({
         </div>
       </div>
 
-      <div
-        className={`bpa-canvas-container ${isLockedBehindContact ? 'bpa-blurred-preview-underlay' : ''}`}
-        aria-hidden={isLockedBehindContact || undefined}
-      >
+      <div className="bpa-canvas-container">
         {session.previewBlueprint ? (
           <InteractivePreviewCanvas
             key={`${session.id}-${session.previewGenerationCount}`}
             blueprint={session.previewBlueprint}
-            animateWiring={isLockedBehindContact ? false : animateWiring}
+            animateWiring={animateWiring}
             onInspectFeature={handleInspectFeature}
             onWiringComplete={handleWiringComplete}
           />
@@ -686,9 +446,7 @@ export function BuildTheatreAndPreview({
         ) : null}
       </div>
 
-      {unlockOverlay}
-
-      {!isLockedBehindContact && inspectedFeature && (
+      {inspectedFeature && (
         <div className="bpa-inspect-toast-wrap" role="dialog" aria-label="Blueprint feature note">
           <div className="bpa-inspect-sheet anim-stage-enter">
             <div className="bpa-inspect-head">
@@ -744,35 +502,33 @@ export function BuildTheatreAndPreview({
         </div>
       )}
 
-      {!isLockedBehindContact && (
-        <div className={`bpa-sticky-dock ${wiringDone ? 'is-ready' : ''}`}>
-          <div className="bpa-sticky-inner">
-            <div className="bpa-sticky-meta">
-              <span className="bpa-sticky-meta-dot" />
-              <span>Senior Engineer Review &amp; Sample Preview</span>
-            </div>
-            <button
-              id="open-commitment-modal-btn"
-              type="button"
-              className="bpa-proceed-cta anim-sheen"
-              onClick={() => {
-                triggerHaptic('heavy');
-                recordTelemetryEvent(
-                  session.id,
-                  'clicked_proceed_to_development',
-                  'funnel',
-                  'preview_ready',
-                  { feature: 'Proceed to Development', source: 'sticky_dock' }
-                );
-                onEnterMainSystem('Proceed to Development');
-              }}
-            >
-              <span>Proceed to Development</span>
-              <ArrowRight size={18} strokeWidth={2.4} />
-            </button>
+      <div className={`bpa-sticky-dock ${wiringDone ? 'is-ready' : ''}`}>
+        <div className="bpa-sticky-inner">
+          <div className="bpa-sticky-meta">
+            <span className="bpa-sticky-meta-dot" />
+            <span>Senior Engineer Review &amp; Sample Preview</span>
           </div>
+          <button
+            id="open-commitment-modal-btn"
+            type="button"
+            className="bpa-proceed-cta anim-sheen"
+            onClick={() => {
+              triggerHaptic('heavy');
+              recordTelemetryEvent(
+                session.id,
+                'clicked_proceed_to_development',
+                'funnel',
+                'preview_ready',
+                { feature: 'Proceed to Development', source: 'sticky_dock' }
+              );
+              onEnterMainSystem('Proceed to Development');
+            }}
+          >
+            <span>Proceed to Development</span>
+            <ArrowRight size={18} strokeWidth={2.4} />
+          </button>
         </div>
-      )}
+      </div>
     </section>
   );
 }
