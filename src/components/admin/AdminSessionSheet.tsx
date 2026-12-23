@@ -1,36 +1,43 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   Layers,
   Loader2,
   MessageSquare,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import type { AdminFlag, TelemetryEventDTO } from '../../types';
+import type { AdminFlag } from '../../types';
 import { formatMoney } from '../../lib/stage4Pricing';
 import {
   ADMIN_FLAG_OPTIONS,
+  buildHumanStory,
+  buildJourneyHeadline,
+  buildMilestones,
   buildWhatsAppHref,
+  extractGuidedBrief,
+  formatDeviceAndSource,
   formatDwellSeconds,
-  formatEventDelta,
   formatFlagLabel,
   formatShortTime,
-  getEventCategoryBucket,
   getFlagTone,
+  getPersonDisplay,
+  getPlainStageBadge,
   getSessionAmountDisplay,
-  getSessionStageBadge,
-  getUserIdentity,
+  getTrackLabel,
   humanizeAction,
   humanizeStep,
-  matchesTimelineFilter,
+  isAuditSession,
   type AdminSessionDetailState,
   type BadgeTone,
   type InspectorTab,
-  type TimelineFilter,
 } from './adminUtils';
 
 export interface AdminSessionSheetProps {
@@ -42,8 +49,6 @@ export interface AdminSessionSheetProps {
   leadEngineerName: string;
   inspectorTab: InspectorTab;
   onInspectorTabChange: (t: InspectorTab) => void;
-  timelineFilter: TimelineFilter;
-  onTimelineFilterChange: (f: TimelineFilter) => void;
   adminNotesDraft: string;
   onAdminNotesChange: (v: string) => void;
   savingManage: boolean;
@@ -66,33 +71,14 @@ export interface AdminSessionSheetProps {
   onClose: () => void;
 }
 
-const TIMELINE_FILTERS: Array<{ id: TimelineFilter; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'steps', label: 'Steps' },
-  { id: 'backoff', label: 'Back/Exit' },
-  { id: 'audio_payment', label: 'Audio/Pay' },
-  { id: 'scrolls', label: 'Scrolls' },
-];
-
-function getEventDotTone(ev: TelemetryEventDTO): BadgeTone {
-  const bucket = getEventCategoryBucket(ev);
-  if (bucket === 'backoff') return 'rose';
-  if (bucket === 'audio_payment') return 'emerald';
-  if (bucket === 'scrolls') return 'slate';
-  return 'navy';
-}
-
-function formatOwnershipLabel(mode: string | null): string {
-  if (mode === 'managed_business_ownership') return 'Managed Business';
-  if (mode === 'direct_code_handover') return 'Direct Code Handover';
-  return 'Not selected';
-}
-
-function formatProjectTypeLabel(type: string): string {
-  if (type === 'mobile_app') return 'Mobile App';
-  if (type === 'website') return 'Website / Web App';
-  if (type === 'both') return 'Web + Mobile';
-  return type.replace(/_/g, ' ');
+function formatOwnershipLabel(mode: string | null, isAudit: boolean): string {
+  if (mode === 'managed_business_ownership') {
+    return isAudit ? 'Handle & manage everything for them' : 'Build & manage everything for them';
+  }
+  if (mode === 'direct_code_handover') {
+    return isAudit ? 'Finish & hand over source code' : 'Send files so they run it themselves';
+  }
+  return '';
 }
 
 export function AdminSessionSheet({
@@ -104,8 +90,6 @@ export function AdminSessionSheet({
   leadEngineerName,
   inspectorTab,
   onInspectorTabChange,
-  timelineFilter,
-  onTimelineFilterChange,
   adminNotesDraft,
   onAdminNotesChange,
   savingManage,
@@ -127,15 +111,16 @@ export function AdminSessionSheet({
   onConfirmDelete,
   onClose,
 }: AdminSessionSheetProps) {
+  const [stage1Expanded, setStage1Expanded] = useState(false);
+  const [showRawEvents, setShowRawEvents] = useState(false);
+
   useEffect(() => {
     if (!selectedId) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -145,29 +130,32 @@ export function AdminSessionSheet({
   }, [selectedId, onClose]);
 
   const activeDetail = detail && detail.session.id === selectedId ? detail : null;
+  const session = activeDetail?.session ?? null;
 
-  const sortedTimelineEvents = useMemo(() => {
-    if (!activeDetail) return [];
-    const filtered = activeDetail.events.filter((ev) => matchesTimelineFilter(ev, timelineFilter));
-    return [...filtered].sort((a, b) => {
-      if (a.clientSeq && b.clientSeq && a.clientSeq !== b.clientSeq) {
-        return a.clientSeq - b.clientSeq;
-      }
-      if (a.clientTs && b.clientTs && a.clientTs !== b.clientTs) {
-        return a.clientTs - b.clientTs;
-      }
-      return a.id - b.id;
-    });
-  }, [activeDetail, timelineFilter]);
+  const guidedBrief = useMemo(
+    () => (activeDetail && session ? extractGuidedBrief(session, activeDetail.messages) : null),
+    [activeDetail, session]
+  );
+
+  const milestones = useMemo(
+    () => (activeDetail && session ? buildMilestones(session, activeDetail.events) : []),
+    [activeDetail, session]
+  );
+
+  const { story, rawEvents } = useMemo(
+    () => (activeDetail ? buildHumanStory(activeDetail.events) : { story: [], rawEvents: [] }),
+    [activeDetail]
+  );
 
   if (!selectedId) return null;
 
-  const session = activeDetail?.session ?? null;
-  const identity = session ? getUserIdentity(session) : null;
-  const stageBadge = session ? getSessionStageBadge(session) : null;
+  const person = session ? getPersonDisplay(session) : null;
+  const stageBadge = session ? getPlainStageBadge(session) : null;
   const flagLabel = session ? formatFlagLabel(session.adminFlag) : '';
   const amountDisplay = session ? getSessionAmountDisplay(session) : '';
+  const isAudit = session ? isAuditSession(session) : false;
   const engineerLabel = leadEngineerName || 'Victor';
+  const summary = activeDetail?.forensicSummary ?? null;
 
   const waHref = session
     ? buildWhatsAppHref(
@@ -185,13 +173,34 @@ export function AdminSessionSheet({
   const canApprovePayment =
     session !== null &&
     session.paymentStatus !== 'paid' &&
-    (Boolean(session.proofUrl) || session.paymentStatus === 'proof_uploaded' || session.paymentStatus === 'pending_transfer');
+    (Boolean(session.proofUrl) ||
+      session.paymentStatus === 'proof_uploaded' ||
+      session.paymentStatus === 'pending_transfer');
 
-  const isUrgentTimeline = session
-    ? /as soon as possible|urgent|immediately|this week/i.test(session.launchTimeline || '')
-    : false;
+  const showPaymentSection =
+    session !== null &&
+    (activeDetail?.transactions.length || 0) > 0 ||
+    Boolean(proofHref) ||
+    canApprovePayment ||
+    session?.paymentStatus === 'paid';
 
-  const summary = activeDetail?.forensicSummary ?? null;
+  const stage1Open =
+    stage1Expanded ||
+    Boolean(session && (session.paymentStatus === 'paid' || session.paymentStatus === 'proof_uploaded' || session.hasStage1Prototype));
+
+  const setupChoiceLabel = session ? formatOwnershipLabel(session.ownershipMode, isAudit) : '';
+  const deviceLine = session ? formatDeviceAndSource(session) : '';
+
+  const hasClientDetails = Boolean(
+    session &&
+      (session.notifDisplay ||
+        session.notifContact ||
+        session.ownerName ||
+        setupChoiceLabel ||
+        session.launchTimeline ||
+        session.budgetRange ||
+        deviceLine)
+  );
 
   return (
     <div
@@ -205,50 +214,46 @@ export function AdminSessionSheet({
         className="adm-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={identity ? `Session inspector for ${identity.primary}` : 'Session inspector'}
+        aria-label={person ? `${person.title} details` : 'Visitor details'}
       >
         <div className="adm-sheet-handle" aria-hidden="true" />
 
-        {/* Sticky Header */}
+        {/* HEADER */}
         <header className="adm-sheet-header">
           <div className="adm-sheet-head-top">
             <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-              {session && identity ? (
+              {session && person ? (
                 <>
-                  <h2 className="adm-sheet-title">
-                    {identity.primary}{' '}
-                    <span className="adm-mono" style={{ fontSize: 13, color: 'var(--adm-muted)', fontWeight: 700 }}>
-                      #{session.referenceCode}
+                  <h2 className="adm-sheet-title">{person.title}</h2>
+                  <div className="adm-badge-row" style={{ marginTop: 6 }}>
+                    <span className="adm-person-meta adm-mono">#{session.referenceCode}</span>
+                    <span className={`adm-badge adm-badge--${isAudit ? 'navy' : 'slate'}`}>
+                      {isAudit && <ShieldCheck size={11} />}
+                      {getTrackLabel(session)}
                     </span>
-                  </h2>
-                  <p className="adm-sheet-sub adm-truncate">
-                    {session.visitorCountry || 'NG'} ·{' '}
-                    {session.notifDisplay || session.notifContact || 'No contact yet'}
-                  </p>
+                    {stageBadge && (
+                      <span className={`adm-badge adm-badge--${stageBadge.tone}`}>
+                        {stageBadge.label}
+                      </span>
+                    )}
+                    {flagLabel && (
+                      <span className={`adm-badge adm-badge--${getFlagTone(session.adminFlag)}`}>
+                        {flagLabel}
+                      </span>
+                    )}
+                  </div>
                 </>
               ) : (
                 <>
-                  <h2 className="adm-sheet-title">Session Inspector</h2>
-                  <p className="adm-sheet-sub">Loading session dossier &amp; telemetry…</p>
+                  <h2 className="adm-sheet-title">Loading…</h2>
+                  <p className="adm-sheet-sub">Pulling visitor details</p>
                 </>
               )}
             </div>
 
             <div className="adm-sheet-actions">
-              {waHref && (
-                <a
-                  href={waHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="adm-btn adm-btn--emerald adm-btn--sm adm-desktop-only"
-                >
-                  <MessageSquare size={14} />
-                  <span>WhatsApp</span>
-                </a>
-              )}
-
-              {session && (
-                confirmDelete ? (
+              {session &&
+                (confirmDelete ? (
                   <>
                     <button
                       id="admin-confirm-delete-session-btn"
@@ -257,8 +262,7 @@ export function AdminSessionSheet({
                       disabled={deleting}
                       onClick={onConfirmDelete}
                     >
-                      <Trash2 size={13} />
-                      <span>{deleting ? 'Deleting…' : 'Confirm'}</span>
+                      <span>{deleting ? 'Deleting…' : 'Delete'}</span>
                     </button>
                     <button
                       type="button"
@@ -273,60 +277,52 @@ export function AdminSessionSheet({
                   <button
                     id="admin-delete-session-btn"
                     type="button"
-                    className="adm-btn adm-btn--danger-outline adm-btn--sm"
+                    className="adm-icon-btn adm-icon-btn--quiet-danger"
                     onClick={onRequestDelete}
-                    aria-label="Delete session"
+                    aria-label="Delete person"
+                    title="Delete person"
                   >
-                    <Trash2 size={14} />
-                    <span className="adm-desktop-only">Delete</span>
+                    <Trash2 size={16} />
                   </button>
-                )
-              )}
+                ))}
 
               <button
                 type="button"
                 className="adm-icon-btn"
                 onClick={onClose}
-                aria-label="Close session inspector"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
             </div>
           </div>
 
-          {/* 3-Tab Segmented Switcher */}
-          <div className="adm-sheet-subtabs" role="tablist" aria-label="Inspector sections">
+          {/* 2 CLEAN TABS: SUMMARY | JOURNEY */}
+          <div className="adm-sheet-tabs" role="tablist" aria-label="Visitor sections">
             <button
+              id="admin-tab-summary"
               type="button"
               role="tab"
-              aria-selected={inspectorTab === 'dossier'}
-              className={`adm-sheet-subtab ${inspectorTab === 'dossier' ? 'is-active' : ''}`}
-              onClick={() => onInspectorTabChange('dossier')}
+              aria-selected={inspectorTab === 'summary'}
+              className={`adm-sheet-tab ${inspectorTab === 'summary' ? 'is-active' : ''}`}
+              onClick={() => onInspectorTabChange('summary')}
             >
-              Dossier
+              Summary
             </button>
             <button
+              id="admin-tab-journey"
               type="button"
               role="tab"
-              aria-selected={inspectorTab === 'chat'}
-              className={`adm-sheet-subtab ${inspectorTab === 'chat' ? 'is-active' : ''}`}
-              onClick={() => onInspectorTabChange('chat')}
+              aria-selected={inspectorTab === 'journey'}
+              className={`adm-sheet-tab ${inspectorTab === 'journey' ? 'is-active' : ''}`}
+              onClick={() => onInspectorTabChange('journey')}
             >
-              Chat{activeDetail ? ` (${activeDetail.messages.length})` : ''}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspectorTab === 'timeline'}
-              className={`adm-sheet-subtab ${inspectorTab === 'timeline' ? 'is-active' : ''}`}
-              onClick={() => onInspectorTabChange('timeline')}
-            >
-              Timeline{activeDetail ? ` (${activeDetail.events.length})` : ''}
+              Journey
             </button>
           </div>
         </header>
 
-        {/* Scrollable Sheet Body */}
+        {/* BODY */}
         <div className="adm-sheet-body">
           {error && (
             <div className="adm-banner adm-banner--err" role="alert">
@@ -340,34 +336,234 @@ export function AdminSessionSheet({
           {loading && !activeDetail ? (
             <div className="adm-loading">
               <Loader2 size={18} className="adm-spin" />
-              <span>Loading forensic telemetry &amp; dossier…</span>
+              <span>Loading details…</span>
             </div>
           ) : activeDetail && session ? (
             <>
-              {/* DOSSIER TAB */}
-              {inspectorTab === 'dossier' && (
+              {/* SUMMARY TAB */}
+              {inspectorTab === 'summary' && (
                 <>
-                  {/* Status Pills + Flags + Admin Notes */}
+                  {/* 1. PAYMENT / TRANSFER PROOF (ONLY WHEN RELEVANT) */}
+                  {showPaymentSection && (
+                    <section className="adm-card adm-card--accent">
+                      <div className="adm-card-head" style={{ marginBottom: 10 }}>
+                        <div>
+                          <h3 className="adm-card-title">Payment</h3>
+                          {amountDisplay && (
+                            <p className="adm-card-sub adm-mono">{amountDisplay}</p>
+                          )}
+                        </div>
+                        <span
+                          className={`adm-badge adm-badge--${
+                            session.paymentStatus === 'paid' ? 'emerald' : 'amber'
+                          }`}
+                        >
+                          {session.paymentStatus === 'paid'
+                            ? 'Paid'
+                            : session.paymentStatus === 'proof_uploaded'
+                              ? 'Receipt Waiting'
+                              : 'Pending'}
+                        </span>
+                      </div>
+
+                      {proofHref && (
+                        <div className="adm-proof-box">
+                          <div className="adm-proof-head">
+                            <strong>Transfer Receipt</strong>
+                            <a
+                              href={proofHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="adm-btn adm-btn--outline adm-btn--sm"
+                            >
+                              <ExternalLink size={13} />
+                              <span>Full Size</span>
+                            </a>
+                          </div>
+                          <a href={proofHref} target="_blank" rel="noopener noreferrer">
+                            <img
+                              src={proofHref}
+                              alt={`Transfer receipt for ${session.referenceCode}`}
+                              className="adm-proof-img"
+                              loading="lazy"
+                            />
+                          </a>
+                        </div>
+                      )}
+
+                      {activeDetail.transactions.length > 0 && (
+                        <div className="adm-tx-list">
+                          {activeDetail.transactions.map((tx) => {
+                            const txOk = tx.status === 'success' || tx.status === 'paid';
+                            const txFail = tx.status === 'failed';
+                            const txCurr = (tx.currency || session.paymentCurrency || 'NGN').toUpperCase();
+                            const txTone: BadgeTone = txOk ? 'emerald' : txFail ? 'rose' : 'amber';
+                            return (
+                              <div key={tx.id} className="adm-tx-row">
+                                <div>
+                                  <div className="adm-tx-channel">{tx.channel}</div>
+                                  <div className="adm-person-meta adm-mono">{tx.reference}</div>
+                                </div>
+                                <div style={{ textAlign: 'right' }}>
+                                  <div className="adm-mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                                    {formatMoney(Number(tx.amount_ngn || 0), txCurr)}
+                                  </div>
+                                  <span className={`adm-badge adm-badge--${txTone}`}>
+                                    {tx.status}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {canApprovePayment && (
+                        <button
+                          id="admin-approve-payment-btn"
+                          type="button"
+                          className="adm-btn adm-btn--emerald adm-btn--full"
+                          style={{ marginTop: 10 }}
+                          onClick={onApprovePayment}
+                        >
+                          <CheckCircle2 size={16} />
+                          <span>Approve {amountDisplay || 'Payment'}</span>
+                        </button>
+                      )}
+                    </section>
+                  )}
+
+                  {/* 2. WHAT THEY ASKED FOR */}
                   <section className="adm-card">
-                    <div className="adm-inline-row" style={{ marginBottom: 10 }}>
-                      {stageBadge && (
-                        <span className={`adm-badge adm-badge--${stageBadge.tone}`}>
-                          {stageBadge.label}
-                        </span>
-                      )}
-                      {flagLabel && (
-                        <span className={`adm-badge adm-badge--${getFlagTone(session.adminFlag)}`}>
-                          {flagLabel}
-                        </span>
-                      )}
-                      <span className="adm-badge adm-badge--slate">
-                        {formatProjectTypeLabel(session.projectType)}
-                      </span>
+                    <div className="adm-card-head" style={{ marginBottom: 10 }}>
+                      <h3 className="adm-card-title">What They Asked For</h3>
                     </div>
 
-                    <div className="adm-label" style={{ marginBottom: 6 }}>
-                      Lead Flag
+                    {guidedBrief && (guidedBrief.ideaText || guidedBrief.intent) ? (
+                      <div className="adm-brief-block">
+                        {guidedBrief.ideaText && (
+                          <div className="adm-quote-box">{guidedBrief.ideaText}</div>
+                        )}
+
+                        <div className="adm-mini-grid">
+                          {guidedBrief.intent && (
+                            <div className="adm-mini-item">
+                              <span className="adm-mini-label">Goal</span>
+                              <span className="adm-mini-val">{guidedBrief.intent}</span>
+                            </div>
+                          )}
+                          {guidedBrief.paymentOrHelp && (
+                            <div className="adm-mini-item">
+                              <span className="adm-mini-label">
+                                {isAudit ? 'Help Needed' : 'Payments'}
+                              </span>
+                              <span className="adm-mini-val">{guidedBrief.paymentOrHelp}</span>
+                            </div>
+                          )}
+                          {guidedBrief.chosenName && (
+                            <div className="adm-mini-item">
+                              <span className="adm-mini-label">Project Name</span>
+                              <span className="adm-mini-val">{guidedBrief.chosenName}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {guidedBrief.extraNotes.length > 0 && (
+                          <div className="adm-notes-added">
+                            <span className="adm-mini-label">Extra Notes Added</span>
+                            {guidedBrief.extraNotes.map((note, idx) => (
+                              <div key={idx} className="adm-note-pill">
+                                {note}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {guidedBrief.modules.length > 0 && (
+                          <div className="adm-features-wrap">
+                            <span className="adm-mini-label">Planned Features</span>
+                            <div className="adm-badge-row" style={{ marginTop: 6 }}>
+                              {guidedBrief.modules.slice(0, 6).map((mod) => (
+                                <span key={mod} className="adm-badge adm-badge--emerald">
+                                  {mod}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="adm-muted-copy">
+                        They haven&apos;t typed what they want yet — check the Journey tab to see where they stopped.
+                      </p>
+                    )}
+                  </section>
+
+                  {/* 3. CLIENT DETAILS (ONLY NON-EMPTY FIELDS) */}
+                  {hasClientDetails && (
+                    <section className="adm-card">
+                      <div className="adm-card-head" style={{ marginBottom: 10 }}>
+                        <h3 className="adm-card-title">Client Details</h3>
+                      </div>
+
+                      <div className="adm-detail-rows">
+                        {(session.notifDisplay || session.notifContact) && (
+                          <div className="adm-detail-row">
+                            <span className="adm-detail-key">WhatsApp / Phone</span>
+                            <span className="adm-detail-val adm-mono">
+                              {waHref ? (
+                                <a
+                                  href={waHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="adm-inline-link"
+                                >
+                                  {session.notifDisplay || session.notifContact}
+                                </a>
+                              ) : (
+                                session.notifDisplay || session.notifContact
+                              )}
+                            </span>
+                          </div>
+                        )}
+                        {session.ownerName && (
+                          <div className="adm-detail-row">
+                            <span className="adm-detail-key">Name</span>
+                            <span className="adm-detail-val">{session.ownerName}</span>
+                          </div>
+                        )}
+                        {setupChoiceLabel && (
+                          <div className="adm-detail-row">
+                            <span className="adm-detail-key">Setup</span>
+                            <span className="adm-detail-val">{setupChoiceLabel}</span>
+                          </div>
+                        )}
+                        {session.launchTimeline && (
+                          <div className="adm-detail-row">
+                            <span className="adm-detail-key">Timeline</span>
+                            <span className="adm-detail-val">{session.launchTimeline}</span>
+                          </div>
+                        )}
+                        {session.budgetRange && (
+                          <div className="adm-detail-row">
+                            <span className="adm-detail-key">Budget</span>
+                            <span className="adm-detail-val" style={{ color: 'var(--adm-emerald)', fontWeight: 700 }}>
+                              {session.budgetRange}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {deviceLine && <p className="adm-device-foot">{deviceLine}</p>}
+                    </section>
+                  )}
+
+                  {/* 4. TAG & PRIVATE NOTE */}
+                  <section className="adm-card">
+                    <div className="adm-card-head" style={{ marginBottom: 10 }}>
+                      <h3 className="adm-card-title">Tag &amp; Note</h3>
                     </div>
+
                     <div className="adm-flag-grid" style={{ marginBottom: 12 }}>
                       {ADMIN_FLAG_OPTIONS.map((opt) => (
                         <button
@@ -382,21 +578,15 @@ export function AdminSessionSheet({
                       ))}
                     </div>
 
-                    <div className="adm-field">
-                      <label htmlFor="admin-session-notes-input" className="adm-label">
-                        Internal Admin Notes
-                      </label>
-                      <textarea
-                        id="admin-session-notes-input"
-                        className="adm-textarea"
-                        rows={2}
-                        style={{ minHeight: 72 }}
-                        placeholder="e.g. called on WhatsApp, promised transfer Friday…"
-                        value={adminNotesDraft}
-                        onChange={(e) => onAdminNotesChange(e.target.value)}
-                      />
-                    </div>
-                    <div className="adm-inline-row" style={{ marginTop: 8, justifyContent: 'space-between' }}>
+                    <textarea
+                      id="admin-session-notes-input"
+                      className="adm-textarea"
+                      rows={2}
+                      placeholder="Write a quick private note (e.g. chatted on WhatsApp, paying Friday)…"
+                      value={adminNotesDraft}
+                      onChange={(e) => onAdminNotesChange(e.target.value)}
+                    />
+                    <div className="adm-note-actions">
                       <button
                         type="button"
                         className="adm-btn adm-btn--primary adm-btn--sm"
@@ -407,11 +597,7 @@ export function AdminSessionSheet({
                       </button>
                       {manageStatusMsg && (
                         <span
-                          style={{
-                            fontSize: 12,
-                            fontWeight: 700,
-                            color: manageStatusIsError ? 'var(--adm-rose)' : 'var(--adm-emerald)',
-                          }}
+                          className={`adm-status-inline ${manageStatusIsError ? 'is-err' : 'is-ok'}`}
                         >
                           {manageStatusMsg}
                         </span>
@@ -419,443 +605,197 @@ export function AdminSessionSheet({
                     </div>
                   </section>
 
-                  {/* Key-Value Dossier Grid */}
+                  {/* 5. STAGE-1 WORKING SAMPLE (COLLAPSED BY DEFAULT FOR UNPAID) */}
                   <section className="adm-card">
-                    <div className="adm-card-head" style={{ marginBottom: 10 }}>
-                      <div>
-                        <h3 className="adm-card-title">Client &amp; Project Dossier</h3>
-                        <p className="adm-card-sub">
-                          Step: {humanizeStep(session.maxVisitedStep || session.funnelStep)} ·{' '}
-                          {session.readinessPercent}% ready
-                        </p>
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      className="adm-collapse-head"
+                      onClick={() => setStage1Expanded((v) => !v)}
+                      aria-expanded={stage1Open}
+                    >
+                      <span className="adm-collapse-title">
+                        <Layers size={15} />
+                        <span>Stage-1 Working Sample</span>
+                        {session.hasStage1Prototype && (
+                          <span
+                            className={`adm-badge adm-badge--${session.stage1Published ? 'emerald' : 'amber'}`}
+                          >
+                            {session.stage1Published ? 'Live' : 'Draft'}
+                          </span>
+                        )}
+                      </span>
+                      {stage1Open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                    </button>
 
-                    <div className="adm-kv-grid">
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Project</div>
-                        <div className="adm-kv-val">{session.projectTitle || 'Untitled Project'}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Platform</div>
-                        <div className="adm-kv-val">{formatProjectTypeLabel(session.projectType)}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Ownership</div>
-                        <div className="adm-kv-val">{formatOwnershipLabel(session.ownershipMode)}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Contact ({session.notifMethod || 'whatsapp'})</div>
-                        <div className="adm-kv-val adm-mono">
-                          {session.notifDisplay || session.notifContact || 'Pending'}
-                        </div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Timeline</div>
-                        <div
-                          className="adm-kv-val"
-                          style={isUrgentTimeline ? { color: '#92400e' } : undefined}
-                        >
-                          {session.launchTimeline || 'Not selected'}
-                        </div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Budget</div>
-                        <div
-                          className="adm-kv-val"
-                          style={session.budgetRange ? { color: 'var(--adm-emerald)' } : undefined}
-                        >
-                          {session.budgetRange || 'Not selected'}
-                        </div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Device</div>
-                        <div className="adm-kv-val">{session.deviceSummary || 'Unknown'}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Referrer</div>
-                        <div className="adm-kv-val">{session.referrerSource || 'direct'}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Audio Progress</div>
-                        <div className="adm-kv-val adm-mono">
-                          {summary ? `${summary.maxAudioProgress}%` : session.audioQualified ? '100%' : '0%'}
-                        </div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Scroll Depth</div>
-                        <div className="adm-kv-val adm-mono">
-                          {summary ? `${summary.maxScrollDepth}%` : '0%'}
-                        </div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Owner</div>
-                        <div className="adm-kv-val">{session.ownerName || 'Not entered'}</div>
-                      </div>
-                      <div className="adm-kv">
-                        <div className="adm-kv-label">Fee ({session.paymentStatus})</div>
-                        <div className="adm-kv-val adm-mono">{amountDisplay}</div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* Payments, Transactions & Receipt Proof */}
-                  {(activeDetail.transactions.length > 0 || proofHref || canApprovePayment) && (
-                    <section className="adm-card">
-                      <div className="adm-card-head" style={{ marginBottom: 10 }}>
-                        <div>
-                          <h3 className="adm-card-title">Payments &amp; Transfer Proof</h3>
-                          <p className="adm-card-sub">
-                            {activeDetail.transactions.length} transaction
-                            {activeDetail.transactions.length === 1 ? '' : 's'} recorded
-                          </p>
-                        </div>
-                        <span
-                          className={`adm-badge adm-badge--${
-                            session.paymentStatus === 'paid'
-                              ? 'emerald'
-                              : session.paymentStatus === 'proof_uploaded' ||
-                                  session.paymentStatus === 'pending_transfer'
-                                ? 'amber'
-                                : 'slate'
-                          }`}
-                        >
-                          {session.paymentStatus}
-                        </span>
-                      </div>
-
-                      {activeDetail.transactions.length > 0 && (
-                        <div className="adm-list" style={{ marginBottom: proofHref || canApprovePayment ? 12 : 0 }}>
-                          {activeDetail.transactions.map((tx) => {
-                            const isSuccess = tx.status === 'success' || tx.status === 'paid';
-                            const isFailed = tx.status === 'failed';
-                            const txCurrency = (tx.currency || session.paymentCurrency || 'NGN').toUpperCase();
-                            const txTone: BadgeTone = isSuccess ? 'emerald' : isFailed ? 'rose' : 'amber';
-                            return (
-                              <div key={tx.id} className="adm-tx-card">
-                                <div className="adm-inline-row" style={{ justifyContent: 'space-between' }}>
-                                  <span className="adm-mono" style={{ fontSize: 12.5, fontWeight: 700, wordBreak: 'break-all' }}>
-                                    {tx.reference}
-                                  </span>
-                                  <span className={`adm-badge adm-badge--${txTone}`}>{tx.status}</span>
-                                </div>
-                                <div className="adm-inline-row" style={{ justifyContent: 'space-between', fontSize: 12.5, color: 'var(--adm-muted)' }}>
-                                  <span>{tx.channel}</span>
-                                  <strong className="adm-mono" style={{ color: 'var(--adm-text)' }}>
-                                    {formatMoney(Number(tx.amount_ngn || 0), txCurrency)}
-                                  </strong>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {proofHref && (
-                        <div
-                          style={{
-                            padding: 12,
-                            borderRadius: 12,
-                            background: 'var(--adm-amber-soft)',
-                            border: '1px solid var(--adm-amber-border)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 10,
-                            marginBottom: canApprovePayment ? 10 : 0,
-                          }}
-                        >
-                          <div className="adm-inline-row" style={{ justifyContent: 'space-between' }}>
-                            <strong style={{ fontSize: 13, color: '#92400e' }}>Uploaded Transfer Proof</strong>
-                            <a
-                              href={proofHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="adm-btn adm-btn--outline adm-btn--sm"
-                            >
-                              <ExternalLink size={13} />
-                              <span>Open Full</span>
-                            </a>
-                          </div>
-                          <a href={proofHref} target="_blank" rel="noopener noreferrer">
-                            <img
-                              src={proofHref}
-                              alt={`Transfer receipt proof for ${session.referenceCode}`}
-                              className="adm-proof-img"
-                              loading="lazy"
-                            />
-                          </a>
-                        </div>
-                      )}
-
-                      {canApprovePayment && (
-                        <button
-                          id="admin-approve-payment-btn"
-                          type="button"
-                          className="adm-btn adm-btn--emerald adm-btn--full"
-                          onClick={onApprovePayment}
-                        >
-                          <CheckCircle2 size={16} />
-                          <span>Approve {amountDisplay} Payment</span>
-                        </button>
-                      )}
-                    </section>
-                  )}
-
-                  {/* Stage-1 Prototype Builder */}
-                  <section className="adm-card">
-                    <div className="adm-card-head" style={{ marginBottom: 10 }}>
-                      <div>
-                        <h3 className="adm-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <Layers size={16} color="var(--adm-emerald)" />
-                          <span>Stage-1 Prototype Builder</span>
-                        </h3>
-                        <p className="adm-card-sub">
-                          Generate and publish a working multi-screen sample at{' '}
+                    {stage1Open && (
+                      <div className="adm-collapse-body">
+                        <p className="adm-card-sub" style={{ marginBottom: 10 }}>
+                          Builds a working sample link at{' '}
                           <span className="adm-mono">/stage1/{session.slug}</span>
                         </p>
-                      </div>
-                      {session.hasStage1Prototype && (
-                        <span className={`adm-badge adm-badge--${session.stage1Published ? 'emerald' : 'amber'}`}>
-                          {session.stage1Published ? 'Live' : 'Draft'}
-                        </span>
-                      )}
-                    </div>
 
-                    <div className="adm-field" style={{ marginBottom: 10 }}>
-                      <label htmlFor="stage1-notes-input" className="adm-label">
-                        Engineer Instructions (optional)
-                      </label>
-                      <textarea
-                        id="stage1-notes-input"
-                        rows={2}
-                        className="adm-textarea"
-                        style={{ minHeight: 72 }}
-                        placeholder="e.g. include 5 interactive UTME math questions + live grading + Admin table"
-                        value={engineerNotes}
-                        onChange={(e) => onEngineerNotesChange(e.target.value)}
-                      />
-                    </div>
+                        <textarea
+                          id="stage1-notes-input"
+                          rows={2}
+                          className="adm-textarea"
+                          placeholder="Optional instructions for the sample build…"
+                          value={engineerNotes}
+                          onChange={(e) => onEngineerNotesChange(e.target.value)}
+                        />
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <button
-                        id="generate-stage1-btn"
-                        type="button"
-                        className="adm-btn adm-btn--emerald adm-btn--full"
-                        disabled={generatingStage1}
-                        onClick={onGenerateStage1}
-                      >
-                        {generatingStage1 ? (
-                          <>
-                            <Loader2 size={15} className="adm-spin" />
-                            <span>Generating Multi-Screen Build…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Layers size={15} />
-                            <span>Generate &amp; Publish Stage-1 Prototype</span>
-                          </>
+                        <button
+                          id="generate-stage1-btn"
+                          type="button"
+                          className="adm-btn adm-btn--emerald adm-btn--full"
+                          style={{ marginTop: 10 }}
+                          disabled={generatingStage1}
+                          onClick={onGenerateStage1}
+                        >
+                          {generatingStage1 ? (
+                            <>
+                              <Loader2 size={15} className="adm-spin" />
+                              <span>Building Sample…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Layers size={15} />
+                              <span>Generate &amp; Publish Sample</span>
+                            </>
+                          )}
+                        </button>
+
+                        {session.hasStage1Prototype && !generatingStage1 && (
+                          <div className="adm-person-actions" style={{ marginTop: 10, justifyContent: 'flex-start' }}>
+                            <Link
+                              id="admin-open-stage1-link"
+                              to={`/stage1/${session.slug}`}
+                              className="adm-btn adm-btn--primary adm-btn--sm"
+                            >
+                              <ExternalLink size={14} />
+                              <span>Open Sample</span>
+                            </Link>
+                            <button
+                              type="button"
+                              className="adm-btn adm-btn--outline adm-btn--sm"
+                              onClick={() => onToggleStage1Publish(!session.stage1Published)}
+                            >
+                              {session.stage1Published ? 'Unpublish' : 'Publish'}
+                            </button>
+                          </div>
                         )}
-                      </button>
 
-                      {session.hasStage1Prototype && !generatingStage1 && (
-                        <div className="adm-inline-row">
-                          <Link
-                            id="admin-open-stage1-link"
-                            to={`/stage1/${session.slug}`}
-                            className="adm-btn adm-btn--primary adm-btn--sm"
-                            style={{ flex: '1 1 auto' }}
-                          >
-                            <ExternalLink size={14} />
-                            <span>View /stage1/{session.slug}</span>
-                          </Link>
-                          <button
-                            type="button"
-                            className="adm-btn adm-btn--outline adm-btn--sm"
-                            onClick={() => onToggleStage1Publish(!session.stage1Published)}
-                          >
-                            {session.stage1Published ? 'Unpublish' : 'Publish'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {stage1StatusMsg && (
-                      <p style={{ margin: '10px 0 0', fontSize: 12.5, fontWeight: 700, color: 'var(--adm-emerald)' }}>
-                        {stage1StatusMsg}
-                      </p>
+                        {stage1StatusMsg && (
+                          <p className="adm-status-inline is-ok" style={{ marginTop: 8, display: 'block' }}>
+                            {stage1StatusMsg}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </section>
                 </>
               )}
 
-              {/* CHAT TAB */}
-              {inspectorTab === 'chat' && (
-                <section className="adm-card" style={{ background: '#f0f5f2', borderColor: 'var(--adm-border)' }}>
-                  <div className="adm-card-head" style={{ marginBottom: 12 }}>
-                    <div>
-                      <h3 className="adm-card-title">Scoping Transcript</h3>
-                      <p className="adm-card-sub">
-                        {activeDetail.messages.length} message{activeDetail.messages.length === 1 ? '' : 's'}
-                      </p>
-                    </div>
-                  </div>
+              {/* JOURNEY TAB */}
+              {inspectorTab === 'journey' && (
+                <>
+                  {/* 1-SENTENCE PLAIN-ENGLISH STORY SUMMARY */}
+                  <section className="adm-card adm-card--forest">
+                    <p className="adm-story-headline">{buildJourneyHeadline(session, summary)}</p>
+                    {summary && summary.durationSeconds > 0 && (
+                      <div className="adm-story-meta">
+                        <span>
+                          <Clock size={12} /> Spent {formatDwellSeconds(summary.durationSeconds)}
+                        </span>
+                        {summary.maxAudioProgress > 0 && (
+                          <span>Voice note: {summary.maxAudioProgress}%</span>
+                        )}
+                      </div>
+                    )}
+                  </section>
 
-                  {activeDetail.messages.length === 0 ? (
-                    <div className="adm-empty">
-                      <strong>No scoping messages yet</strong>
-                      <span>This visitor hasn&apos;t sent any AI scoping replies.</span>
+                  {/* VISUAL MILESTONE CHECKLIST */}
+                  <section className="adm-card">
+                    <div className="adm-card-head" style={{ marginBottom: 10 }}>
+                      <h3 className="adm-card-title">How Far They Got</h3>
                     </div>
-                  ) : (
-                    <div className="adm-chat-list">
-                      {activeDetail.messages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`adm-bubble ${m.role === 'user' ? 'adm-bubble--user' : 'adm-bubble--assistant'}`}
-                        >
-                          <div>{m.content}</div>
-                          {m.role === 'assistant' &&
-                            Array.isArray(m.suggestedReplies) &&
-                            m.suggestedReplies.length > 0 && (
-                              <div className="adm-chip-preview">
-                                {m.suggestedReplies.map((reply, idx) => (
-                                  <span key={`${m.id}-${idx}`}>{reply}</span>
-                                ))}
-                              </div>
-                            )}
-                          <div className="adm-bubble-meta">
-                            <span>{m.role === 'user' ? 'Client' : 'Architect'}</span>
-                            <span>·</span>
-                            <span>{formatShortTime(0, m.createdAt)}</span>
-                          </div>
+                    <div className="adm-milestones">
+                      {milestones.map((m) => (
+                        <div key={m.key} className={`adm-milestone is-${m.status}`}>
+                          <span className="adm-milestone-dot" aria-hidden="true">
+                            {m.status === 'done' ? <Check size={11} strokeWidth={3} /> : null}
+                          </span>
+                          <span>{m.label}</span>
                         </div>
                       ))}
                     </div>
-                  )}
-                </section>
-              )}
+                  </section>
 
-              {/* TIMELINE TAB */}
-              {inspectorTab === 'timeline' && (
-                <>
-                  {summary && (
-                    <>
-                      <div className="adm-diag-grid">
-                        <div className="adm-diag-card">
-                          <div className="adm-kv-label">Furthest Peak</div>
-                          <div className="adm-kv-val">{humanizeStep(summary.furthestStep)}</div>
-                        </div>
-                        <div className="adm-diag-card">
-                          <div className="adm-kv-label">Last Action</div>
-                          <div className="adm-kv-val">{humanizeAction(summary.lastActionName)}</div>
-                        </div>
-                        <div className="adm-diag-card">
-                          <div className="adm-kv-label">Total Events</div>
-                          <div className="adm-kv-val adm-mono">{summary.totalEvents}</div>
-                        </div>
-                        <div className="adm-diag-card">
-                          <div className="adm-kv-label">Max Scroll / Audio</div>
-                          <div className="adm-kv-val adm-mono">
-                            {summary.maxScrollDepth}% / {summary.maxAudioProgress}%
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="adm-inline-row" style={{ gap: 6 }}>
-                        <span className="adm-badge adm-badge--slate">
-                          Dwell: {formatDwellSeconds(summary.durationSeconds)}
-                        </span>
-                        <span className={`adm-badge adm-badge--${summary.hardwareBackCount > 0 ? 'amber' : 'slate'}`}>
-                          HW Back: {summary.hardwareBackCount}
-                        </span>
-                        <span className={`adm-badge adm-badge--${summary.uiBackCount > 0 ? 'amber' : 'slate'}`}>
-                          UI Back: {summary.uiBackCount}
-                        </span>
-                        <span className="adm-badge adm-badge--slate">
-                          Tab Hidden: {summary.tabHiddenCount}x
-                        </span>
-                      </div>
-                    </>
-                  )}
-
-                  <div className="adm-chip-row" role="tablist" aria-label="Filter timeline events">
-                    {TIMELINE_FILTERS.map((chip) => (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={timelineFilter === chip.id}
-                        className={`adm-chip ${timelineFilter === chip.id ? 'is-active' : ''}`}
-                        onClick={() => onTimelineFilterChange(chip.id)}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {sortedTimelineEvents.length === 0 ? (
-                    <div className="adm-empty">
-                      <strong>No events match this filter</strong>
-                      <span>Try switching to All to view the full telemetry trail.</span>
+                  {/* PLAIN-ENGLISH STEP TIMELINE */}
+                  <section className="adm-card">
+                    <div className="adm-card-head" style={{ marginBottom: 12 }}>
+                      <h3 className="adm-card-title">What They Did</h3>
                     </div>
-                  ) : (
-                    <div className="adm-timeline">
-                      {sortedTimelineEvents.map((ev, idx) => {
-                        const prevTs = idx > 0 ? sortedTimelineEvents[idx - 1].clientTs : null;
-                        const delta = formatEventDelta(ev.clientTs, prevTs);
-                        const dotTone = getEventDotTone(ev);
-                        const metaObj =
-                          ev.meta && typeof ev.meta === 'object' && !Array.isArray(ev.meta)
-                            ? ev.meta
-                            : {};
-                        const metaEntries = Object.entries(metaObj).filter(
-                          ([, val]) => val !== undefined && val !== null && val !== ''
-                        );
-                        return (
-                          <div key={`${ev.id}-${ev.eventId}`} className="adm-tl-item">
-                            <span className={`adm-tl-dot adm-tl-dot--${dotTone}`} aria-hidden="true" />
-                            <div className="adm-tl-body">
-                              <div className="adm-tl-head">
-                                <span className="adm-tl-action">
-                                  <span className="adm-mono" style={{ fontSize: 11, color: 'var(--adm-muted)', marginRight: 5 }}>
-                                    #{ev.clientSeq || idx + 1}
-                                  </span>
-                                  {humanizeAction(ev.actionName)}
-                                </span>
-                                <span className="adm-tl-time adm-mono">
-                                  <Clock size={10} />
-                                  {formatShortTime(ev.clientTs, ev.createdAt)}
-                                  {delta && <span className="adm-tl-delta">{delta}</span>}
-                                </span>
+
+                    {story.length === 0 ? (
+                      <p className="adm-muted-copy">No recorded actions yet.</p>
+                    ) : (
+                      <div className="adm-story-list">
+                        {story.map((ev) => (
+                          <div key={ev.id} className="adm-story-item">
+                            <span className={`adm-story-dot is-${ev.tone}`} aria-hidden="true" />
+                            <div className="adm-story-body">
+                              <div className="adm-story-title">{ev.title}</div>
+                              {ev.detail && <div className="adm-story-detail">{ev.detail}</div>}
+                              <div className="adm-story-time">
+                                <span>{ev.timeLabel}</span>
+                                {ev.gapLabel && <span className="adm-story-gap">{ev.gapLabel}</span>}
                               </div>
-                              {(ev.step || metaEntries.length > 0) && (
-                                <div className="adm-tl-meta">
-                                  {ev.step && (
-                                    <span className="adm-badge adm-badge--slate" style={{ marginRight: 6, marginTop: 3 }}>
-                                      {humanizeStep(ev.step)}
-                                    </span>
-                                  )}
-                                  {metaEntries.map(([k, v]) => (
-                                    <span key={k} style={{ display: 'inline-block', marginRight: 8, marginTop: 3 }}>
-                                      <strong style={{ color: 'var(--adm-text-2)' }}>{k}:</strong>{' '}
-                                      {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+
+                    {/* OPTIONAL RAW DEBUG TOGGLE */}
+                    {rawEvents.length > 0 && (
+                      <div className="adm-raw-wrap">
+                        <button
+                          type="button"
+                          className="adm-raw-toggle"
+                          onClick={() => setShowRawEvents((v) => !v)}
+                        >
+                          <span>{showRawEvents ? 'Hide' : 'Show'} raw activity ({rawEvents.length})</span>
+                          {showRawEvents ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        </button>
+
+                        {showRawEvents && (
+                          <div className="adm-raw-list">
+                            {rawEvents.map((ev) => (
+                              <div key={`${ev.id}-${ev.eventId}`} className="adm-raw-row">
+                                <div>
+                                  <strong>{humanizeAction(ev.actionName)}</strong>
+                                  {ev.step && (
+                                    <span className="adm-person-meta"> · {humanizeStep(ev.step)}</span>
+                                  )}
+                                </div>
+                                <span className="adm-mono adm-person-meta">
+                                  {formatShortTime(ev.clientTs, ev.createdAt)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
                 </>
               )}
             </>
           ) : null}
         </div>
 
-        {/* Sticky Bottom Footer (Mobile) */}
-        <footer className="adm-sheet-footer adm-mobile-only">
+        {/* STICKY FOOTER (MOBILE) */}
+        <footer className="adm-sheet-footer">
           {waHref && (
             <a
               href={waHref}
@@ -865,7 +805,7 @@ export function AdminSessionSheet({
               style={{ flex: '1 1 auto' }}
             >
               <MessageSquare size={16} />
-              <span>WhatsApp</span>
+              <span>Message on WhatsApp</span>
             </a>
           )}
           <button

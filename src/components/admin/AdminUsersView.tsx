@@ -2,12 +2,15 @@ import { MessageSquare, Search, Trash2, Users, X } from 'lucide-react';
 import type { ProjectSessionDTO } from '../../types';
 import {
   buildWhatsAppHref,
+  formatDeviceAndSource,
   formatFlagLabel,
   formatTimeAgo,
   getFlagTone,
+  getPersonDisplay,
+  getPlainStageBadge,
   getSessionAmountDisplay,
-  getSessionStageBadge,
-  getUserIdentity,
+  getTrackLabel,
+  isAuditSession,
   type SortMode,
   type UserFilter,
 } from './adminUtils';
@@ -29,10 +32,10 @@ export interface AdminUsersViewProps {
 
 const FILTER_TABS: Array<{ key: UserFilter; label: string }> = [
   { key: 'all', label: 'All' },
-  { key: 'leads', label: 'Leads' },
+  { key: 'leads', label: 'WhatsApp' },
   { key: 'paid', label: 'Paid' },
+  { key: 'reached_pay', label: 'Reached Pay' },
   { key: 'flagged', label: 'Flagged' },
-  { key: 'dropped_final', label: 'Dropped' },
 ];
 
 export function AdminUsersView({
@@ -52,8 +55,8 @@ export function AdminUsersView({
   const engineerLabel = leadEngineerName || 'Victor';
 
   return (
-    <div className="adm-section-stack">
-      {/* SEARCH & SORT TOOLBAR */}
+    <div className="adm-stack">
+      {/* SEARCH + SORT */}
       <div className="adm-toolbar">
         <div className="adm-search-box">
           <Search size={15} className="adm-search-icon" aria-hidden="true" />
@@ -61,7 +64,7 @@ export function AdminUsersView({
             id="admin-user-search"
             type="text"
             className="adm-search-input"
-            placeholder="Search name, project, phone, #ALX-code…"
+            placeholder="Search name, project, phone, #ALX..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
@@ -80,19 +83,18 @@ export function AdminUsersView({
         <select
           id="admin-user-sort"
           className="adm-sort-select"
-          aria-label="Sort sessions"
+          aria-label="Sort people"
           value={sortMode}
           onChange={(e) => onSortChange(e.target.value as SortMode)}
         >
-          <option value="recent">Recent</option>
-          <option value="furthest">Furthest Step</option>
-          <option value="events">Most Events</option>
-          <option value="amount">Amount</option>
+          <option value="recent">Newest</option>
+          <option value="furthest">Furthest</option>
+          <option value="amount">Highest Fee</option>
         </select>
       </div>
 
-      {/* SCROLLABLE FILTER CHIPS */}
-      <div className="adm-chip-row" role="tablist" aria-label="Filter sessions">
+      {/* FILTER PILLS */}
+      <div className="adm-chip-row" role="tablist" aria-label="Filter people">
         {FILTER_TABS.map((tab) => {
           const active = filter === tab.key;
           return (
@@ -112,12 +114,12 @@ export function AdminUsersView({
         })}
       </div>
 
-      {/* CARD LIST */}
+      {/* LIST */}
       {sessions.length === 0 ? (
         <div className="adm-card">
           <div className="adm-empty">
             <Users size={22} />
-            <p>No users match this filter or search query.</p>
+            <p>No visitors match this view.</p>
             {(searchQuery || filter !== 'all') && (
               <button
                 type="button"
@@ -127,45 +129,34 @@ export function AdminUsersView({
                   onFilterChange('all');
                 }}
               >
-                Reset filters
+                Show everyone
               </button>
             )}
           </div>
         </div>
       ) : (
-        <div className="adm-user-list">
+        <div className="adm-list">
           {sessions.map((s) => {
-            const identity = getUserIdentity(s);
-            const stageBadge = getSessionStageBadge(s);
+            const person = getPersonDisplay(s);
+            const stageBadge = getPlainStageBadge(s);
             const flagLabel = formatFlagLabel(s.adminFlag || '');
             const flagTone = getFlagTone(s.adminFlag || '');
-            const progressPct = Math.max(4, Math.min(100, s.readinessPercent || 0));
             const waHref = buildWhatsAppHref(
               s.notifContact,
               s.visitorCountry,
               `Hello ${s.ownerName || ''}, this is ${engineerLabel} from Aliax Services following up on ${s.projectTitle || 'your project'} (#${s.referenceCode}).`
             );
-            const paymentTone =
-              s.paymentStatus === 'paid'
-                ? 'emerald'
-                : s.paymentStatus === 'proof_uploaded'
-                  ? 'amber'
-                  : s.contactCaptured
-                    ? 'navy'
-                    : 'slate';
-            const paymentLabel =
-              s.paymentStatus === 'paid'
-                ? 'Paid'
-                : s.paymentStatus === 'proof_uploaded'
-                  ? 'Receipt'
-                  : s.contactCaptured
-                    ? 'Lead'
-                    : 'Unpaid';
+            const showAmount =
+              (s.paymentStatus === 'paid' || s.paymentStatus === 'proof_uploaded') &&
+              Boolean(getSessionAmountDisplay(s));
+            const bottomLeft = showAmount
+              ? getSessionAmountDisplay(s)
+              : s.notifDisplay || s.notifContact || formatDeviceAndSource(s);
 
             return (
               <div
                 key={s.id}
-                className={`adm-user-card ${selectedId === s.id ? 'is-selected' : ''}`}
+                className={`adm-person-card ${selectedId === s.id ? 'is-selected' : ''}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => onSelectSession(s.id)}
@@ -176,50 +167,47 @@ export function AdminUsersView({
                   }
                 }}
               >
-                <div className="adm-user-top">
-                  <div className="adm-avatar">{identity.initials}</div>
-                  <div className="adm-user-id">
-                    <div className="adm-user-name">{identity.primary}</div>
-                    <div className="adm-user-meta">
-                      {identity.secondary} · #{s.referenceCode}
-                    </div>
+                <div className="adm-person-top">
+                  <div className={`adm-avatar ${isAuditSession(s) ? 'adm-avatar--navy' : ''}`}>
+                    {person.initials}
                   </div>
-                  <div className="adm-user-meta" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  <div className="adm-person-id">
+                    <div className="adm-person-name">{person.title}</div>
+                    <div className="adm-person-meta">#{s.referenceCode}</div>
+                  </div>
+                  <span className="adm-person-time">
                     {formatTimeAgo(s.updatedAt || s.createdAt)}
-                  </div>
+                  </span>
                 </div>
 
-                <div className="adm-user-badges">
-                  <span className={`adm-badge adm-badge--${paymentTone}`}>{paymentLabel}</span>
-                  <span className={`adm-badge adm-badge--${stageBadge.tone}`}>{stageBadge.label}</span>
+                <div className="adm-badge-row">
+                  <span className={`adm-badge adm-badge--${isAuditSession(s) ? 'navy' : 'slate'}`}>
+                    {getTrackLabel(s)}
+                  </span>
+                  <span className={`adm-badge adm-badge--${stageBadge.tone}`}>
+                    {stageBadge.label}
+                  </span>
                   {flagLabel && (
                     <span className={`adm-badge adm-badge--${flagTone}`}>{flagLabel}</span>
                   )}
                 </div>
 
-                <div className="adm-user-meta">
-                  {[s.deviceSummary || 'Unknown device', s.referrerSource || 'direct', s.visitorCountry || 'NG']
-                    .filter(Boolean)
-                    .join(' · ')}
-                  {typeof s.eventCount === 'number' && s.eventCount > 0
-                    ? ` · ${s.eventCount} events`
-                    : ''}
-                </div>
+                {person.ideaPreview && (
+                  <p className="adm-person-idea">{person.ideaPreview}</p>
+                )}
 
-                <div className="adm-user-progress-track" aria-label={`Readiness ${progressPct}%`}>
-                  <div className="adm-user-progress-fill" style={{ width: `${progressPct}%` }} />
-                </div>
-
-                <div className="adm-user-bottom">
-                  <strong className="adm-mono">{getSessionAmountDisplay(s)}</strong>
-                  <div className="adm-user-actions" onClick={(e) => e.stopPropagation()}>
+                <div className="adm-person-bottom">
+                  <span className={`adm-person-foot ${showAmount ? 'adm-mono adm-amount-tag' : ''}`}>
+                    {bottomLeft}
+                  </span>
+                  <div className="adm-person-actions" onClick={(e) => e.stopPropagation()}>
                     {waHref && (
                       <a
                         href={waHref}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="adm-btn adm-btn--emerald adm-btn--sm"
-                        aria-label={`Message ${identity.primary} on WhatsApp`}
+                        aria-label={`Message ${person.title} on WhatsApp`}
                       >
                         <MessageSquare size={13} />
                         <span>WhatsApp</span>
@@ -228,11 +216,11 @@ export function AdminUsersView({
                     {onQuickDelete && (
                       <button
                         type="button"
-                        className="adm-btn adm-btn--danger-outline adm-btn--sm"
-                        aria-label={`Delete ${identity.primary}`}
+                        className="adm-icon-btn adm-icon-btn--quiet-danger"
+                        aria-label={`Delete ${person.title}`}
                         onClick={() => onQuickDelete(s)}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     )}
                   </div>

@@ -2126,50 +2126,39 @@ function computeFunnelDropoff(
     label: string;
     match: (s: ReturnType<typeof serializeSessionForClient>) => boolean;
   }> = [
-    { key: 'scoping', label: 'Scoping Started', match: () => true },
+    { key: 'scoping', label: 'Started Brief', match: () => true },
     {
       key: 'preview_ready',
-      label: 'Preview Generated',
+      label: 'Preview / File Built',
       match: (s) => s.hasPreview || getSessionStepRank(s) >= FUNNEL_STEP_RANK.preview_ready,
     },
     {
+      key: 'notif_confirm',
+      label: 'Gave WhatsApp',
+      match: (s) => s.contactCaptured || getSessionStepRank(s) >= FUNNEL_STEP_RANK.notif_confirm,
+    },
+    {
       key: 'ownership_setup',
-      label: 'Commitment Opened',
+      label: 'Opened Project Setup',
       match: (s) =>
         Boolean(s.ownershipMode) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.ownership_setup,
     },
     {
-      key: 'workspace_entry',
-      label: 'Workspace Named',
-      match: (s) => getSessionStepRank(s) >= FUNNEL_STEP_RANK.workspace_entry,
-    },
-    {
-      key: 'notif_confirm',
-      label: 'Contact Captured',
-      match: (s) => s.contactCaptured || getSessionStepRank(s) >= FUNNEL_STEP_RANK.notif_confirm,
-    },
-    {
-      key: 'launch_timeline',
-      label: 'Timeline Selected',
-      match: (s) =>
-        Boolean(s.launchTimeline) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.launch_timeline,
-    },
-    {
       key: 'budget_select',
-      label: 'Budget Selected',
+      label: 'Picked Budget',
       match: (s) =>
         Boolean(s.budgetRange) || getSessionStepRank(s) >= FUNNEL_STEP_RANK.budget_select,
     },
     {
       key: 'final_commitment',
-      label: 'Payment Screen',
+      label: 'Reached Payment',
       match: (s) =>
         s.paymentStatus !== 'unpaid' ||
         getSessionStepRank(s) >= FUNNEL_STEP_RANK.final_commitment,
     },
     {
       key: 'paid',
-      label: 'Paid / Proof Sent',
+      label: 'Paid / Receipt Sent',
       match: (s) =>
         s.paymentStatus === 'paid' ||
         s.paymentStatus === 'proof_uploaded' ||

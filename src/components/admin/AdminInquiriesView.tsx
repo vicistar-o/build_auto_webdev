@@ -1,4 +1,4 @@
-import { ExternalLink, Inbox, MessageSquare } from 'lucide-react';
+import { HelpCircle, MessageSquare, User } from 'lucide-react';
 import {
   buildWhatsAppHref,
   formatTimeAgo,
@@ -21,11 +21,11 @@ export function AdminInquiriesView({
 
   if (inquiries.length === 0) {
     return (
-      <div className="adm-section-stack">
+      <div className="adm-stack">
         <div className="adm-card">
           <div className="adm-empty">
-            <Inbox size={24} />
-            <p>No exit-intent questions submitted yet.</p>
+            <HelpCircle size={24} />
+            <p>No questions yet. Anyone who asks a question before paying appears here.</p>
           </div>
         </div>
       </div>
@@ -33,8 +33,8 @@ export function AdminInquiriesView({
   }
 
   return (
-    <div className="adm-section-stack">
-      <div className="adm-user-list">
+    <div className="adm-stack">
+      <div className="adm-list">
         {inquiries.map((inq) => {
           const sessionId = inq.session_id;
           const waHref = buildWhatsAppHref(
@@ -45,13 +45,13 @@ export function AdminInquiriesView({
 
           return (
             <article key={inq.id} className="adm-card">
-              <div className="adm-card-head">
+              <div className="adm-card-head" style={{ marginBottom: 10 }}>
                 <div>
-                  <strong className="adm-mono" style={{ fontSize: 14 }}>
+                  <strong className="adm-mono" style={{ fontSize: 14, color: 'var(--adm-forest)' }}>
                     {inq.whatsapp_contact}
                   </strong>
-                  <div className="adm-user-meta">
-                    From {humanizeStep(inq.from_step)} · {formatTimeAgo(inq.created_at)}
+                  <div className="adm-person-meta">
+                    Asked from {humanizeStep(inq.from_step)} · {formatTimeAgo(inq.created_at)}
                   </div>
                 </div>
                 <span className="adm-badge adm-badge--amber">
@@ -59,13 +59,11 @@ export function AdminInquiriesView({
                 </span>
               </div>
 
-              <p style={{ margin: '0 0 10px', fontSize: 14, lineHeight: 1.5 }}>{inq.question}</p>
-
-              <div className="adm-user-meta" style={{ marginBottom: 12 }}>
-                Anchor shown: ₦{Number(inq.anchor_price_seen || 0).toLocaleString()}
+              <div className="adm-quote-box" style={{ marginBottom: 12 }}>
+                {inq.question}
               </div>
 
-              <div className="adm-user-actions">
+              <div className="adm-person-actions" style={{ justifyContent: 'flex-start' }}>
                 {waHref && (
                   <a
                     href={waHref}
@@ -83,8 +81,8 @@ export function AdminInquiriesView({
                     className="adm-btn adm-btn--outline adm-btn--sm"
                     onClick={() => onOpenSession(sessionId)}
                   >
-                    <ExternalLink size={13} />
-                    <span>Open Session</span>
+                    <User size={13} />
+                    <span>View Person</span>
                   </button>
                 )}
               </div>

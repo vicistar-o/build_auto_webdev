@@ -35,282 +35,265 @@ export function AdminSettingsView({
   const canWipe = wipeConfirmText.trim().toUpperCase() === 'DELETE';
 
   return (
-    <div className="adm-section-stack">
-      {/* PLATFORM CONFIG FORM */}
-      <form className="adm-card" onSubmit={onSaveConfig}>
-        <div className="adm-card-head">
-          <div>
-            <h2 className="adm-card-title">Pricing, AI, Payments &amp; Contact</h2>
-            <p className="adm-card-sub">Changes apply immediately to the live funnel</p>
+    <div className="adm-stack">
+      <form className="adm-stack" onSubmit={onSaveConfig}>
+        {/* 1. PRICING & VOICE NOTE */}
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div>
+              <h2 className="adm-card-title">Pricing &amp; Voice Note</h2>
+              <p className="adm-card-sub">Shown at the final setup step</p>
+            </div>
           </div>
-        </div>
 
-        <div className="adm-form-grid">
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-commitment-fee">
-              Commitment Fee (₦)
-            </label>
+          <div className="adm-form-grid">
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-commitment-fee">
+                Setup Deposit (₦)
+              </label>
+              <input
+                id="cfg-commitment-fee"
+                className="adm-input adm-mono"
+                type="number"
+                value={configState.commitment_fee ?? 5000}
+                onChange={(e) => onConfigChange({ commitment_fee: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-anchor-fee">
+                Crossed-Out Price (₦)
+              </label>
+              <input
+                id="cfg-anchor-fee"
+                className="adm-input adm-mono"
+                type="number"
+                value={configState.standard_anchor_fee ?? 25000}
+                onChange={(e) => onConfigChange({ standard_anchor_fee: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+
+          <label className="adm-check-row" style={{ marginTop: 12 }}>
             <input
-              id="cfg-commitment-fee"
-              className="adm-input adm-mono"
-              type="number"
-              value={configState.commitment_fee ?? 5000}
-              onChange={(e) => onConfigChange({ commitment_fee: Number(e.target.value) })}
+              type="checkbox"
+              checked={Boolean(Number(configState.audio_enabled ?? 1))}
+              onChange={(e) => onConfigChange({ audio_enabled: e.target.checked ? 1 : 0 })}
             />
+            <span>Require listening to voice note before Pay unlocks</span>
+          </label>
+        </section>
+
+        {/* 2. CONTACT & BANK TRANSFER */}
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div>
+              <h2 className="adm-card-title">Contact &amp; Bank Transfer</h2>
+              <p className="adm-card-sub">WhatsApp, Korapay &amp; manual transfer account</p>
+            </div>
           </div>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-anchor-fee">
-              Crossed-Out Anchor Fee (₦)
-            </label>
-            <input
-              id="cfg-anchor-fee"
-              className="adm-input adm-mono"
-              type="number"
-              value={configState.standard_anchor_fee ?? 25000}
-              onChange={(e) => onConfigChange({ standard_anchor_fee: Number(e.target.value) })}
-            />
+          <div className="adm-form-grid">
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-admin-wa">
+                Admin WhatsApp (234...)
+              </label>
+              <input
+                id="cfg-admin-wa"
+                className="adm-input adm-mono"
+                value={configState.admin_whatsapp ?? '2347081912104'}
+                onChange={(e) => onConfigChange({ admin_whatsapp: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-engineer">
+                Lead Engineer Name
+              </label>
+              <input
+                id="cfg-engineer"
+                className="adm-input"
+                value={configState.lead_engineer_name ?? 'Victor Ogazie'}
+                onChange={(e) => onConfigChange({ lead_engineer_name: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-company">
+                Company Name
+              </label>
+              <input
+                id="cfg-company"
+                className="adm-input"
+                value={configState.company_name ?? 'Aliax Services'}
+                onChange={(e) => onConfigChange({ company_name: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-cac">
+                CAC Number
+              </label>
+              <input
+                id="cfg-cac"
+                className="adm-input adm-mono"
+                value={configState.cac_number ?? ''}
+                onChange={(e) => onConfigChange({ cac_number: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-korapay">
+                Korapay Public Key
+              </label>
+              <input
+                id="cfg-korapay"
+                className="adm-input adm-mono"
+                value={configState.korapay_public_key ?? ''}
+                placeholder="pk_live_..."
+                onChange={(e) => onConfigChange({ korapay_public_key: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-bank-name">
+                Bank Name
+              </label>
+              <input
+                id="cfg-bank-name"
+                className="adm-input"
+                value={configState.fallback_bank_name ?? ''}
+                onChange={(e) => onConfigChange({ fallback_bank_name: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-bank-acct">
+                Account Number
+              </label>
+              <input
+                id="cfg-bank-acct"
+                className="adm-input adm-mono"
+                value={configState.fallback_account_number ?? ''}
+                onChange={(e) => onConfigChange({ fallback_account_number: e.target.value })}
+              />
+            </div>
+
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-bank-holder">
+                Account Name
+              </label>
+              <input
+                id="cfg-bank-holder"
+                className="adm-input"
+                value={configState.fallback_account_name ?? ''}
+                onChange={(e) => onConfigChange({ fallback_account_name: e.target.value })}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 3. AI & TELEGRAM ALERTS */}
+        <section className="adm-card">
+          <div className="adm-card-head">
+            <div>
+              <h2 className="adm-card-title">AI &amp; Telegram Alerts</h2>
+              <p className="adm-card-sub">Preview generation &amp; instant lead notifications</p>
+            </div>
           </div>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-scoping-model">
-              Scoping AI Model (OpenRouter)
-            </label>
-            <input
-              id="cfg-scoping-model"
-              list="openrouter-model-presets"
-              className="adm-input adm-mono"
-              value={configState.scoping_model ?? 'openai/gpt-oss-20b'}
-              placeholder="openai/gpt-oss-20b"
-              onChange={(e) => onConfigChange({ scoping_model: e.target.value })}
-            />
-          </div>
+          <div className="adm-form-grid">
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-preview-model">
+                Blueprint AI Model
+              </label>
+              <input
+                id="cfg-preview-model"
+                list="openrouter-model-presets"
+                className="adm-input adm-mono"
+                value={configState.preview_model ?? 'openai/gpt-oss-20b'}
+                placeholder="openai/gpt-oss-20b"
+                onChange={(e) => onConfigChange({ preview_model: e.target.value })}
+              />
+              <datalist id="openrouter-model-presets">
+                <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Default)</option>
+                <option value="google/gemini-2.5-flash-lite">google/gemini-2.5-flash-lite</option>
+                <option value="google/gemini-3.8-flash">google/gemini-3.8-flash</option>
+              </datalist>
+            </div>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-preview-model">
-              Preview / Blueprint Model
-            </label>
-            <input
-              id="cfg-preview-model"
-              list="openrouter-model-presets"
-              className="adm-input adm-mono"
-              value={configState.preview_model ?? 'openai/gpt-oss-20b'}
-              placeholder="openai/gpt-oss-20b"
-              onChange={(e) => onConfigChange({ preview_model: e.target.value })}
-            />
-            <datalist id="openrouter-model-presets">
-              <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Recommended Default)</option>
-              <option value="google/gemini-2.5-flash-lite">google/gemini-2.5-flash-lite</option>
-              <option value="google/gemini-3.8-flash">google/gemini-3.8-flash</option>
-            </datalist>
-          </div>
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-ai-mode">
+                Engine Mode
+              </label>
+              <select
+                id="cfg-ai-mode"
+                className="adm-select"
+                value={configState.ai_mode ?? 'hybrid'}
+                onChange={(e) =>
+                  onConfigChange({
+                    ai_mode: e.target.value === 'instant_only' ? 'instant_only' : 'hybrid',
+                  })
+                }
+              >
+                <option value="hybrid">Live AI + Instant Backup</option>
+                <option value="instant_only">Instant Backup Only (₦0)</option>
+              </select>
+            </div>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-reasoning-effort">
-              Reasoning Effort
-            </label>
-            <select
-              id="cfg-reasoning-effort"
-              className="adm-select"
-              value={configState.reasoning_effort ?? 'low'}
-              onChange={(e) => onConfigChange({ reasoning_effort: e.target.value })}
-            >
-              <option value="none">None</option>
-              <option value="low">Low (Fast)</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
-          </div>
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-tg-token">
+                Telegram Bot Token (Optional)
+              </label>
+              <input
+                id="cfg-tg-token"
+                className="adm-input adm-mono"
+                value={configState.telegram_bot_token ?? ''}
+                onChange={(e) => onConfigChange({ telegram_bot_token: e.target.value })}
+              />
+            </div>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-ai-mode">
-              Scoping &amp; Blueprint Engine Mode
-            </label>
-            <select
-              id="cfg-ai-mode"
-              className="adm-select"
-              value={configState.ai_mode ?? 'hybrid'}
-              onChange={(e) =>
-                onConfigChange({
-                  ai_mode: e.target.value === 'instant_only' ? 'instant_only' : 'hybrid',
-                })
-              }
-            >
-              <option value="hybrid">Hybrid (OpenRouter AI + Instant Failover)</option>
-              <option value="instant_only">Instant Engine Only (₦0 AI Cost)</option>
-            </select>
+            <div className="adm-field">
+              <label className="adm-label" htmlFor="cfg-tg-chat">
+                Telegram Chat ID (Optional)
+              </label>
+              <input
+                id="cfg-tg-chat"
+                className="adm-input adm-mono"
+                value={configState.telegram_chat_id ?? ''}
+                onChange={(e) => onConfigChange({ telegram_chat_id: e.target.value })}
+              />
+            </div>
           </div>
+        </section>
 
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-admin-wa">
-              Admin WhatsApp (234...)
-            </label>
-            <input
-              id="cfg-admin-wa"
-              className="adm-input adm-mono"
-              value={configState.admin_whatsapp ?? '2347081912104'}
-              onChange={(e) => onConfigChange({ admin_whatsapp: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-engineer">
-              Lead Engineer Name
-            </label>
-            <input
-              id="cfg-engineer"
-              className="adm-input"
-              value={configState.lead_engineer_name ?? 'Victor Ogazie'}
-              onChange={(e) => onConfigChange({ lead_engineer_name: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-company">
-              Company Name
-            </label>
-            <input
-              id="cfg-company"
-              className="adm-input"
-              value={configState.company_name ?? 'Aliax Services'}
-              onChange={(e) => onConfigChange({ company_name: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-cac">
-              CAC Number
-            </label>
-            <input
-              id="cfg-cac"
-              className="adm-input adm-mono"
-              value={configState.cac_number ?? ''}
-              onChange={(e) => onConfigChange({ cac_number: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-korapay">
-              Korapay Public Key (pk_...)
-            </label>
-            <input
-              id="cfg-korapay"
-              className="adm-input adm-mono"
-              value={configState.korapay_public_key ?? ''}
-              placeholder="pk_live_... or pk_test_..."
-              onChange={(e) => onConfigChange({ korapay_public_key: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-bank-name">
-              Fallback Bank Name
-            </label>
-            <input
-              id="cfg-bank-name"
-              className="adm-input"
-              value={configState.fallback_bank_name ?? ''}
-              onChange={(e) => onConfigChange({ fallback_bank_name: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-bank-acct">
-              Fallback Settlement Account
-            </label>
-            <input
-              id="cfg-bank-acct"
-              className="adm-input adm-mono"
-              value={configState.fallback_account_number ?? ''}
-              onChange={(e) => onConfigChange({ fallback_account_number: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-bank-holder">
-              Fallback Account Name
-            </label>
-            <input
-              id="cfg-bank-holder"
-              className="adm-input"
-              value={configState.fallback_account_name ?? ''}
-              onChange={(e) => onConfigChange({ fallback_account_name: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-tg-token">
-              Telegram Bot Token (Optional)
-            </label>
-            <input
-              id="cfg-tg-token"
-              className="adm-input adm-mono"
-              value={configState.telegram_bot_token ?? ''}
-              onChange={(e) => onConfigChange({ telegram_bot_token: e.target.value })}
-            />
-          </div>
-
-          <div className="adm-field">
-            <label className="adm-label" htmlFor="cfg-tg-chat">
-              Telegram Chat ID (Optional)
-            </label>
-            <input
-              id="cfg-tg-chat"
-              className="adm-input adm-mono"
-              value={configState.telegram_chat_id ?? ''}
-              onChange={(e) => onConfigChange({ telegram_chat_id: e.target.value })}
-            />
-          </div>
-        </div>
-
-        <label
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            marginTop: 14,
-            fontSize: 13.5,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
+        <button
+          id="admin-save-config-btn"
+          type="submit"
+          className="adm-btn adm-btn--primary adm-btn--full"
+          disabled={savingSettings}
         >
-          <input
-            type="checkbox"
-            checked={Boolean(Number(configState.audio_enabled ?? 1))}
-            onChange={(e) => onConfigChange({ audio_enabled: e.target.checked ? 1 : 0 })}
-          />
-          <span>Woman&apos;s Voice Gate Enabled (98% Listen Required)</span>
-        </label>
-
-        <div style={{ marginTop: 16 }}>
-          <button
-            id="admin-save-config-btn"
-            type="submit"
-            className="adm-btn adm-btn--primary adm-btn--full"
-            disabled={savingSettings}
-          >
-            {savingSettings ? 'Saving…' : 'Save Platform Settings'}
-          </button>
-        </div>
+          {savingSettings ? 'Saving…' : 'Save Settings'}
+        </button>
 
         {settingsMsg && (
-          <div className="adm-banner adm-banner--ok" role="status" style={{ marginTop: 12 }}>
+          <div className="adm-banner adm-banner--ok" role="status">
             <span>{settingsMsg}</span>
           </div>
         )}
       </form>
 
-      {/* CUSTOM VOICE MP3 UPLOAD */}
+      {/* CUSTOM VOICE NOTE MP3 UPLOAD */}
       <form className="adm-card" onSubmit={onUploadAudio}>
         <div className="adm-card-head">
           <div>
-            <h3 className="adm-card-title">Custom Nigerian Woman&apos;s Voice MP3</h3>
-            <p className="adm-card-sub">Stored in R2 and served on the final commitment gate</p>
+            <h3 className="adm-card-title">Custom Voice Note MP3</h3>
+            <p className="adm-card-sub">Replaces the audio played before Pay unlocks</p>
           </div>
         </div>
 
-        <p className="adm-user-meta" style={{ marginTop: 0, marginBottom: 12, wordBreak: 'break-all' }}>
-          Active URL:{' '}
+        <p className="adm-person-meta" style={{ margin: '0 0 12px', wordBreak: 'break-all' }}>
+          Active file:{' '}
           <code className="adm-mono">{String(configState.audio_url || '/audio/final-cta-ng.mp3')}</code>
         </p>
 
@@ -324,33 +307,27 @@ export function AdminSettingsView({
           />
         </div>
 
-        <div style={{ marginTop: 12 }}>
-          <button
-            id="admin-audio-upload-btn"
-            type="submit"
-            className="adm-btn adm-btn--emerald adm-btn--full"
-            disabled={!audioFile || uploadingAudio}
-          >
-            <Upload size={15} />
-            <span>{uploadingAudio ? 'Uploading to R2…' : 'Upload & Activate Custom Audio'}</span>
-          </button>
-        </div>
+        <button
+          id="admin-audio-upload-btn"
+          type="submit"
+          className="adm-btn adm-btn--emerald adm-btn--full"
+          style={{ marginTop: 12 }}
+          disabled={!audioFile || uploadingAudio}
+        >
+          <Upload size={15} />
+          <span>{uploadingAudio ? 'Uploading…' : 'Upload & Activate MP3'}</span>
+        </button>
       </form>
 
-      {/* DANGER ZONE */}
-      <section className="adm-card adm-danger-card" aria-label="Danger Zone">
-        <h3 className="adm-danger-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      {/* 4. RESET TEST DATA */}
+      <section className="adm-card adm-danger-card" aria-label="Reset test data">
+        <h3 className="adm-danger-title">
           <Trash2 size={16} />
-          <span>Danger Zone — Clear All User Data</span>
+          <span>Reset Test Data</span>
         </h3>
         <p className="adm-danger-copy">
-          Permanently deletes every <strong>session</strong>, <strong>chat message</strong>,{' '}
-          <strong>telemetry event</strong> (including pre-session landing visits),{' '}
-          <strong>payment record</strong>, <strong>exit inquiry</strong>, and uploaded{' '}
-          <strong>receipt proof</strong> in R2.
-          <br />
-          Kept safe: <strong>platform settings</strong>, <strong>admin passcode</strong>, and{' '}
-          <strong>uploaded voice-note MP3s</strong>.
+          Deletes every visitor, brief, receipt, question, and activity record. Your settings,
+          password, and uploaded voice note stay untouched.
         </p>
         <div className="adm-danger-row">
           <input
@@ -368,7 +345,7 @@ export function AdminSettingsView({
             onClick={onWipeAllData}
           >
             <Trash2 size={15} />
-            <span>{wipingAllData ? 'Wiping…' : 'Clear All User Data'}</span>
+            <span>{wipingAllData ? 'Clearing…' : 'Clear All Data'}</span>
           </button>
         </div>
       </section>

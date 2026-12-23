@@ -1,11 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  Activity,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
-  Flame,
-  Inbox,
+  HelpCircle,
   MessageSquare,
   Receipt,
   Sparkles,
@@ -14,8 +12,9 @@ import type { FunnelDropoffStep, ProjectSessionDTO } from '../../types';
 import {
   buildWhatsAppHref,
   formatTimeAgo,
+  getPersonDisplay,
   getSessionAmountDisplay,
-  getUserIdentity,
+  getTrackLabel,
   type AdminMetrics,
   type UserFilter,
 } from './adminUtils';
@@ -45,8 +44,7 @@ export function AdminOverviewView({
 }: AdminOverviewViewProps) {
   const [funnelExpanded, setFunnelExpanded] = useState(true);
 
-  const biggestBottleneck = useMemo(() => {
-    if (funnelDropoff.length === 0) return null;
+  const biggestDrop = useMemo(() => {
     let worst: FunnelDropoffStep | null = null;
     for (const step of funnelDropoff) {
       if (step.dropFromPrev > 0 && (!worst || step.dropFromPrev > worst.dropFromPrev)) {
@@ -58,177 +56,102 @@ export function AdminOverviewView({
 
   const engineerLabel = leadEngineerName || 'Victor';
 
-  return (
-    <div className="adm-section-stack">
-      {/* KPI GRID */}
-      {metrics ? (
-        <section className="adm-kpi-grid" aria-label="Key metrics">
-          <div className="adm-kpi adm-kpi--hero">
-            <div className="adm-kpi-label">Confirmed Revenue</div>
-            <div className="adm-kpi-value">₦{Number(metrics.revenueNgn || 0).toLocaleString()}</div>
-            <div className="adm-kpi-meta">
-              {metrics.paidCount} paid · {metrics.proofsUploaded} pending receipt
-              {metrics.proofsUploaded === 1 ? '' : 's'}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="adm-kpi"
-            onClick={() => onJumpToUsers('all')}
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div className="adm-kpi-label">Total Sessions</div>
-            <div className="adm-kpi-value">{metrics.totalSessions}</div>
-            <div className="adm-kpi-meta">Tap to browse all</div>
-          </button>
-
-          <button
-            type="button"
-            className="adm-kpi"
-            onClick={() => onJumpToUsers('all')}
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div className="adm-kpi-label">Previews Built</div>
-            <div className="adm-kpi-value">{metrics.previewsGenerated}</div>
-            <div className="adm-kpi-meta">
-              {metrics.totalSessions > 0
-                ? `${Math.round((metrics.previewsGenerated / metrics.totalSessions) * 100)}% of sessions`
-                : 'Live blueprint rate'}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            className="adm-kpi"
-            onClick={() => onJumpToUsers('leads')}
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div className="adm-kpi-label">Contacts Saved</div>
-            <div className="adm-kpi-value">{metrics.contactsCaptured}</div>
-            <div className="adm-kpi-meta">Step 3+ captured</div>
-          </button>
-
-          <button
-            type="button"
-            className="adm-kpi"
-            onClick={() => onJumpToUsers('paid')}
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div className="adm-kpi-label">Paid / Receipts</div>
-            <div className="adm-kpi-value">
-              {metrics.paidCount}{' '}
-              <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.72 }}>
-                ({metrics.proofsUploaded})
-              </span>
-            </div>
-            <div className="adm-kpi-meta">
-              {metrics.proofsUploaded > 0 ? `${metrics.proofsUploaded} awaiting approval` : 'All clear'}
-            </div>
-          </button>
-        </section>
-      ) : (
-        <div className="adm-card">
-          <div className="adm-loading">
-            <span className="adm-spin" />
-            <span>Loading live metrics…</span>
-          </div>
+  if (!metrics) {
+    return (
+      <div className="adm-card">
+        <div className="adm-loading">
+          <span className="adm-spin" />
+          <span>Loading your numbers…</span>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* FUNNEL DROP-OFF */}
-      {funnelDropoff.length > 0 && (
-        <section className="adm-card" aria-label="Funnel Drop-Off Overview">
-          <div className="adm-card-head">
-            <div>
-              <h2 className="adm-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Activity size={16} />
-                <span>Funnel Drop-Off</span>
-              </h2>
-              {biggestBottleneck && (
-                <div style={{ marginTop: 6 }}>
-                  <span className="adm-bottleneck-chip">
-                    #1 Bottleneck: {biggestBottleneck.label} (-{biggestBottleneck.dropFromPrev})
-                  </span>
-                </div>
-              )}
+  const total = metrics.totalSessions || 0;
+  const pct = (n: number) => (total > 0 ? `${Math.round((n / total) * 100)}%` : '0%');
+
+  return (
+    <div className="adm-stack">
+      {/* HERO REVENUE CARD */}
+      <section className="adm-hero-card" aria-label="Revenue">
+        <div className="adm-hero-top">
+          <div>
+            <div className="adm-hero-label">Confirmed Revenue</div>
+            <div className="adm-hero-amount">
+              ₦{Number(metrics.revenueNgn || 0).toLocaleString()}
             </div>
-            <button
-              type="button"
-              className="adm-btn adm-btn--outline adm-btn--sm"
-              onClick={() => setFunnelExpanded((v) => !v)}
-            >
-              {funnelExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              <span>{funnelExpanded ? 'Hide' : 'Show'}</span>
-            </button>
           </div>
-
-          {funnelExpanded && (
-            <div className="adm-funnel-list">
-              {funnelDropoff.map((step) => {
-                const isBottleneck = biggestBottleneck?.key === step.key;
-                const widthPct = Math.max(0, Math.min(100, step.percentOfTotal));
-                return (
-                  <div
-                    key={step.key}
-                    className={`adm-funnel-row ${isBottleneck ? 'is-bottleneck' : ''}`}
-                  >
-                    <div className="adm-funnel-row-top">
-                      <span>{step.label}</span>
-                      <strong>
-                        {step.count}{' '}
-                        <span style={{ fontWeight: 500, opacity: 0.72 }}>({step.percentOfTotal}%)</span>
-                      </strong>
-                    </div>
-                    <div className="adm-funnel-track">
-                      <div className="adm-funnel-fill" style={{ width: `${widthPct}%` }} />
-                    </div>
-                    {step.dropFromPrev > 0 && (
-                      <div className="adm-user-meta" style={{ marginTop: 4 }}>
-                        -{step.dropFromPrev} drop from previous step
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* NEEDS ATTENTION: PENDING PROOFS */}
-      {pendingProofs.length > 0 && (
-        <section className="adm-card" aria-label="Pending receipt proofs">
-          <div className="adm-card-head">
-            <div>
-              <h2 className="adm-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Receipt size={16} />
-                <span>Pending Proofs ({pendingProofs.length})</span>
-              </h2>
-              <p className="adm-card-sub">Transfer receipts waiting for verification</p>
-            </div>
+          {metrics.proofsUploaded > 0 && (
             <button
               type="button"
-              className="adm-btn adm-btn--outline adm-btn--sm"
+              className="adm-hero-alert-pill"
               onClick={() => onJumpToUsers('paid')}
             >
-              View all
-              <ArrowUpRight size={13} />
+              {metrics.proofsUploaded} receipt{metrics.proofsUploaded === 1 ? '' : 's'} waiting
             </button>
-          </div>
+          )}
+        </div>
+        <div className="adm-hero-meta">
+          {metrics.paidCount} paid project{metrics.paidCount === 1 ? '' : 's'} · {total} total visitor
+          {total === 1 ? '' : 's'}
+        </div>
+      </section>
 
-          <div className="adm-user-list">
+      {/* CLEAN 2x2 KPI GRID */}
+      <section className="adm-kpi-grid" aria-label="Funnel numbers">
+        <button type="button" className="adm-kpi" onClick={() => onJumpToUsers('all')}>
+          <span className="adm-kpi-label">Started Brief</span>
+          <strong className="adm-kpi-val">{total}</strong>
+          <span className="adm-kpi-sub">All visitors</span>
+        </button>
+
+        <button type="button" className="adm-kpi" onClick={() => onJumpToUsers('all')}>
+          <span className="adm-kpi-label">Previews Built</span>
+          <strong className="adm-kpi-val">{metrics.previewsGenerated}</strong>
+          <span className="adm-kpi-sub">{pct(metrics.previewsGenerated)} finished brief</span>
+        </button>
+
+        <button type="button" className="adm-kpi" onClick={() => onJumpToUsers('leads')}>
+          <span className="adm-kpi-label">WhatsApp Saved</span>
+          <strong className="adm-kpi-val">{metrics.contactsCaptured}</strong>
+          <span className="adm-kpi-sub">{pct(metrics.contactsCaptured)} gave phone</span>
+        </button>
+
+        <button type="button" className="adm-kpi" onClick={() => onJumpToUsers('paid')}>
+          <span className="adm-kpi-label">Paid</span>
+          <strong className="adm-kpi-val">{metrics.paidCount}</strong>
+          <span className="adm-kpi-sub">
+            {metrics.proofsUploaded > 0
+              ? `${metrics.proofsUploaded} waiting approval`
+              : 'All caught up'}
+          </span>
+        </button>
+      </section>
+
+      {/* PENDING TRANSFER RECEIPTS */}
+      {pendingProofs.length > 0 && (
+        <section className="adm-card adm-card--amber" aria-label="Receipts waiting approval">
+          <div className="adm-card-head">
+            <div>
+              <h2 className="adm-card-title">
+                <Receipt size={16} />
+                <span>Approve Receipts ({pendingProofs.length})</span>
+              </h2>
+              <p className="adm-card-sub">Tap a receipt to inspect and mark paid</p>
+            </div>
+          </div>
+          <div className="adm-list">
             {pendingProofs.slice(0, 4).map((s) => {
-              const identity = getUserIdentity(s);
+              const person = getPersonDisplay(s);
               const waHref = buildWhatsAppHref(
                 s.notifContact,
                 s.visitorCountry,
-                `Hello ${s.ownerName || ''}, this is ${engineerLabel} from Aliax Services checking your transfer receipt for ${s.projectTitle || 'your project'} (#${s.referenceCode}).`
+                `Hello ${s.ownerName || ''}, this is ${engineerLabel} from Aliax Services checking your payment receipt for ${s.projectTitle || 'your project'} (#${s.referenceCode}).`
               );
               return (
                 <div
                   key={s.id}
-                  className="adm-user-card"
+                  className="adm-person-card"
                   role="button"
                   tabIndex={0}
                   onClick={() => onOpenSession(s.id)}
@@ -239,39 +162,35 @@ export function AdminOverviewView({
                     }
                   }}
                 >
-                  <div className="adm-user-top">
-                    <div className="adm-avatar">{identity.initials}</div>
-                    <div className="adm-user-id">
-                      <div className="adm-user-name">{identity.primary}</div>
-                      <div className="adm-user-meta">
+                  <div className="adm-person-top">
+                    <div className="adm-avatar adm-avatar--amber">{person.initials}</div>
+                    <div className="adm-person-id">
+                      <div className="adm-person-name">{person.title}</div>
+                      <div className="adm-person-meta">
                         #{s.referenceCode} · {formatTimeAgo(s.updatedAt || s.createdAt)}
                       </div>
                     </div>
-                    <span className="adm-badge adm-badge--amber">Proof</span>
+                    <strong className="adm-mono adm-amount-tag">{getSessionAmountDisplay(s)}</strong>
                   </div>
-
-                  <div className="adm-user-bottom">
-                    <strong className="adm-mono">{getSessionAmountDisplay(s)}</strong>
-                    <div className="adm-user-actions" onClick={(e) => e.stopPropagation()}>
-                      {waHref && (
-                        <a
-                          href={waHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="adm-btn adm-btn--outline adm-btn--sm"
-                        >
-                          <MessageSquare size={13} />
-                          <span>WhatsApp</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        className="adm-btn adm-btn--emerald adm-btn--sm"
-                        onClick={() => onOpenSession(s.id)}
+                  <div className="adm-person-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="adm-btn adm-btn--emerald adm-btn--sm"
+                      onClick={() => onOpenSession(s.id)}
+                    >
+                      Review &amp; Approve
+                    </button>
+                    {waHref && (
+                      <a
+                        href={waHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="adm-btn adm-btn--outline adm-btn--sm"
                       >
-                        Review
-                      </button>
-                    </div>
+                        <MessageSquare size={13} />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
                   </div>
                 </div>
               );
@@ -280,35 +199,106 @@ export function AdminOverviewView({
         </section>
       )}
 
-      {/* NEEDS ATTENTION: HOT LEADS / RECENT CONTACTS */}
-      <section className="adm-card" aria-label="Hot leads and recent contacts">
+      {/* UNANSWERED QUESTIONS SHORTCUT */}
+      {inquiryCount > 0 && (
+        <section className="adm-card">
+          <div className="adm-card-head" style={{ marginBottom: 0 }}>
+            <div>
+              <h2 className="adm-card-title">
+                <HelpCircle size={16} />
+                <span>
+                  {inquiryCount} Visitor Question{inquiryCount === 1 ? '' : 's'}
+                </span>
+              </h2>
+              <p className="adm-card-sub">People waiting for an answer before paying</p>
+            </div>
+            <button
+              type="button"
+              className="adm-btn adm-btn--primary adm-btn--sm"
+              onClick={onJumpToInquiries}
+            >
+              <span>Answer</span>
+              <ArrowUpRight size={14} />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* SIMPLE CONVERSION FUNNEL */}
+      {funnelDropoff.length > 0 && (
+        <section className="adm-card" aria-label="Where people stop">
+          <div className="adm-card-head">
+            <div>
+              <h2 className="adm-card-title">Where People Stop</h2>
+              {biggestDrop && (
+                <p className="adm-drop-chip">
+                  Biggest drop: {biggestDrop.label} (-{biggestDrop.dropFromPrev})
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              className="adm-btn adm-btn--ghost adm-btn--sm"
+              onClick={() => setFunnelExpanded((v) => !v)}
+            >
+              {funnelExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              <span>{funnelExpanded ? 'Hide' : 'Show'}</span>
+            </button>
+          </div>
+
+          {funnelExpanded && (
+            <div className="adm-funnel-list">
+              {funnelDropoff.map((step) => {
+                const isWorst = biggestDrop?.key === step.key;
+                const widthPct = Math.max(0, Math.min(100, step.percentOfTotal));
+                return (
+                  <div key={step.key} className={`adm-funnel-row ${isWorst ? 'is-worst' : ''}`}>
+                    <div className="adm-funnel-row-top">
+                      <span>{step.label}</span>
+                      <strong>
+                        {step.count}{' '}
+                        <span className="adm-funnel-pct">({step.percentOfTotal}%)</span>
+                      </strong>
+                    </div>
+                    <div className="adm-funnel-track">
+                      <div className="adm-funnel-fill" style={{ width: `${widthPct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* RECENT WHATSAPP LEADS */}
+      <section className="adm-card" aria-label="Recent WhatsApp leads">
         <div className="adm-card-head">
           <div>
-            <h2 className="adm-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Flame size={16} />
-              <span>Hot Leads &amp; Contacts</span>
-            </h2>
-            <p className="adm-card-sub">Ready for quick follow-up on WhatsApp</p>
+            <h2 className="adm-card-title">Recent WhatsApp Leads</h2>
+            <p className="adm-card-sub">Tap to see what they asked for, or message directly</p>
           </div>
-          <button
-            type="button"
-            className="adm-btn adm-btn--outline adm-btn--sm"
-            onClick={() => onJumpToUsers('leads')}
-          >
-            All leads
-            <ArrowUpRight size={13} />
-          </button>
+          {hotLeads.length > 0 && (
+            <button
+              type="button"
+              className="adm-btn adm-btn--ghost adm-btn--sm"
+              onClick={() => onJumpToUsers('leads')}
+            >
+              <span>See all</span>
+              <ArrowUpRight size={14} />
+            </button>
+          )}
         </div>
 
         {hotLeads.length === 0 ? (
           <div className="adm-empty">
             <Sparkles size={18} />
-            <p>No active leads yet. New contacts appear here automatically.</p>
+            <p>No leads yet. Anyone who saves their WhatsApp shows up right here.</p>
           </div>
         ) : (
-          <div className="adm-user-list">
+          <div className="adm-list">
             {hotLeads.slice(0, 5).map((s) => {
-              const identity = getUserIdentity(s);
+              const person = getPersonDisplay(s);
               const waHref = buildWhatsAppHref(
                 s.notifContact,
                 s.visitorCountry,
@@ -317,7 +307,7 @@ export function AdminOverviewView({
               return (
                 <div
                   key={s.id}
-                  className="adm-user-card"
+                  className="adm-person-card"
                   role="button"
                   tabIndex={0}
                   onClick={() => onOpenSession(s.id)}
@@ -328,22 +318,25 @@ export function AdminOverviewView({
                     }
                   }}
                 >
-                  <div className="adm-user-top">
-                    <div className="adm-avatar">{identity.initials}</div>
-                    <div className="adm-user-id">
-                      <div className="adm-user-name">{identity.primary}</div>
-                      <div className="adm-user-meta">
-                        {identity.secondary} · {formatTimeAgo(s.updatedAt || s.createdAt)}
+                  <div className="adm-person-top">
+                    <div className="adm-avatar">{person.initials}</div>
+                    <div className="adm-person-id">
+                      <div className="adm-person-name">{person.title}</div>
+                      <div className="adm-person-meta">
+                        {getTrackLabel(s)} · {formatTimeAgo(s.updatedAt || s.createdAt)}
                       </div>
                     </div>
-                    <span className="adm-badge adm-badge--emerald">{s.readinessPercent}%</span>
                   </div>
 
-                  <div className="adm-user-bottom">
-                    <span className="adm-user-meta">
-                      {s.budgetRange || s.launchTimeline || `#${s.referenceCode}`}
+                  {person.ideaPreview && (
+                    <p className="adm-person-idea">{person.ideaPreview}</p>
+                  )}
+
+                  <div className="adm-person-bottom">
+                    <span className="adm-person-phone adm-mono">
+                      {s.notifDisplay || s.notifContact || `#${s.referenceCode}`}
                     </span>
-                    <div className="adm-user-actions" onClick={(e) => e.stopPropagation()}>
+                    <div className="adm-person-actions" onClick={(e) => e.stopPropagation()}>
                       {waHref && (
                         <a
                           href={waHref}
@@ -355,13 +348,6 @@ export function AdminOverviewView({
                           <span>WhatsApp</span>
                         </a>
                       )}
-                      <button
-                        type="button"
-                        className="adm-btn adm-btn--outline adm-btn--sm"
-                        onClick={() => onOpenSession(s.id)}
-                      >
-                        Open
-                      </button>
                     </div>
                   </div>
                 </div>
@@ -370,29 +356,6 @@ export function AdminOverviewView({
           </div>
         )}
       </section>
-
-      {/* EXIT QUESTIONS SHORTCUT */}
-      {inquiryCount > 0 && (
-        <section className="adm-card">
-          <div className="adm-card-head" style={{ marginBottom: 0 }}>
-            <div>
-              <h2 className="adm-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Inbox size={16} />
-                <span>{inquiryCount} Exit Question{inquiryCount === 1 ? '' : 's'}</span>
-              </h2>
-              <p className="adm-card-sub">Visitors waiting for a reply before paying</p>
-            </div>
-            <button
-              type="button"
-              className="adm-btn adm-btn--primary adm-btn--sm"
-              onClick={onJumpToInquiries}
-            >
-              Open Inbox
-              <ArrowUpRight size={13} />
-            </button>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

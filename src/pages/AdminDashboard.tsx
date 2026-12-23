@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Activity,
   ExternalLink,
-  Inbox,
+  HelpCircle,
+  Home,
   Loader2,
   Lock,
   LogOut,
   RefreshCw,
   Settings,
-  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -34,13 +33,11 @@ import {
   formatFlagLabel,
   getFurthestStepRank,
   type AdminInquiry,
-  type AdminKeyStatus,
   type AdminMetrics,
   type AdminSessionDetailState,
   type AdminTab,
   type InspectorTab,
   type SortMode,
-  type TimelineFilter,
   type UserFilter,
 } from '../components/admin/adminUtils';
 import { AdminOverviewView } from '../components/admin/AdminOverviewView';
@@ -51,10 +48,10 @@ import { AdminSessionSheet } from '../components/admin/AdminSessionSheet';
 import '../styles/admin.css';
 
 const PAGE_TITLES: Record<AdminTab, { title: string; sub: string }> = {
-  overview: { title: 'Overview', sub: 'Live funnel health, proofs & hot leads' },
-  users: { title: 'Users', sub: 'Search, filter & inspect every session' },
-  inquiries: { title: 'Inbox', sub: 'Exit-intent questions from visitors' },
-  settings: { title: 'Settings', sub: 'Pricing, AI routing, audio & data controls' },
+  overview: { title: 'Home', sub: 'Your sales, leads & where people stop' },
+  users: { title: 'People', sub: 'Tap anyone to see what they want & where they stopped' },
+  inquiries: { title: 'Questions', sub: 'Visitors who asked a question before paying' },
+  settings: { title: 'Settings', sub: 'Pricing, voice note, bank details & alerts' },
 };
 
 export function AdminDashboard() {
@@ -75,18 +72,16 @@ export function AdminDashboard() {
   const [sessions, setSessions] = useState<ProjectSessionDTO[]>([]);
   const [inquiries, setInquiries] = useState<AdminInquiry[]>([]);
   const [configState, setConfigState] = useState<Record<string, string | number>>({});
-  const [keyStatus, setKeyStatus] = useState<AdminKeyStatus>({ openRouter: false, korapaySecret: false });
 
-  // Selected session sheet
+  // Selected person sheet
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminSessionDetailState | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const detailRequestIdRef = useRef(0);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('dossier');
-  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('summary');
 
-  // Admin flag & notes state
+  // Admin tag & notes state
   const [adminNotesDraft, setAdminNotesDraft] = useState('');
   const [savingManage, setSavingManage] = useState(false);
   const [manageStatusMsg, setManageStatusMsg] = useState('');
@@ -100,7 +95,7 @@ export function AdminDashboard() {
   const [adminNoticeMsg, setAdminNoticeMsg] = useState('');
   const [adminNoticeIsError, setAdminNoticeIsError] = useState(false);
 
-  // Stage-1 builder state
+  // Stage-1 sample builder state
   const [engineerNotes, setEngineerNotes] = useState('');
   const [generatingStage1, setGeneratingStage1] = useState(false);
   const [stage1StatusMsg, setStage1StatusMsg] = useState('');
@@ -144,10 +139,6 @@ export function AdminDashboard() {
       setSessions(data.sessions);
       setInquiries(data.inquiries);
       setConfigState(data.config);
-      setKeyStatus({
-        openRouter: data.hasOpenRouterKey,
-        korapaySecret: data.hasKorapaySecretKey,
-      });
       saveAdminPasscode(code);
     },
     []
@@ -163,7 +154,7 @@ export function AdminDashboard() {
       } catch (err) {
         if (handleAdminAuthError(err)) return;
         setAdminNoticeIsError(true);
-        setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to refresh dashboard');
+        setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to refresh');
       } finally {
         setLoading(false);
       }
@@ -190,9 +181,7 @@ export function AdminDashboard() {
         setAuthError('');
       })
       .finally(() => {
-        if (active) {
-          setAuthChecking(false);
-        }
+        if (active) setAuthChecking(false);
       });
     return () => {
       active = false;
@@ -213,29 +202,16 @@ export function AdminDashboard() {
     } catch (err) {
       clearSavedAdminPasscode();
       setPasscode('');
-      setAuthError(err instanceof Error ? err.message : 'Login failed');
+      setAuthError(err instanceof Error ? err.message : 'Wrong passcode');
     } finally {
       setLoggingIn(false);
     }
   };
 
-  const handleLogout = () => {
-    resetAdminSession('');
-  };
-
   const openDetail = useCallback(
-    async (sessionId: string, preferredTab?: InspectorTab) => {
+    async (sessionId: string, preferredTab: InspectorTab = 'summary') => {
       if (!passcode) return;
       const reqId = ++detailRequestIdRef.current;
-      const existing = sessions.find((s) => s.id === sessionId);
-      const defaultTab: InspectorTab =
-        preferredTab ||
-        (existing &&
-        (existing.paymentStatus === 'proof_uploaded' ||
-          existing.paymentStatus === 'paid' ||
-          existing.contactCaptured)
-          ? 'dossier'
-          : 'timeline');
 
       setSelectedId(sessionId);
       setConfirmDeleteId(null);
@@ -244,8 +220,7 @@ export function AdminDashboard() {
       setStage1StatusMsg('');
       setManageStatusMsg('');
       setManageStatusIsError(false);
-      setInspectorTab(defaultTab);
-      setTimelineFilter('all');
+      setInspectorTab(preferredTab);
 
       try {
         const res = await fetchAdminSessionDetail(passcode, sessionId);
@@ -262,14 +237,14 @@ export function AdminDashboard() {
       } catch (err) {
         if (reqId !== detailRequestIdRef.current) return;
         if (handleAdminAuthError(err)) return;
-        setDetailError(err instanceof Error ? err.message : 'Failed to load dossier');
+        setDetailError(err instanceof Error ? err.message : 'Could not load details');
       } finally {
         if (reqId === detailRequestIdRef.current) {
           setDetailLoading(false);
         }
       }
     },
-    [passcode, sessions, handleAdminAuthError]
+    [passcode, handleAdminAuthError]
   );
 
   const handleCloseSheet = useCallback(() => {
@@ -289,11 +264,11 @@ export function AdminDashboard() {
       const res = await updateAdminSessionManage(passcode, detail.session.id, { adminFlag: flag });
       setDetail((prev) => (prev ? { ...prev, session: { ...prev.session, ...res.session } } : null));
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
-      setManageStatusMsg(flag ? `Flagged as ${formatFlagLabel(flag)}` : 'Flag cleared');
+      setManageStatusMsg(flag ? `Tagged ${formatFlagLabel(flag)}` : 'Tag cleared');
     } catch (err) {
       if (handleAdminAuthError(err)) return;
       setManageStatusIsError(true);
-      setManageStatusMsg(err instanceof Error ? err.message : 'Failed to update flag');
+      setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save tag');
     } finally {
       setSavingManage(false);
     }
@@ -310,11 +285,11 @@ export function AdminDashboard() {
       });
       setDetail((prev) => (prev ? { ...prev, session: { ...prev.session, ...res.session } } : null));
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? { ...s, ...res.session } : s)));
-      setManageStatusMsg('Admin notes saved.');
+      setManageStatusMsg('Saved.');
     } catch (err) {
       if (handleAdminAuthError(err)) return;
       setManageStatusIsError(true);
-      setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save notes');
+      setManageStatusMsg(err instanceof Error ? err.message : 'Failed to save note');
     } finally {
       setSavingManage(false);
     }
@@ -333,20 +308,18 @@ export function AdminDashboard() {
         setDetail(null);
       }
       await loadOverview(passcode);
-      setAdminNoticeMsg(
-        `Deleted #${res.deletedReferenceCode} (${res.deletedCounts.messages} messages, ${res.deletedCounts.telemetry} events${res.deletedCounts.proofDeleted ? ', receipt proof' : ''}).`
-      );
+      setAdminNoticeMsg(`Deleted #${res.deletedReferenceCode}.`);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
       setAdminNoticeIsError(true);
-      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to delete session');
+      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to delete');
     } finally {
       setDeletingSessionId(null);
     }
   };
 
   const handleQuickDeleteSession = (session: ProjectSessionDTO) => {
-    void openDetail(session.id, 'dossier');
+    void openDetail(session.id, 'summary');
     setConfirmDeleteId(session.id);
   };
 
@@ -362,14 +335,11 @@ export function AdminDashboard() {
       setSelectedId(null);
       setDetail(null);
       await loadOverview(passcode);
-      const c = res.deletedCounts;
-      setAdminNoticeMsg(
-        `Cleared all user data: ${c.sessions} sessions, ${c.messages} messages, ${c.telemetry} events, ${c.payments} payments, ${c.exits} inquiries, ${c.r2Proofs} receipt proofs. Settings & audio kept.`
-      );
+      setAdminNoticeMsg(`Cleared ${res.deletedCounts.sessions} people and all test data.`);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
       setAdminNoticeIsError(true);
-      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to clear user data');
+      setAdminNoticeMsg(err instanceof Error ? err.message : 'Failed to clear data');
     } finally {
       setWipingAllData(false);
     }
@@ -380,10 +350,10 @@ export function AdminDashboard() {
     try {
       await approveAdminPayment(passcode, sessionId);
       setAdminNoticeIsError(false);
-      setAdminNoticeMsg('Payment approved and session marked as paid.');
+      setAdminNoticeMsg('Payment marked as paid.');
       await loadOverview(passcode);
       if (detail?.session.id === sessionId) {
-        await openDetail(sessionId, 'dossier');
+        await openDetail(sessionId, 'summary');
       }
     } catch (err) {
       if (handleAdminAuthError(err)) return;
@@ -410,13 +380,11 @@ export function AdminDashboard() {
             }
           : null
       );
-      setStage1StatusMsg(
-        `Stage-1 Working Prototype generated (${res.usedFallback ? 'Fallback' : 'Live AI'}) & published at /stage1/${res.session.slug}!`
-      );
+      setStage1StatusMsg(`Sample published at /stage1/${res.session.slug}`);
       await loadOverview(passcode);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
-      setStage1StatusMsg(err instanceof Error ? err.message : 'Generation failed');
+      setStage1StatusMsg(err instanceof Error ? err.message : 'Build failed');
     } finally {
       setGeneratingStage1(false);
     }
@@ -429,13 +397,11 @@ export function AdminDashboard() {
       setDetail((prev) =>
         prev ? { ...prev, session: { ...prev.session, stage1Published: published } } : null
       );
-      setStage1StatusMsg(
-        published ? 'Stage-1 prototype published live.' : 'Stage-1 prototype unpublished.'
-      );
+      setStage1StatusMsg(published ? 'Sample is live.' : 'Sample hidden.');
       await loadOverview(passcode);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
-      setStage1StatusMsg(err instanceof Error ? err.message : 'Failed to update publish status');
+      setStage1StatusMsg(err instanceof Error ? err.message : 'Update failed');
     }
   };
 
@@ -467,7 +433,7 @@ export function AdminDashboard() {
         telegram_bot_token: String(configState.telegram_bot_token || ''),
         telegram_chat_id: String(configState.telegram_chat_id || ''),
       });
-      setSettingsMsg('Platform settings saved to Cloudflare D1.');
+      setSettingsMsg('Settings saved.');
       await loadOverview(passcode);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
@@ -485,22 +451,22 @@ export function AdminDashboard() {
     try {
       const res = await uploadAdminAudio(passcode, audioFile);
       setConfigState((prev) => ({ ...prev, audio_url: res.audioUrl }));
-      setSettingsMsg(`Custom woman voice uploaded to R2 (${res.audioUrl}).`);
+      setSettingsMsg('New voice note uploaded and active.');
       setAudioFile(null);
     } catch (err) {
       if (handleAdminAuthError(err)) return;
-      setSettingsMsg(err instanceof Error ? err.message : 'Audio upload failed');
+      setSettingsMsg(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setUploadingAudio(false);
     }
   };
 
-  // Derived data for Overview & Users
+  // Counts & filters
   const filterCounts = useMemo<Record<UserFilter, number>>(() => {
     let paid = 0;
     let leads = 0;
     let flagged = 0;
-    let droppedFinal = 0;
+    let reachedPay = 0;
     for (const s of sessions) {
       if (s.paymentStatus === 'paid' || s.paymentStatus === 'proof_uploaded') paid += 1;
       if (s.contactCaptured && s.paymentStatus === 'unpaid') leads += 1;
@@ -509,15 +475,15 @@ export function AdminDashboard() {
         s.paymentStatus === 'unpaid' &&
         (s.maxVisitedStep === 'final_commitment' || s.funnelStep === 'final_commitment')
       ) {
-        droppedFinal += 1;
+        reachedPay += 1;
       }
     }
     return {
       all: sessions.length,
-      paid,
       leads,
+      paid,
+      reached_pay: reachedPay,
       flagged,
-      dropped_final: droppedFinal,
     };
   }, [sessions]);
 
@@ -527,10 +493,7 @@ export function AdminDashboard() {
   );
 
   const hotLeads = useMemo(
-    () =>
-      sessions
-        .filter((s) => s.contactCaptured && s.paymentStatus === 'unpaid')
-        .slice(0, 6),
+    () => sessions.filter((s) => s.contactCaptured && s.paymentStatus === 'unpaid').slice(0, 6),
     [sessions]
   );
 
@@ -543,11 +506,9 @@ export function AdminDashboard() {
       if (userFilter === 'leads' && !(s.contactCaptured && s.paymentStatus === 'unpaid')) {
         return false;
       }
-      if (userFilter === 'flagged' && !s.adminFlag) {
-        return false;
-      }
+      if (userFilter === 'flagged' && !s.adminFlag) return false;
       if (
-        userFilter === 'dropped_final' &&
+        userFilter === 'reached_pay' &&
         !(
           s.paymentStatus === 'unpaid' &&
           (s.maxVisitedStep === 'final_commitment' || s.funnelStep === 'final_commitment')
@@ -559,11 +520,11 @@ export function AdminDashboard() {
       const hay = [
         s.ownerName,
         s.projectTitle,
+        s.extractedSpec?.coreSummary,
         s.notifContact,
         s.notifDisplay,
         s.referenceCode,
         s.visitorCountry,
-        s.lastEventName,
         s.adminNotes,
       ]
         .filter(Boolean)
@@ -579,16 +540,14 @@ export function AdminDashboard() {
           getFurthestStepRank(b.maxVisitedStep || b.funnelStep) -
           getFurthestStepRank(a.maxVisitedStep || a.funnelStep)
       );
-    } else if (sortMode === 'events') {
-      sorted.sort((a, b) => (b.eventCount || 0) - (a.eventCount || 0));
     } else if (sortMode === 'amount') {
       sorted.sort((a, b) => (b.amountNgn || 0) - (a.amountNgn || 0));
     } else {
-      sorted.sort((a, b) => {
-        const tA = new Date(a.updatedAt || a.createdAt).getTime();
-        const tB = new Date(b.updatedAt || b.createdAt).getTime();
-        return tB - tA;
-      });
+      sorted.sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime()
+      );
     }
     return sorted;
   }, [sessions, userFilter, searchQuery, sortMode]);
@@ -600,14 +559,6 @@ export function AdminDashboard() {
     setActiveTab('users');
   };
 
-  const jumpToWipeSettings = () => {
-    setActiveTab('settings');
-    window.setTimeout(() => {
-      const el = document.getElementById('admin-wipe-confirm-input');
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 80);
-  };
-
   // ---------- Auth Gate ----------
   if (authChecking) {
     return (
@@ -615,9 +566,9 @@ export function AdminDashboard() {
         <div className="adm-auth-card">
           <div className="adm-auth-mark">AX</div>
           <h1 className="adm-auth-title">Aliax Admin</h1>
-          <div className="adm-loading" role="status" aria-live="polite" style={{ padding: '16px 0' }}>
+          <div className="adm-loading" role="status" aria-live="polite" style={{ padding: '12px 0' }}>
             <span className="adm-spin" aria-hidden="true" />
-            <span>Restoring admin session…</span>
+            <span>Signing in…</span>
           </div>
         </div>
       </div>
@@ -630,21 +581,19 @@ export function AdminDashboard() {
         <div className="adm-auth-card">
           <div className="adm-auth-mark">AX</div>
           <h1 className="adm-auth-title">Aliax Admin</h1>
-          <p className="adm-auth-sub">
-            Enter your admin passcode to monitor users, proofs, leads, Stage-1 prototypes, and settings.
-          </p>
+          <p className="adm-auth-sub">Enter your password to view leads, receipts, and settings.</p>
           <form
             onSubmit={(e) => void handleLoginSubmit(e)}
             style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <label htmlFor="admin-passcode-input" className="adm-sr-only">
-              Admin passcode
+              Admin password
             </label>
             <input
               id="admin-passcode-input"
               type="password"
               className="adm-auth-input"
-              placeholder="Enter admin passcode"
+              placeholder="Enter password"
               autoComplete="current-password"
               value={passInput}
               disabled={loggingIn}
@@ -663,13 +612,13 @@ export function AdminDashboard() {
             >
               {loggingIn ? (
                 <>
-                  <Loader2 size={16} style={{ animation: 'admSpin 0.8s linear infinite' }} />
-                  <span>Verifying Passcode…</span>
+                  <Loader2 size={16} className="adm-spin" />
+                  <span>Checking…</span>
                 </>
               ) : (
                 <>
                   <Lock size={16} />
-                  <span>Unlock Command Center</span>
+                  <span>Open Admin</span>
                 </>
               )}
             </button>
@@ -683,7 +632,7 @@ export function AdminDashboard() {
 
   return (
     <div className="adm-shell">
-      {/* Sticky Compact Top Header */}
+      {/* HEADER */}
       <header className="adm-header">
         <div className="adm-header-inner">
           <div className="adm-brand">
@@ -691,35 +640,8 @@ export function AdminDashboard() {
             <div className="adm-brand-text">
               <div className="adm-brand-title">Aliax Admin</div>
               <div className="adm-brand-sub">
-                <span
-                  aria-label={keyStatus.openRouter ? 'OpenRouter connected' : 'OpenRouter fallback'}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: keyStatus.openRouter ? '#10b981' : '#d97706',
-                    }}
-                  />
-                  OR
-                </span>
-                {' · '}
-                <span
-                  aria-label={keyStatus.korapaySecret ? 'Korapay live' : 'Korapay demo'}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                >
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: keyStatus.korapaySecret ? '#10b981' : '#d97706',
-                    }}
-                  />
-                  KP
-                </span>
+                <span className="adm-live-dot" aria-hidden="true" />
+                <span>Live</span>
               </div>
             </div>
           </div>
@@ -729,38 +651,23 @@ export function AdminDashboard() {
               id="admin-refresh-btn"
               type="button"
               className="adm-icon-btn"
-              aria-label="Refresh data"
-              title="Refresh data"
+              aria-label="Refresh"
+              title="Refresh"
               onClick={() => void loadOverview(passcode)}
               disabled={loading}
             >
               <RefreshCw size={17} className={loading ? 'adm-spin' : undefined} />
             </button>
-            <button
-              id="admin-open-wipe-btn"
-              type="button"
-              className="adm-icon-btn adm-icon-btn--danger"
-              aria-label="Clear data settings"
-              title="Clear user data"
-              onClick={jumpToWipeSettings}
-            >
-              <Trash2 size={17} />
-            </button>
-            <Link
-              to="/"
-              className="adm-icon-btn"
-              aria-label="Open live funnel"
-              title="Open live funnel"
-            >
+            <Link to="/" className="adm-icon-btn" aria-label="Open live site" title="Open live site">
               <ExternalLink size={17} />
             </Link>
             <button
               id="admin-logout-btn"
               type="button"
               className="adm-icon-btn"
-              aria-label="Lock and logout"
-              title="Lock dashboard"
-              onClick={handleLogout}
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={() => resetAdminSession('')}
             >
               <LogOut size={17} />
             </button>
@@ -768,7 +675,7 @@ export function AdminDashboard() {
         </div>
       </header>
 
-      {/* Main Content Area */}
+      {/* MAIN */}
       <main className="adm-main">
         <div className="adm-page-head">
           <h1 className="adm-page-title">{pageMeta.title}</h1>
@@ -784,7 +691,7 @@ export function AdminDashboard() {
             <button
               type="button"
               className="adm-banner-close"
-              aria-label="Dismiss notice"
+              aria-label="Dismiss"
               onClick={() => setAdminNoticeMsg('')}
             >
               <X size={15} />
@@ -794,8 +701,8 @@ export function AdminDashboard() {
 
         {loading && !metrics ? (
           <div className="adm-loading">
-            <Loader2 size={22} className="adm-spin" />
-            <span>Loading live funnel telemetry…</span>
+            <Loader2 size={20} className="adm-spin" />
+            <span>Loading your numbers…</span>
           </div>
         ) : (
           <>
@@ -807,7 +714,7 @@ export function AdminDashboard() {
                 pendingProofs={pendingProofs}
                 inquiryCount={inquiries.length}
                 leadEngineerName={leadEngineerName}
-                onOpenSession={(id) => void openDetail(id, 'dossier')}
+                onOpenSession={(id) => void openDetail(id, 'summary')}
                 onJumpToUsers={jumpToUsers}
                 onJumpToInquiries={() => setActiveTab('inquiries')}
               />
@@ -825,7 +732,7 @@ export function AdminDashboard() {
                 onSortChange={setSortMode}
                 counts={filterCounts}
                 leadEngineerName={leadEngineerName}
-                onSelectSession={(id) => void openDetail(id)}
+                onSelectSession={(id) => void openDetail(id, 'summary')}
                 onQuickDelete={handleQuickDeleteSession}
               />
             )}
@@ -834,7 +741,7 @@ export function AdminDashboard() {
               <AdminInquiriesView
                 inquiries={inquiries}
                 leadEngineerName={leadEngineerName}
-                onOpenSession={(id) => void openDetail(id, 'dossier')}
+                onOpenSession={(id) => void openDetail(id, 'summary')}
               />
             )}
 
@@ -859,13 +766,13 @@ export function AdminDashboard() {
         )}
       </main>
 
-      {/* Mobile Bottom Nav / Desktop Left Sidebar Rail */}
+      {/* BOTTOM NAV (MOBILE) / LEFT RAIL (DESKTOP) */}
       <nav className="adm-bottom-nav" aria-label="Admin navigation">
         <div className="adm-desktop-nav-head">
           <div className="adm-brand-mark">AX</div>
           <div className="adm-brand-text">
             <div className="adm-brand-title">Aliax Admin</div>
-            <div className="adm-brand-sub">Command Center</div>
+            <div className="adm-brand-sub">Live Funnel</div>
           </div>
         </div>
 
@@ -877,9 +784,9 @@ export function AdminDashboard() {
           onClick={() => setActiveTab('overview')}
         >
           <span className="adm-nav-icon">
-            <Activity size={20} />
+            <Home size={20} />
           </span>
-          <span className="adm-nav-label">Overview</span>
+          <span className="adm-nav-label">Home</span>
         </button>
 
         <button
@@ -891,11 +798,9 @@ export function AdminDashboard() {
         >
           <span className="adm-nav-icon">
             <Users size={20} />
-            {sessions.length > 0 && (
-              <span className="adm-nav-badge">{sessions.length}</span>
-            )}
+            {sessions.length > 0 && <span className="adm-nav-badge">{sessions.length}</span>}
           </span>
-          <span className="adm-nav-label">Users</span>
+          <span className="adm-nav-label">People</span>
         </button>
 
         <button
@@ -906,12 +811,10 @@ export function AdminDashboard() {
           onClick={() => setActiveTab('inquiries')}
         >
           <span className="adm-nav-icon">
-            <Inbox size={20} />
-            {inquiries.length > 0 && (
-              <span className="adm-nav-badge">{inquiries.length}</span>
-            )}
+            <HelpCircle size={20} />
+            {inquiries.length > 0 && <span className="adm-nav-badge">{inquiries.length}</span>}
           </span>
-          <span className="adm-nav-label">Inbox</span>
+          <span className="adm-nav-label">Questions</span>
         </button>
 
         <button
@@ -928,8 +831,9 @@ export function AdminDashboard() {
         </button>
       </nav>
 
-      {/* Mobile Slide-Up / Desktop Right-Docked Session Inspector Sheet */}
+      {/* PERSON DETAIL SHEET */}
       <AdminSessionSheet
+        key={selectedId || 'none'}
         selectedId={selectedId}
         detail={detail}
         loading={detailLoading}
@@ -938,8 +842,6 @@ export function AdminDashboard() {
         leadEngineerName={leadEngineerName}
         inspectorTab={inspectorTab}
         onInspectorTabChange={setInspectorTab}
-        timelineFilter={timelineFilter}
-        onTimelineFilterChange={setTimelineFilter}
         adminNotesDraft={adminNotesDraft}
         onAdminNotesChange={setAdminNotesDraft}
         savingManage={savingManage}
